@@ -1,8 +1,9 @@
+// Historical monthly renderer coverage. Approved v2 output is covered by report_layout_v2_check and report_layout_v2_server_check.
 // Round 4 of the report skin: the fixes from two live reports Kalraj printed (Precision Tint GA, NVS Customs, September 2026). Every rule below is a rule a client
 // would otherwise see broken. Pure: the NVS-shaped and thin fixtures of test/lib/brandFixture.ts.
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/report_round4_check.ts
 import assert from "node:assert/strict";
-import { buildReport, renderReportHtml } from "../src/lib/report/monthly";
+import { buildReport, legacyRenderReportHtml as renderReportHtml } from "../src/lib/report/monthly";
 import { groupPhrase, plannedPhrase } from "../src/lib/report/workGroups";
 import { withoutBrandFurniture } from "../src/lib/report/brand/skin";
 import { acmeBrand, nvsLikeInput, thinInput } from "./lib/brandFixture";
@@ -23,7 +24,7 @@ const section = (h: string) => {
 
 // 2. grammar --------------------------------------------------------------------------------------------------------------------------------------
 {
-  assert.match(nvs.headline[0], /down 1\.6% compared with September\./, "'compared with September', not 'a day on September 2026'");
+  assert.match(nvs.headline[0], /up 1\.7% compared with September\./, "monthly-total comparison names September, not an unlabelled daily-rate change");
   assert.ok(!/ a day on /.test(nvs.headline[0]));
   assert.equal(groupPhrase("improvements", 3), "3 page improvements");
   assert.equal(groupPhrase("improvements", 1), "1 page improvement");
@@ -49,15 +50,15 @@ const section = (h: string) => {
   ok("two addresses of one page (www and not) are one line, added up");
 }
 
-// 4. the rankings table: no wall of red, the location once, 'no earlier check' once ------------------------------------------------------------------
+// 4. the rankings table: no wall of red, no check origin, 'no earlier check' once ------------------------------------------------------------------
 {
   const r = section("Where you rank on Google");
   assert.ok(!/Not checked/.test(r), "no 'Not checked'");
-  assert.ok(count(r, /Naples, FL/g) === 1, `the place is said once, in the intro (${count(r, /Naples, FL/g)})`);
+  assert.doesNotMatch(r, /Naples, FL|Checked from|searches made around|city or point/i, "Check origins are not printed in client reports.");
   assert.ok(count(r, /no earlier check/gi) <= 1, "'no earlier check' is said once");
   assert.ok(!/class="[^"]*\bbad\b[^"]*"[^>]*>\s*Not showing/.test(html), "'Not showing' is not drawn in red");
   assert.ok(/more searches tracked|more searches|no check/i.test(r), "the searches that are not shown one by one are said in a line");
-  ok("rankings: no wall of red, the place named once, 'no earlier check' once");
+  ok("rankings: no wall of red, no check origin, 'no earlier check' once");
 }
 
 // 5. brand searches -------------------------------------------------------------------------------------------------------------------------------
@@ -103,10 +104,12 @@ const section = (h: string) => {
 // 9. what happens next ----------------------------------------------------------------------------------------------------------------------------
 {
   assert.equal(plannedPhrase("force-index", 5), "Getting 5 new links noticed by Google");
-  assert.equal(count(text, /noticed by Google/g), 1, "five of one kind are one line with a count");
-  assert.equal(count(text, /business directory listings/g), 1);
+  const next=nvs.next.items;
+  assert.equal(new Set(next.map(w=>w.id)).size,next.length,"separate Work Plan records retain distinct provenance");
+  assert.ok(next.some(w=>w.id==="fi0"),"the planned link work remains linked to its record");
+  assert.ok(next.some(w=>/^ci/.test(w.id??"")),"directory work retains its record instead of losing its identity in prose");
   assert.ok(/Post about winter ceramic coating offers/.test(text), "an item with its own client line keeps it");
-  ok("what happens next: repeated kinds are one line with a count");
+  ok("what happens next: the planned work retains record provenance and saved client wording");
 }
 
 // 1. pages: the closing panel follows the last section, and nothing is held whole that is long -----------------------------------------------------

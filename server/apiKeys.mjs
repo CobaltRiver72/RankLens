@@ -27,7 +27,7 @@ import { dfsFetch } from "./dfsClient.mjs";
 import { mangoolsGet, mangoolsRowsLeft } from "./mangoolsClient.mjs";
 
 /** Every secret a provider error could echo back (a key, a password): never the DataForSEO login, which is an email. */
-const SECRET_ENV = ["DATAFORSEO_PASSWORD", "AHREFS_API_KEY", "SEMRUSH_API_KEY", "MANGOOLS_API_KEY"];
+const SECRET_ENV = ["DATAFORSEO_PASSWORD", "AHREFS_API_KEY", "SEMRUSH_API_KEY", "MANGOOLS_API_KEY", "SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET", "OPENAI_API_KEY"];
 /**
  * A provider's message with every key in it masked to its last 4 characters. Semrush answers a bad key with the key itself in the text
  * ("invalid api key: semrtkn-pat-…"), and that text was shown on Keys and tokens whole (2026-10-29), on a page that promises a key is
@@ -47,6 +47,9 @@ export const PROVIDERS = {
   ahrefs: { label: "Ahrefs", env: ["AHREFS_API_KEY"], fields: ["key"] },
   semrush: { label: "Semrush", env: ["SEMRUSH_API_KEY"], fields: ["key"] },
   mangools: { label: "Mangools", env: ["MANGOOLS_API_KEY"], fields: ["key"] },
+  // The Slack bot (server/slackBot.mjs): the bot token and the signing secret from the Slack app, and the OpenAI key its answers use.
+  slack: { label: "Slack (the RankLens bot)", env: ["SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET"], fields: ["botToken", "signingSecret"], hintField: "botToken" },
+  openai: { label: "OpenAI (the AI behind the Slack bot)", env: ["OPENAI_API_KEY"], fields: ["key"] },
 };
 
 const tail = (s) => (s ? `…${String(s).slice(-4)}` : null);
@@ -91,7 +94,8 @@ export function createApiKeys({ dir, env = process.env, fetchImpl = globalThis.f
         Object.entries(PROVIDERS).map(([id, p]) => {
           const s = saved[id];
           const inEnv = p.env.every((k) => original[k]);
-          const last = s ? s[p.fields[p.fields.length - 1]] : inEnv ? original[p.env[p.env.length - 1]] : null;
+          const hi = p.hintField ? p.fields.indexOf(p.hintField) : p.fields.length - 1;
+          const last = s ? s[p.fields[hi]] : inEnv ? original[p.env[hi]] : null;
           return [id, { label: p.label, configured: !!s || inEnv, from: s ? "saved in the app" : inEnv ? "server environment" : null, hint: tail(last), ...(id === "dataforseo" && (s?.login || original.DATAFORSEO_LOGIN) ? { login: s?.login || original.DATAFORSEO_LOGIN } : {}), savedAt: s?.savedAt ?? null }];
         }),
       );
@@ -168,6 +172,20 @@ export function createApiKeys({ dir, env = process.env, fetchImpl = globalThis.f
             message: `Connected. ${rowsLeft.toLocaleString("en-US")} backlink rows left this month${rowsLimit != null ? ` (of ${rowsLimit.toLocaleString("en-US")})` : ""}${days != null ? `, resets in ${days} day${days === 1 ? "" : "s"}` : ""}.`,
             details: { backlinkRowsLeft: rowsLeft, backlinkRowsLimit: rowsLimit, resetsInSeconds },
           };
+        }
+        if (id === "slack") {
+          // auth.test: free, spends nothing, proves the bot token and says which workspace and bot user it is.
+          const res = await fetchImpl("https://slack.com/api/auth.test", { method: "POST", headers: { authorization: `Bearer ${env.SLACK_BOT_TOKEN}` } });
+          const j = await res.json().catch(() => null);
+          if (!res.ok || !j?.ok) return { ok: false, message: j?.error ? `Slack says: ${j.error}` : `HTTP ${res.status}` };
+          return { ok: true, message: `Connected to ${j.team ?? "the workspace"} as ${j.user ?? "the bot"}. The signing secret can only be proved by Slack's first message to it (Event Subscriptions → Retry).`, details: { team: j.team ?? null, botUser: j.user ?? null, botUserId: j.user_id ?? null } };
+        }
+        if (id === "openai") {
+          // The model list: free, proves the key.
+          const res = await fetchImpl("https://api.openai.com/v1/models", { headers: { authorization: `Bearer ${env.OPENAI_API_KEY}` } });
+          const j = await res.json().catch(() => null);
+          if (!res.ok) return { ok: false, message: j?.error?.message || `HTTP ${res.status}` };
+          return { ok: true, message: "Connected. The AI can answer in Slack (each answer is counted against the daily Slack bot limit)." };
         }
         const res = await fetchImpl(`https://www.semrush.com/users/countapiunits.html?key=${encodeURIComponent(env.SEMRUSH_API_KEY)}`);
         const text = (await res.text()).trim();

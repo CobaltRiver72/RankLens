@@ -46,11 +46,11 @@ function envCeiling(name, dflt) {
 const num = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
 
 /** The daily limits, in the order Settings → Daily limits lists them. */
-const LIMIT_KEYS = ["dataforseoUsd", "ahrefsUnits", "semrushUnits", "mangoolsRows", "aiUsd"];
-const LIMIT_LABEL = { dataforseoUsd: "DataForSEO", ahrefsUnits: "Ahrefs API", semrushUnits: "Semrush API", mangoolsRows: "Mangools backlink rows", aiUsd: "AI visibility (inside DataForSEO)" };
-const LIMIT_UNIT = { dataforseoUsd: "usd", ahrefsUnits: "units", semrushUnits: "units", mangoolsRows: "rows", aiUsd: "usd" };
+const LIMIT_KEYS = ["dataforseoUsd", "ahrefsUnits", "semrushUnits", "mangoolsRows", "aiUsd", "openaiUsd"];
+const LIMIT_LABEL = { dataforseoUsd: "DataForSEO", ahrefsUnits: "Ahrefs API", semrushUnits: "Semrush API", mangoolsRows: "Mangools backlink rows", aiUsd: "AI visibility (inside DataForSEO)", openaiUsd: "Slack bot (OpenAI answers)" };
+const LIMIT_UNIT = { dataforseoUsd: "usd", ahrefsUnits: "units", semrushUnits: "units", mangoolsRows: "rows", aiUsd: "usd", openaiUsd: "usd" };
 /** The most any one day may be set to, so a typo (an extra 0) can't open the gate wide. */
-const LIMIT_MAX = { dataforseoUsd: 300, ahrefsUnits: 1_000_000, semrushUnits: 500_000, mangoolsRows: 1_000_000, aiUsd: 100 };
+const LIMIT_MAX = { dataforseoUsd: 300, ahrefsUnits: 1_000_000, semrushUnits: 500_000, mangoolsRows: 1_000_000, aiUsd: 100, openaiUsd: 50 };
 
 export function createSpendGuard(stateDir, { now = Date.now } = {}) {
   const dir = path.join(stateDir, "spend");
@@ -64,9 +64,12 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
   // AI visibility runs (server/aiScheduler.mjs) count against the DataForSEO total AND against their own daily ceiling, so a big
   // AI cycle can never use up the day's rank checks.
   const maxAi = envCeiling("MAX_AI_USD_PER_DAY", 5);
+  // The Slack bot's AI answers (server/slackBot.mjs) draw on their own daily ceiling, in dollars on the OpenAI account. Not part of the
+  // DataForSEO total.
+  const maxOpenai = envCeiling("MAX_OPENAI_USD_PER_DAY", 3);
   // The ceilings as the server's environment sets them; the owner can change the usual one (Settings → Daily limits, kept in
   // spend/limits.json) or raise it for one day only (kept in that day's file). Today's raise wins, then the usual, then the environment.
-  const ENV_LIMITS = { dataforseoUsd: maxUsd, ahrefsUnits: maxUnits, semrushUnits: maxSemrush, mangoolsRows: maxMangools, aiUsd: maxAi };
+  const ENV_LIMITS = { dataforseoUsd: maxUsd, ahrefsUnits: maxUnits, semrushUnits: maxSemrush, mangoolsRows: maxMangools, aiUsd: maxAi, openaiUsd: maxOpenai };
   const usualFile = () => path.join(dir, "limits.json");
   async function readUsual() {
     try {
@@ -98,7 +101,7 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
     try {
       raw = await fs.readFile(path.join(dir, `${day}.json`), "utf8");
     } catch (e) {
-      if (e?.code === "ENOENT") return forDay({ ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0, mangoolsRows: 0, aiUsd: 0 }, day);
+      if (e?.code === "ENOENT") return forDay({ ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0, mangoolsRows: 0, aiUsd: 0, openaiUsd: 0 }, day);
       throw new Error(`today's spend file cannot be read (${e?.code || e?.message || e})`);
     }
     let rec;
@@ -116,7 +119,7 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
       const v = rec?.today?.[k] ?? (k === "dataforseoUsd" ? rec?.limitUsd : undefined);
       if (typeof v === "number" && Number.isFinite(v) && v > 0) todayLimits[k] = v;
     }
-    return forDay({ ahrefsUnits: num(rec?.ahrefsUnits), dataforseoUsd: num(rec?.dataforseoUsd), semrushUnits: num(rec?.semrushUnits), mangoolsRows: num(rec?.mangoolsRows), aiUsd: num(rec?.aiUsd), ...(Object.keys(todayLimits).length ? { today: todayLimits } : {}) }, day);
+    return forDay({ ahrefsUnits: num(rec?.ahrefsUnits), dataforseoUsd: num(rec?.dataforseoUsd), semrushUnits: num(rec?.semrushUnits), mangoolsRows: num(rec?.mangoolsRows), aiUsd: num(rec?.aiUsd), openaiUsd: num(rec?.openaiUsd), ...(Object.keys(todayLimits).length ? { today: todayLimits } : {}) }, day);
   }
 
   /** What a refused call says when the count cannot be trusted: nothing is spent until it can. */
@@ -156,10 +159,13 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
     return run;
   };
 
-  function verdictFor(rec, lim, ahrefsUnits, dataforseoUsd, semrushUnits = 0, aiUsd = 0, mangoolsRows = 0) {
+  function verdictFor(rec, lim, ahrefsUnits, dataforseoUsd, semrushUnits = 0, aiUsd = 0, mangoolsRows = 0, openaiUsd = 0) {
     const raised = (k) => (rec.today?.[k] ? ", today's raised limit" : "");
     if (rec.aiUsd + aiUsd > lim.aiUsd) {
       return { ok: false, reason: `daily AI visibility ceiling reached ($${rec.aiUsd.toFixed(2)}/$${lim.aiUsd} used${raised("aiUsd")}; this request needs $${aiUsd.toFixed(2)})` };
+    }
+    if (rec.openaiUsd + openaiUsd > lim.openaiUsd) {
+      return { ok: false, reason: `daily Slack bot (OpenAI) ceiling reached ($${rec.openaiUsd.toFixed(2)}/$${lim.openaiUsd} used${raised("openaiUsd")}; this request needs $${openaiUsd.toFixed(2)})` };
     }
     if (rec.semrushUnits + semrushUnits > lim.semrushUnits) {
       return { ok: false, reason: `daily Semrush ceiling reached (${rec.semrushUnits}/${lim.semrushUnits} units used${raised("semrushUnits")}; this request needs ${semrushUnits})` };
@@ -187,8 +193,8 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
     const lim = limitsFor(rec, usual);
     const limits = LIMIT_KEYS.map((k) => ({ key: k, label: LIMIT_LABEL[k], unit: LIMIT_UNIT[k], used: rec[k], max: lim[k], usual: usual[k] ?? ENV_LIMITS[k], serverDefault: ENV_LIMITS[k], today: rec.today?.[k] ?? null, hardMax: LIMIT_MAX[k] }));
     return {
-      ahrefsUnits: rec.ahrefsUnits, dataforseoUsd: rec.dataforseoUsd, semrushUnits: rec.semrushUnits, mangoolsRows: rec.mangoolsRows, aiUsd: rec.aiUsd,
-      maxUnits: lim.ahrefsUnits, maxUsd: lim.dataforseoUsd, maxSemrush: lim.semrushUnits, maxMangools: lim.mangoolsRows, maxAi: lim.aiUsd,
+      ahrefsUnits: rec.ahrefsUnits, dataforseoUsd: rec.dataforseoUsd, semrushUnits: rec.semrushUnits, mangoolsRows: rec.mangoolsRows, aiUsd: rec.aiUsd, openaiUsd: rec.openaiUsd,
+      maxUnits: lim.ahrefsUnits, maxUsd: lim.dataforseoUsd, maxSemrush: lim.semrushUnits, maxMangools: lim.mangoolsRows, maxAi: lim.aiUsd, maxOpenai: lim.openaiUsd,
       ...(rec.today?.dataforseoUsd ? { defaultMaxUsd: usual.dataforseoUsd ?? ENV_LIMITS.dataforseoUsd, todayOnly: true } : {}),
       limits, day: today(), resets: SPEND_RESETS,
     };
@@ -196,17 +202,17 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
 
   return {
     /** @returns {Promise<{ok:true}|{ok:false,reason:string}>} */
-    async check({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0, mangoolsRows = 0 }) {
+    async check({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0, mangoolsRows = 0, openaiUsd = 0 }) {
       return serial(async () => {
         try {
           const rec = await read();
-          return verdictFor(rec, limitsFor(rec, await readUsual()), num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd), num(mangoolsRows));
+          return verdictFor(rec, limitsFor(rec, await readUsual()), num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd), num(mangoolsRows), num(openaiUsd));
         } catch (e) {
           return cannotCount(e);
         }
       });
     },
-    async record({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0, mangoolsRows = 0 }) {
+    async record({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0, mangoolsRows = 0, openaiUsd = 0 }) {
       return serial(async () => {
         // Already spent, so there is nothing to refuse: but a count that could not be kept is said out loud.
         try {
@@ -216,6 +222,7 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
           rec.semrushUnits += num(semrushUnits);
           rec.mangoolsRows += num(mangoolsRows);
           rec.aiUsd += num(aiUsd);
+          rec.openaiUsd += num(openaiUsd);
           await write(rec);
         } catch (e) {
           console.error(`[ranklens] spend guard: a spend could not be recorded (${e?.message || e})`);
@@ -261,17 +268,18 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
       return { day: st.day, maxUsd: d.max, defaultMaxUsd: d.usual, usedUsd: d.used };
     },
     /** Check and, when allowed, record — atomically. What the mount uses. */
-    async reserve({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0, mangoolsRows = 0 }) {
+    async reserve({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0, mangoolsRows = 0, openaiUsd = 0 }) {
       return serial(async () => {
         try {
           const rec = await read();
-          const verdict = verdictFor(rec, limitsFor(rec, await readUsual()), num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd), num(mangoolsRows));
+          const verdict = verdictFor(rec, limitsFor(rec, await readUsual()), num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd), num(mangoolsRows), num(openaiUsd));
           if (!verdict.ok) return verdict;
           rec.ahrefsUnits += num(ahrefsUnits);
           rec.dataforseoUsd += num(dataforseoUsd);
           rec.semrushUnits += num(semrushUnits);
           rec.mangoolsRows += num(mangoolsRows);
           rec.aiUsd += num(aiUsd);
+          rec.openaiUsd += num(openaiUsd);
           // Not saved means not reserved: approving a call whose cost was never written down is how a full disk turned the
           // ceiling off.
           await write(rec);
@@ -288,7 +296,7 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
       try {
         rec = await read();
       } catch (e) {
-        rec = { ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0, mangoolsRows: 0, aiUsd: 0 };
+        rec = { ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0, mangoolsRows: 0, aiUsd: 0, openaiUsd: 0 };
         error = String(e?.message || e);
       }
       return { ...this_status(rec, await readUsual()), ...(error ? { error } : {}) };

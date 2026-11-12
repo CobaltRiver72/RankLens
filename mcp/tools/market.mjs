@@ -20,6 +20,18 @@ const SECTIONS = ["coverage", "markets", "competitors", "causes", "moves", "time
 const MONTH = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "yyyy-mm");
 
 export function registerMarketTools(server) {
+  server.registerTool("review_check_locations", {
+    title: "Set aside checks made from the wrong location",
+    description: "Free. dryRun first: audit ALL stored checks against each keyword's own location, including request proof. With dryRun:false, mark mismatches suspect and stop any running job containing a wrong-location entry. Every check and job stays in history. No checks, scans or AI calls are bought. Omit project to audit all clients.",
+    inputSchema: { project: PROJECT.optional(), dryRun: z.boolean().default(true) },
+  }, guarded(async ({project, dryRun}) => {
+    const p = project ? await resolveProject(project) : null;
+    const res = await authedFetch(`/api/market/check-locations${p ? `?client=${encodeURIComponent(p.id)}` : ""}`, {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({dryRun})});
+    const out = await res.json();
+    if (!res.ok || !out.ok) throw new Error(out.message || `HTTP ${res.status}`);
+    return json(out);
+  }));
+
   server.registerTool(
     "market_share",
     {

@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// The two pictures inside "Your share of the market" (docs/REPORTS-PLAN.md): a donut of the client's overall share, and "Where you show up", one bar per place.
+// The two pictures inside "Your search visibility" (docs/REPORTS-PLAN.md): a donut of the client's overall share, and "Where you show up", one bar per place.
 //
 // Pure inline SVG: no library, no script, no remote file, so it prints to PDF and survives an email client. Colours are the brand's (the accent is the
 // agency's own red or the custom agency's colour), written as hex so nothing depends on a stylesheet. Every picture has a title, a description and a plain
@@ -8,6 +8,7 @@
 // The numbers come from the stored share snapshots (src/lib/market/share.ts) and are made here from the same market views the table uses.
 // ---------------------------------------------------------------------------
 
+import { businessLabel } from "../market/businessLabel.ts";
 import { SHARE_PLACES, type MarketView, type SharePlace } from "../market/share.ts";
 import { esc } from "./brand/parts.ts";
 import type { BrandSpec } from "./brand/brands.ts";
@@ -64,7 +65,7 @@ export function buildCharts(markets: readonly MarketView[], overall: { share: nu
       continue;
     }
     const before = cells.map((c) => c.before?.value).filter((v): v is number => v != null);
-    bars.push({ place, word: SHARE_PLACE_WORD[place], value: pct(mean(cells.map((c) => c.value as number)) * 100), was: before.length ? pct(mean(before) * 100) : null, markets: cells.length });
+    bars.push({ place, word: SHARE_PLACE_WORD[place], value: pct(mean(cells.map((c) => c.value as number)) * 100), was: before.length===cells.length ? pct(mean(before) * 100) : null, markets: cells.length });
   }
   if (!bars.length) return null;
   // Strongest and weakest need two places that differ: one place, or all alike, has neither.
@@ -78,7 +79,7 @@ export function buildCharts(markets: readonly MarketView[], overall: { share: nu
     for (const p of m.places) {
       if (!(SHARE_PLACES as readonly string[]).includes(p.place) || !p.measured || p.value == null || p.youLead) continue;
       behind++;
-      const name = p.leader?.name?.trim();
+      const name = businessLabel(p.leader?.name);
       if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
     }
   const leaders = [...counts].map(([name, leads]) => ({ name, leads })).sort((a, b) => b.leads - a.leads || a.name.localeCompare(b.name)).slice(0, 3);
@@ -151,7 +152,7 @@ const FONT = 'font-family="Arial,Helvetica,sans-serif"';
 /** The donut, its legend and its sentence. */
 export function renderDonut(c: MarketCharts, shareValue: number, pal: Palette, clientName = "you"): string {
   void clientName;
-  const slices = donutSlices(shareValue, c.leaders, c.behind);
+  const slices = donutSlices(shareValue, c.leaders, c.behind).map(s=>({...s,label:s.label.replace(/^cid:\d+$/, "Shop name not recorded")}));
   const cx = 100;
   const cy = 100;
   const r = 70;
@@ -168,13 +169,13 @@ export function renderDonut(c: MarketCharts, shareValue: number, pal: Palette, c
     .join("");
   const named = slices.filter((s) => s.kind === "competitor");
 
-  const sentence = `You hold about ${pct(shareValue)}% of the market.${named.length ? ` Of the ${c.behind} places we check where you are not first, ${named.map((s) => `${s.label} is first in ${s.leads}`).join(", ")}.` : ""} Everyone else holds the rest.`;
+  const sentence = `Your search visibility is about ${pct(shareValue)} out of 100.${named.length ? ` Of the ${c.behind} places we check where you are not first, ${named.map((s) => `${s.label} is first in ${s.leads}`).join(", ")}.` : ""} Everyone else holds the rest.`;
 
-  const title = "Your share of the market";
+  const title = "Your search visibility";
   const legend = slices
     .map((s, i) => `<li style="margin:0 0 1.2mm;list-style:none"><span style="display:inline-block;width:3mm;height:3mm;margin-right:2mm;vertical-align:-.4mm;background:${colour(s, i)}"></span>${s.kind === "you" ? `<strong>You: about ${pct(shareValue)}%</strong>` : s.kind === "competitor" ? `${esc(s.label)} <span class="sub">(first in ${s.leads} places)</span>` : "Everyone else"}</li>`)
     .join("");
-  return `<figure class="chart share-donut" style="margin:0;display:flex;flex-wrap:wrap;gap:6mm;align-items:center;break-inside:avoid"><svg viewBox="0 0 200 200" width="200" height="200" style="width:46mm;max-width:100%;height:auto;flex:none" role="img" aria-labelledby="share-donut-t share-donut-d"><title id="share-donut-t">${esc(title)}</title><desc id="share-donut-d">${esc(sentence)}</desc><circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${pal.track}" stroke-width="${w}"/>${rings}<text x="${cx}" y="${cy + 6}" text-anchor="middle" font-size="38" font-weight="700" ${FONT} fill="${pal.ink}">${pct(shareValue)}%</text><text x="${cx}" y="${cy + 26}" text-anchor="middle" font-size="11" ${FONT} fill="${pal.grey}">your share</text></svg><figcaption style="flex:1 1 52mm;min-width:44mm"><div class="chart-title">${esc(title)}</div><ul style="margin:0;padding:0">${legend}</ul><p class="sub">${esc(sentence)}${named.length ? " The slices of other businesses show how often each one is ahead of you, spread over the part of the market that is not yours." : ""}</p></figcaption></figure>`;
+  return `<figure class="chart share-donut" style="margin:0;display:flex;flex-wrap:wrap;gap:6mm;align-items:center;break-inside:avoid"><svg viewBox="0 0 200 200" width="200" height="200" style="width:46mm;max-width:100%;height:auto;flex:none" role="img" aria-labelledby="share-donut-t share-donut-d"><title id="share-donut-t">${esc(title)}</title><desc id="share-donut-d">${esc(sentence)}</desc><circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${pal.track}" stroke-width="${w}"/>${rings}<text x="${cx}" y="${cy + 6}" text-anchor="middle" font-size="38" font-weight="700" ${FONT} fill="${pal.ink}">${pct(shareValue)}%</text><text x="${cx}" y="${cy + 26}" text-anchor="middle" font-size="11" ${FONT} fill="${pal.grey}">search visibility</text></svg><figcaption style="flex:1 1 52mm;min-width:44mm"><div class="chart-title">${esc(title)}</div><ul style="margin:0;padding:0">${legend}</ul><p class="sub">${esc(sentence)}${named.length ? " The slices of other businesses show how often each one is ahead of you, shown as a visual comparison of search visibility, not sales." : ""}</p></figcaption></figure>`;
 }
 
 /** "Where you show up": one bar per place, an Overall bar, last month as a faint tick. */

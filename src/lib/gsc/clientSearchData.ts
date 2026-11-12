@@ -3,7 +3,7 @@
 // ranking page is excluded is hidden. So the same client gets the same report in the app and in Claude.
 
 import type { Project } from "@/lib/db";
-import { makeBrandMatcher } from "@/lib/engine/enrich";
+import { identityClassifier } from "../identity/classifier.ts";
 import { makeExcluder } from "@/lib/exclude";
 import { rulesFor } from "@/lib/rules";
 
@@ -25,6 +25,7 @@ export interface QueryRowOut {
   impressions: number;
   position: number;
   branded: boolean;
+  brandClass?: string;
 }
 
 /** Site totals less some pages' clicks and impressions (page rows count a search once per page shown: the closest the data allows, never below zero). */
@@ -50,7 +51,8 @@ export function clientSearchData(project: Project) {
   const rules = rulesFor(project);
   // rulesFor already derives brand terms when none were ever saved. An EMPTY list is a choice ("no brand searches worth
   // flagging"), and re-deriving it here brought back the very term the user had removed.
-  const isBrand = makeBrandMatcher(rules.brandTerms);
+  const classify = identityClassifier({...project,brandTerms:rules.brandTerms});
+  const isBrand = (q:string) => classify(q)==="brand";
   const q = (start: string, end: string, extra: Record<string, string> = {}) => ({ client: project.id, start, end, ...extra });
   return {
     async summary(start: string, end: string) {
@@ -80,7 +82,7 @@ export function clientSearchData(project: Project) {
         }
         hidden = new Set([...byQ].filter(([, c]) => c.total > 0 && c.excl === c.total).map(([k]) => k));
       }
-      return raw.filter((r) => !hidden.has(r.query)).map((r) => ({ ...r, branded: isBrand(r.query) }));
+      return raw.filter((r) => !hidden.has(r.query)).map((r) => ({ ...r, branded: isBrand(r.query), brandClass: classify(r.query) }));
     },
     /** The page that ranks for a keyword (the one with the most clicks), or undefined. */
     async pageFor(start: string, end: string, query: string): Promise<string | undefined> {

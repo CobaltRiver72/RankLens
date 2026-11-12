@@ -14,6 +14,7 @@ import { Note } from "@/components/ui/note";
 import { SearchInput } from "@/components/ui/toolbar";
 import { cn } from "@/lib/utils";
 import { PREPARED_KEY } from "@/lib/reports/client";
+import { attachPreviewLinks } from "./previewLinks";
 
 /** The words and the colour of a status, said once for the list and the header. */
 export interface StatusSpec {
@@ -147,6 +148,7 @@ export function ClientList({ rows, value, onPick, label }: { rows: readonly Clie
  */
 export const ReportFrame = React.forwardRef<HTMLIFrameElement, { title: string; html: string }>(function ReportFrame({ title, html }, ref) {
   const own = React.useRef<HTMLIFrameElement | null>(null);
+  const linkCleanup = React.useRef<(() => void) | undefined>(undefined);
   const fit = React.useCallback(() => {
     const el = own.current;
     const doc = el?.contentDocument;
@@ -158,7 +160,7 @@ export const ReportFrame = React.forwardRef<HTMLIFrameElement, { title: string; 
   }, []);
   React.useEffect(() => {
     window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
+    return () => { window.removeEventListener("resize", fit); linkCleanup.current?.(); };
   }, [fit]);
   return (
     <iframe
@@ -171,6 +173,9 @@ export const ReportFrame = React.forwardRef<HTMLIFrameElement, { title: string; 
       srcDoc={html}
       sandbox="allow-same-origin allow-modals"
       onLoad={() => {
+        linkCleanup.current?.();
+        const doc = own.current?.contentDocument;
+        linkCleanup.current = doc ? attachPreviewLinks(doc) : undefined;
         fit();
         void own.current?.contentDocument?.fonts?.ready.then(fit);
       }}
@@ -202,11 +207,11 @@ export function printReport(frame: HTMLIFrameElement | null, fileName: string) {
 }
 
 /** "Download PDF" (the main action) and "Full screen": the two buttons of a report in the order they sit in the action row. */
-export function ReportViewButtons({ onDownload, onFull, disabled }: { onDownload: () => void; onFull: () => void; disabled?: boolean }) {
+export function ReportViewButtons({ onDownload, onFull, disabled, downloading }: { onDownload: () => void; onFull: () => void; disabled?: boolean; downloading?: boolean }) {
   return (
     <>
-      <Button disabled={disabled} onClick={onDownload} title="Opens your browser's print window with the file name filled in. Choose Save as PDF there.">
-        <Download aria-hidden /> Download PDF
+      <Button disabled={disabled} onClick={onDownload} title="Download the report as a PDF.">
+        {downloading ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />} {downloading ? "Preparing PDF…" : "Download PDF"}
       </Button>
       <Button variant="outline" disabled={disabled} onClick={onFull}>
         <Maximize2 aria-hidden /> Full screen
@@ -219,13 +224,20 @@ export function ReportViewButtons({ onDownload, onFull, disabled }: { onDownload
  * The report filling the window: the same page as the frame, in a dialog with Download PDF and Close. Esc closes it, also while the report
  * itself has the keyboard (the report is its own document, so the key is listened for there too).
  */
-export function FullScreenReport({ open, onClose, title, html, fileName }: { open: boolean; onClose: () => void; title: string; html: string; fileName: string }) {
+export function FullScreenReport({ open, onClose, title, html, fileName, onDownload }: { open: boolean; onClose: () => void; title: string; html: string; fileName: string; onDownload?: () => void }) {
   const frame = React.useRef<HTMLIFrameElement>(null);
+  const cleanup = React.useRef<(() => void) | undefined>(undefined);
   const close = React.useRef(onClose);
   close.current = onClose;
+  React.useEffect(() => () => cleanup.current?.(), []);
   const attach = () => {
+    cleanup.current?.();
     const doc = frame.current?.contentDocument;
-    doc?.addEventListener("keydown", (e) => e.key === "Escape" && close.current());
+    if (!doc) { cleanup.current = undefined; return; }
+    const keydown = (e: KeyboardEvent) => { if (e.key === "Escape") close.current(); };
+    const detachLinks = attachPreviewLinks(doc);
+    doc.addEventListener("keydown", keydown);
+    cleanup.current = () => { detachLinks(); doc.removeEventListener("keydown", keydown); };
   };
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -235,7 +247,7 @@ export function FullScreenReport({ open, onClose, title, html, fileName }: { ope
             <DialogTitle className="truncate">{title}</DialogTitle>
             <DialogDescription className="text-xs">Press Esc to close.</DialogDescription>
           </div>
-          <Button onClick={() => printReport(frame.current, fileName)}>
+          <Button onClick={onDownload ?? (() => printReport(frame.current, fileName))}>
             <Download aria-hidden /> Download PDF
           </Button>
         </div>

@@ -1,3 +1,4 @@
+import {packageCall} from './clientPackages.mjs';
 // Draft a client's monthly Work Plan (roadmap §3.4; src/lib/work/plan.ts).
 //   draft_monthly_plan   READ-ONLY. Proposes next month's work items, each with the reason and the numbers
 //                        behind it (pages losing clicks, striking-distance keywords, good rankings that don't
@@ -78,6 +79,8 @@ export function registerWorkPlanDraftTools(server) {
         .filter((i) => i.projectId === p.id && i.month === planMonth && ["ordered", "live", "verified", "wrong-target", "lost"].includes(i.status))
         .reduce((n, i) => n + (i.price ?? 0) + (i.fees ?? 0), 0);
 
+      const clientPackage=await packageCall("/api/client-package?"+new URLSearchParams({client:p.id,month:planMonth}));
+      const packageDraft=await packageCall("/api/client-package/plan?"+new URLSearchParams({client:p.id,month:planMonth}));
       const plan = draftPlan({
         month: planMonth,
         today,
@@ -90,31 +93,21 @@ export function registerWorkPlanDraftTools(server) {
         alerts,
         linkBudget: budgetRow ? { amount: budgetRow.amount, committed, currency: (budgetRow.currency || "USD").toUpperCase() } : null,
         maxItems,
+        clientPackage,
       });
 
       return json({
         project: projectRef(p),
+        clientPackage,packageDraft,
         month: planMonth,
         searchConsole: client && usable ? { connected: true, period: { start, end }, previous: { start: prevStart, end: prevEnd } } : { connected: !!client, note: `${range.ok ? "The stored history doesn't cover the 56 days compared." : range.reason} Only issues, alerts and the monthly report can be drafted.` },
-        drafts: plan.drafts.map((d) => ({
-          ...d,
-          create: {
-            project: p.id,
-            kind: d.kind,
-            title: d.title,
-            subjectKind: d.subjectKind,
-            ...(d.subjectValue ? { subjectValue: d.subjectValue } : {}),
-            priority: d.priority,
-            plannedFor: d.plannedFor,
-            notes: d.reason,
-            evidence: d.evidence,
-            dedupeKey: d.dedupeKey,
-          },
-        })),
+        drafts: packageDraft.drafts.map(d=>({...d,...(d.existingId?{}:{create:{project:p.id,kind:d.kind,title:d.line,subjectKind:'site',plannedFor:planMonth,notes:`Package proposal: ${d.quantity} ${d.unit}.`,dedupeKey:d.dedupeKey}})})),
+        diagnosticIdeasCount: plan.drafts.length,
+        diagnosticIdeas: plan.drafts,
         skipped: plan.skipped,
         notes: plan.notes,
         read: plan.read,
-        next: plan.drafts.length ? "Nothing has been written. Show these to the user; for the ones they approve, call bulk_create_work_items with each item's `create` block (dryRun first)." : undefined,
+        next: packageDraft.drafts.length ? "Package drafts are proposals from saved allowances. Existing tasks are identified; nothing has been written." : clientPackage.state==='set'?"No quantified package proposals are available; review the scope and existing work.":"Set the client package before drafting its monthly work.",
       });
     }),
   );

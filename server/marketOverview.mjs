@@ -1,3 +1,4 @@
+import { eligibleLatest } from "./eligibleLatest.mjs";
 // ---------------------------------------------------------------------------
 // The Market overview's collector (docs/MARKET-PLAN.md): reads the stores (the market store's checks, grid scans, volumes and backlink
 // summaries; the AI store's runs; the vault's keywords, issues and vendors; the learn data's timeline and playbook) and hands plain data to the
@@ -8,8 +9,11 @@
 // of the page "not measured", never a made-up number. Every LinkMap-visible text passes lmGuard in the /api/v1 route.
 // ---------------------------------------------------------------------------
 
+import { settingsOf, primaryDevice } from "../src/lib/report/settings.ts";
+import { eligibleChecks } from "../src/lib/rank/checkEligibility.ts";
 import fsp from "node:fs/promises";
 import nodePath from "node:path";
+import { createHash } from "node:crypto";
 import { clientIdentity, isBrandPrompt } from "../src/lib/ai/identity.ts";
 import { sourceLeaderboard } from "../src/lib/ai/metrics.ts";
 import { collectKeywordAi } from "./aiKeywords.mjs";
@@ -56,7 +60,7 @@ const miles = (a, b) => {
  *   now?: () => number,
  * }} o
  */
-export function createMarketOverview({ store, ai = () => null, readTables, learn = async () => null, base = () => null, gapTools = null, history = () => null, costs = () => null, now = Date.now, cacheDir = null }) {
+export function createMarketOverview({ store, ai = () => null, readTables, learn = async () => null, base = () => null, gapTools = null, history = () => null, costs = () => null, now = Date.now, cacheDir = null, reportPrefs = () => null, searchImpressions = async () => [] }) {
   const cache = new Map();
   const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
@@ -68,16 +72,18 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
   };
 
   /** The newest good check of each tracked keyword as of `at` (null: now). */
-  function newestChecks(clientId, kind, queries, at) {
+  function newestChecks(clientId, kind, queries, at, project, tracked) {
     if (at == null) {
       const want = new Set(queries.map(rosterKey));
-      return store.latest(clientId, { items: 100, kind }).filter((r) => want.has(rosterKey(r.keyword))).map(toCheck);
+      return eligibleLatest(store, project, tracked, { items: 100, kind }).filter((r) => want.has(rosterKey(r.keyword))).map(toCheck);
     }
     const out = [];
     for (const q of queries) {
-      const rows = store.history(clientId, q, { from: at - 45 * DAY, to: at, items: 100, limit: 80, kind }).filter((r) => !r.error && !r.suspect);
-      const r = rows[rows.length - 1];
-      if (r) out.push(toCheck(r));
+      const rows = eligibleChecks(store.history(clientId, q, { from: at - 45 * DAY, to: at, items: 100, limit: 800, kind }), project, tracked);
+      for (const device of ["mobile", "desktop"]) {
+        const r = rows.filter((c) => c.device === device).at(-1);
+        if (r) out.push(toCheck(r));
+      }
     }
     return out;
   }
@@ -151,7 +157,7 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
   /** Everything the pure builder needs, as of `at` (null: now). `slim` skips what a status-only read does not use. */
   async function collect(clientId, { at = null, slim = false } = {}) {
     if (!store) throw fail(503, "market-store-unavailable", "The market store isn't available on this server.");
-    const t = await readTables(["project", "trackedKeyword", ...(slim ? [] : ["issue", "workItem", "linkVendor"])]);
+    const t = await readTables(["project", "trackedKeyword", "servicePage", ...(slim ? [] : ["issue", "workItem", "linkVendor"])]);
     const p = (t.project ?? []).find((x) => x && x.id === clientId && live(x));
     if (!p) throw fail(404, "not-found", "No such client.");
     const tracked = (t.trackedKeyword ?? []).filter((k) => k && k.projectId === clientId && k.status !== "retired");
@@ -160,8 +166,8 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
     const asOf = at ?? now();
     const marketOf = (kw) => marketIdOf(kw, p.cities ?? [], tracked.find((k) => rosterKey(k.query) === rosterKey(kw))?.location);
 
-    const organic = newestChecks(clientId, "organic", queries, at);
-    const maps = newestChecks(clientId, "maps", queries, at);
+    const organic = newestChecks(clientId, "organic", queries, at, p, tracked);
+    const maps = newestChecks(clientId, "maps", queries, at, p, tracked);
     const grid = scansAt(clientId, at);
     const aiRows = aiRunsOf(p, at);
     const volumes = store.volumesOf(clientId);
@@ -177,7 +183,9 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
 
     const inputs = {
       now: asOf,
-      project: { id: p.id, name: p.name, domain, names: [p.business?.gmbName, p.business?.legalName, p.name].filter(Boolean), cities: p.cities ?? [], homePoint: p.homePoint ?? null, competitorDomains: p.competitorDomains ?? [], rankSchedule: p.rankSchedule ?? null, mapsSchedule: p.mapsSchedule ?? null, mapGrid: p.mapGrid ?? null, aiTracking: p.aiTracking ?? null, keywordVolumes: p.keywordVolumes ?? null },
+      project: { id: p.id, reportSettings: settingsOf(reportPrefs(p.id)), name: p.name, domain, names: [p.business?.gmbName, p.business?.legalName, p.name].filter(Boolean), cities: p.cities ?? [], homePoint: p.homePoint ?? null, competitorDomains: p.competitorDomains ?? [], rankSchedule: p.rankSchedule ?? null, mapsSchedule: p.mapsSchedule ?? null, mapGrid: p.mapGrid ?? null, aiTracking: p.aiTracking ?? null, keywordVolumes: p.keywordVolumes ?? null },
+      coreServices: (t.servicePage ?? []).filter((s) => s.projectId === p.id && s.core).map((s) => s.name),
+      gscImpressions: await searchImpressions(p, asOf).catch(() => []),
       keywords: tracked,
       aiPrompts: p.aiPrompts ?? [],
       organic,
@@ -205,10 +213,10 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
     // --- AI for the keyword as typed: the paid runs (AI Mode, the chat assistants) and Google's AI Overview read out of the Google checks ---
     // A keyword naming the client is a brand check: left out, as the prompts' brand checks are.
     try {
-      const kw = collectKeywordAi({ project: p, tracked, aiStore: ai(), marketStore: store, organic, at, names: null });
+      const kw = collectKeywordAi({ project: p, tracked, aiStore: ai(), marketStore: store, at: asOf, names: null });
       const brand = new Set(kw.tracked.filter((k) => isBrandPrompt({ text: k.query }, kw.client)).map((k) => rosterKey(k.query)));
-      inputs.aiKeywordRuns = [...kw.runs, ...kw.overviews.map((v) => v.run).filter(Boolean)].filter((r) => !brand.has(rosterKey(r.keyword)));
-      inputs.aiKeywordOverviews = kw.overviews.filter((v) => !brand.has(rosterKey(v.keyword))).map((v) => ({ keyword: v.keyword, state: v.state, at: v.at, checkId: v.checkId }));
+      inputs.aiKeywordRuns = [...kw.runs.filter((r) => !brand.has(rosterKey(r.keyword))), ...kw.overviews.map((v) => v.run).filter(Boolean)];
+      inputs.aiKeywordOverviews = kw.overviews.map((v) => ({ keyword: v.keyword, state: v.state, at: v.at, checkId: v.checkId }));
     } catch {
       /* the keyword answers are optional: without them the cell is "not measured" */
     }
@@ -218,11 +226,12 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
     const from = asOf - HISTORY_DAYS * DAY;
     for (const q of queries) {
       for (const c of store.history(clientId, q, { from, to: asOf, items: 30, limit: HISTORY_DAYS + 10, kind: "organic" })) {
-        if (c.error || c.suspect) continue;
+        if (!eligibleChecks([c], p, tracked).length) continue;
+        if ((c.device ?? "desktop") !== primaryDevice(settingsOf(reportPrefs(p.id)))) continue;
         inputs.history.organic.push({ keyword: c.keyword, at: c.checkedAt, position: domain ? positionOf(c.items ?? [], domain) : null });
       }
       for (const c of store.history(clientId, q, { from, to: asOf, items: 20, limit: HISTORY_DAYS + 10, kind: "maps" })) {
-        if (c.error || c.suspect) continue;
+        if (!eligibleChecks([c], p, tracked).length) continue;
         inputs.history.maps.push({ keyword: c.keyword, at: c.checkedAt, position: mapsPositionOf(c.items ?? [], domain ?? "", inputs.project.names, "maps", clientCid(p)) });
       }
     }
@@ -312,7 +321,7 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
   };
   // A copy of each overview on disk (cacheDir), so a restart (every deploy) serves the last one at once while the fresh one builds behind
   // it, instead of the first visitor waiting the whole build. Best effort: a missing or broken file is simply a cold build.
-  const fileOf = (key) => nodePath.join(cacheDir, `${Buffer.from(key).toString("base64url")}.json`);
+  const fileOf = (key) => nodePath.join(cacheDir, `${createHash("sha256").update(key).digest("hex")}.json`);
   function saveCopy(key, entry) {
     if (!cacheDir) return;
     const file = fileOf(key);
@@ -343,7 +352,7 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
   };
 
   /** One client's overview. */
-  const overview = (clientId) => cached(`o|${clientId}`, async () => buildOverview(await collect(clientId)));
+  const overview = (clientId) => cached(`o|${clientId}|${JSON.stringify(settingsOf(reportPrefs(clientId)))}`, async () => buildOverview(await collect(clientId)));
 
   /** One row per client: markets won or lost, per service, with this week's changes. */
   const fleet = () =>

@@ -1,0 +1,83 @@
+import { packagePlan, packageAllowsWebsite } from '../packages/model.ts';
+import { mapsOnlyNextText } from '../packages/report.ts';
+import { priorityGroupCards } from './priorityGroups.ts';
+import { pageName } from "./brand/plain.ts";
+import { sameLayout } from "./gridPicture.ts";
+import type { ClientReport } from "./monthly.ts";
+import type { ReportCards, DropCard, WinCard } from "./custom.ts";
+import {formatNumber} from './formatNumber.ts';
+
+const pct = (n: number) => `${formatNumber(Math.round(Math.abs(n) * 10) / 10,1)}%`;
+/** Every comparison printed by the new layout has an honest, non-causal read. */
+export function autoCards(r: ClientReport): Required<ReportCards> {
+  const wins: WinCard[] = [], drops: DropCard[] = [];
+  const gone = new Set([...(r.hidden ?? []), ...(r.custom?.hidden ?? [])]);
+  const compare = (section: string, label: string, now: number | null | undefined, before: number | null | undefined, lower = false, unit = "", measuredChange?: number | null) => {
+    if (gone.has(section) || now == null || before == null) return;
+    const delta = measuredChange ?? (now - before);
+    // A smaller underlying change must not produce identical displayed percentages.
+    if (delta === 0 || (unit === "%" && now === before)) return;
+    const better = lower ? delta < 0 : delta > 0;
+    const shownNow=formatNumber(now,1),shownBefore=formatNumber(before,1);
+    const title = measuredChange == null || unit === "%" ? `${label}: ${shownNow}${unit}, from ${shownBefore}${unit}` : `${label}: ${shownNow}${unit}, down ${lower ? `${formatNumber(Math.abs(measuredChange),1)} places` : pct(measuredChange)}`;
+    if (better && (section === "ai" || label === "Clicks from Google")) wins.push({number:section === "ai" ? `${shownBefore} to ${shownNow}` : measuredChange == null ? before ? pct((now - before) / before * 100) : shownNow : pct(measuredChange),title:label,sentence:section === "search" ? `${shownNow}${unit} this month. The change is shown in the Google details.` : `${shownNow}${unit} this month, from ${shownBefore}${unit} before.`});
+    else if (!better) drops.push({title,why:"These readings do not tell us why this changed.",whatWeDo:"We will check the next reading and review the related work."});
+  };
+  const s = r.search;
+  if (s) for (const [key,label,lower] of [["clicks","Clicks from Google",false],["impressions","Times shown in Google",false],["ctr","Shown and clicked",false],["position","Average place on Google",true]] as const) {
+    const scale = key === "ctr" ? 100 : 1;
+    const round = (v: number | null | undefined) => v == null ? v : Math.round(v * scale * 10) / 10;
+    compare("search",label,round(s.totals[key]),round(s.previous?.[key]),lower,key === "ctr" ? "%" : "",s.vsPrevious?.[key]);
+  }
+  const a = r.analytics;
+  if (a) for (const [key,label] of [["visits","Visits from Google"],["stayed","Stayed and looked around"],["leads","Leads from Google"],["leadRate","Leads per visit"]] as const) { const scale = ["stayed","leadRate"].includes(key) ? 100 : 1; const f = a[key]; compare("analytics",label,f ? Math.round(f.now*scale*(key==="stayed"?1:10))/(key==="stayed"?1:10) : null,f?.prev == null ? null : Math.round(f.prev*scale*(key==="stayed"?1:10))/(key==="stayed"?1:10),false,scale===100 ? "%" : "",f?.changePct); }
+  const rank = r.rankings;
+  if (rank) {
+    compare("rankings","Page 1 on Google",rank.summary.googlePage1ComparableNow ?? rank.summary.googlePage1Now,rank.summary.comparable ? rank.summary.googlePage1Start : null);
+    compare("rankings","Top 3 on Google",rank.summary.googleTop3ComparableNow ?? rank.summary.googleTop3Now,rank.summary.comparable ? rank.summary.googleTop3Start : null);
+    compare("rankings","Top 3 on the Google map",rank.summary.mapTop3ComparableNow,rank.summary.mapComparable ? rank.summary.mapTop3Start : null);
+  }
+  for (const picture of r.local?.grid?.pictures??[]) if (picture.before && picture.now.day.slice(0,7)<=r.month && picture.before.day < picture.now.day && sameLayout(picture.before,picture.now)) compare("mapGrid",`${picture.keyword}, map top 3`,picture.now.shareTop3,picture.before.shareTop3,false,"%");
+  const m = r.marketShare;
+  if (m) {
+    compare("marketShare","Search visibility",m.overall.share,m.overall.was);
+  }
+  if (r.ai) for (const p of r.ai.platforms.filter(p=>p.named.of>=10 && (p.namedBefore?.of??0)>=10 && p.changePoints!=null)) compare("ai",`${p.label} answers naming you`,p.named.hits,p.namedBefore?.hits);
+  if (!gone.has("ai")) for (const question of r.ai?.lost ?? []) drops.push({title:`No longer named: ${question.prompt}`,why:"AI answers can change between checks. The cause is not recorded.",whatWeDo:"We will check this question again and review the related page."});
+  const items = r.next.items.slice(0,3);
+  const priorities = (r.next.groups?.length===3 ? priorityGroupCards(r.next.groups,r.next.month) : undefined) ?? items.map(p=>{
+    const target=p.target?/^https?:/i.test(p.target)?pageName(p.target,{cap:true}):p.target.includes(',')?'your confirmed services':p.target:'';
+    const why=p.why?.startsWith('Carried from the saved report priority')?'':p.why?.startsWith('Keep the listing accurate for')?'Keep the listing accurate for your confirmed services. Existing categories stay unchanged until you decide.':p.why??'';
+    return {text:`${p.planStatus==="proposed"?"Proposed: ":""}${p.title}${why?` ${why}`:""} (${p.status??"planned"}; ${p.owner??"Unassigned agency role"}${target?`; ${target}`:""})`,date:p.dueOn?`Original due date: ${p.dueOn}`:p.dueRule?`Proposed timing: ${p.dueRule}`:"Date to be agreed"};
+  });
+  return {wins:wins.slice(0,3),drops,priorities};
+}
+export function resolvedCards(r: ClientReport): Required<ReportCards> {
+  const auto = autoCards(r);
+  const drops=(r.custom?.drops ?? auto.drops).filter(d=>{
+    const unchanged=/^Shown and clicked:\s*([\d,.]+)%, from ([\d,.]+)%\s*$/.exec(d.title);
+    return !unchanged || Number(unchanged[1].replaceAll(',',''))!==Number(unchanged[2].replaceAll(',',''));
+  }).map(d=>{
+    // Owner card source stays intact. Format only the numeric part of known result comparisons.
+    const comparison=/^((?:Clicks from Google|Times shown in Google|Visits from Google|Leads from Google|Page 1 on Google|Top 3 on Google|Top 3 on the Google map):\s*)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(.*)$/.exec(d.title);
+    return comparison?{...d,title:comparison[1]+formatNumber(Number(comparison[2].replaceAll(',','')),1)+comparison[3]}:d;
+  });
+  const pkg=r.nextClientPackage??r.clientPackage;
+  let priorities=r.custom?.priorities ?? auto.priorities;
+  if(pkg && !packageAllowsWebsite(pkg))priorities=priorities.map(p=>({...p,text:mapsOnlyNextText(p.text)})).filter(p=>p.text);
+  if(pkg?.state==='set' && pkg.effective) {
+    const drafts=packagePlan(pkg,r.next.month).drafts;
+    const content=drafts.filter(d=>d.key==='blogs'||d.key==='locationPages');
+    if(content.length){
+      const names=content.map(d=>d.key==='blogs'?(d.quantity===1?'an SEO blog':'SEO blogs'):(d.quantity===1?'a location page':'location pages'));
+      const text=`Proposed: Prepare ${names.join(' and ')} for your website.`;
+      if(!priorities.some(p=>p.text.includes(text))){
+        const site=priorities.findIndex(p=>/\b(?:website|web pages?|blogs?|schema|technical|location pages?)\b/i.test(p.text));
+        if(site>=0)priorities=priorities.map((p,i)=>i===site?{...p,text:`${p.text} ${text}`} : p);
+        else if(priorities.length<3)priorities=[...priorities,{text,date:`In ${r.next.monthLabel}`}];
+        else priorities=priorities.map((p,i)=>i===1?{...p,text:`${p.text} ${text}`} : p);
+      }
+    }
+  }
+  return {wins:r.custom?.wins ?? auto.wins,drops,priorities};
+}

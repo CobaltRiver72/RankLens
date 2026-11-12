@@ -1,3 +1,4 @@
+import {PackagePlanPanel} from './client/Package';
 // ---------------------------------------------------------------------------
 // Work Plan — what I owe this client, and what I have already done for them.
 //
@@ -267,6 +268,7 @@ export function WorkPlan() {
 
   return (
     <ScrollView>
+      <PackagePlanPanel client={projectId}/>
       <PageHeader
         title="Work Plan"
         subtitle={allItems.length ? `${openCount} open · ${completed} completed${project?.name ? ` · ${project.name}` : ""}` : "Plan the next three months and keep a dated record of what you shipped"}
@@ -286,7 +288,7 @@ export function WorkPlan() {
                 setDrafting(true);
               }}
             >
-              Draft from data
+              Draft from package
             </Button>
             <Button onClick={() => setAdding((v) => !v)}>
               <Plus /> Add work

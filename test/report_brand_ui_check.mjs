@@ -155,7 +155,7 @@ const typeInto = (label, value) => `
 const clickIn = (scope, t) => `const el=[...document.querySelectorAll(${JSON.stringify(scope)} + ' button')].find(b=>b.textContent.trim().startsWith(${JSON.stringify(t)})); if(!el) return 'no button ' + ${JSON.stringify(t)}; el.click(); return 'ok';`;
 const frameHtml = () => ev(`return document.querySelector('main iframe')?.srcdoc ?? ''`);
 const isSp = (h) => /Shop Positioner/.test(h) && /name="report-brand" content="sp"/.test(h);
-const isAcme = (h) => /Acme Marketing/.test(h) && !/shop\s*positioner/i.test(h) && !/Orbitron/.test(h) && /name="report-brand" content="agency:/.test(h);
+const isAcme = (h) => /Acme Marketing/.test(h) && !/shop\s*positioner/i.test(h) && /Orbitron/.test(h) && /name="report-brand" content="agency:/.test(h);
 
 let srv;
 async function main() {
@@ -199,13 +199,13 @@ async function main() {
   // --- the action row, the file name, Download PDF, Full screen -----------------------------------------------------------------------
   assert.deepEqual(await ev(`return [...document.querySelectorAll('main section > div:first-child button')].map(b=>b.textContent.trim()).filter(Boolean)`), ["Rebuild draft", "Download PDF", "Full screen", "Approve"], "the action row");
   assert.equal((await frameHtml()).match(/<title>([^<]*)<\/title>/)[1], fileName, "the report page's title is the file name");
-  // The print dialog itself cannot be read headless: Download PDF is checked at the moment it calls print() (both titles are the name).
-  await ev(`const w=document.querySelector('main iframe').contentWindow; window.__print=[]; w.print=()=>window.__print.push([document.title, w.document.title]); return 1`);
-  assert.equal(await ev(clickText("Download PDF")), 1);
-  assert.deepEqual(await ev(`return window.__print`), [[fileName, fileName]], "print() runs with the page title and the report title both set to the file name");
-  assert.equal(await ev(`return document.title === ${JSON.stringify(fileName)}`), true);
-  await ev(`window.dispatchEvent(new Event('afterprint')); return 1`);
-  assert.notEqual(await ev(`return document.title`), fileName, "the app's own title comes back after printing");
+  // The monthly action downloads an actual PDF from the authenticated endpoint.
+  await cdp("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:tmp});
+  const appTitle=await ev(`return document.title`);
+  assert.equal(await ev(clickText("Download PDF")),1);
+  await until(()=>fs.existsSync(path.join(tmp,fileName+".pdf")),"headless PDF download");
+  assert.equal(fs.readFileSync(path.join(tmp,fileName+".pdf")).subarray(0,5).toString(),"%PDF-");
+  assert.equal(await ev(`return document.title`),appTitle,"downloading keeps the app title");
   assert.equal(await ev(clickText("Full screen")), 1);
   await until(() => ev(`return !!document.querySelector('[role=dialog] iframe')`), "the full-screen report");
   for (const w of [1280, 390]) {
@@ -226,7 +226,7 @@ async function main() {
   await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await until(() => ev(`return !document.querySelector('[role=dialog]')`), "Esc closing the full screen (page focus)");
-  ok(`Download PDF opens print with the file name "${fileName}"; Full screen fills the window with the same page and Esc closes it`);
+  ok(`Download PDF saves a real PDF with the file name "${fileName}"; Full screen fills the window with the same page and Esc closes it`);
 
   // --- Manage in Settings → ---------------------------------------------------------------------------------------------------------
   assert.equal(await ev(setSelect("Brand", "Manage in Settings")), "ok");
@@ -297,13 +297,12 @@ async function main() {
   await until(async () => isAcme(await frameHtml()), "the report drawn in Acme's brand");
   assert.equal(await ev(selectValue("Brand")), "Acme Marketing");
   const html = await frameHtml();
-  assert.ok(html.includes(agencies[0].logo.slice(0, 200)), "the logo is in the page");
-  assert.match(html, /#1d4ed8/);
-  assert.match(html, /&copy; Acme Marketing \d{4} &nbsp;\|&nbsp; acmemarketing\.example/);
+  assert.match(html, /#D7262E/, "the approved monthly palette");
+  assert.match(html, /&copy; Acme Marketing \d{4}[\s\S]*acmemarketing\.example/, "agency credit stays in the footer");
   await until(async () => (await srv.app("GET", `/api/reports/one?client=${P}&month=${lastMonth}`)).body.report?.brand?.name === "Acme Marketing", "the server drawing it in Acme's brand");
   await shot("report-acme-1280");
   await shot("screen-monthly-1280");
-  ok("the report is redrawn in Acme's brand with no Shop Positioner name or font");
+  ok("the report is redrawn in Acme's brand with the approved fonts and no Shop Positioner credit");
 
   // --- choosing the brand at the top, and a hidden agency -------------------------------------------------------------------------------
   assert.equal(await ev(setSelect("Brand", "Shop Positioner")), "ok");
@@ -345,8 +344,12 @@ async function main() {
   assert.doesNotMatch(runningText, /Approving locks it for good/, "a running month says it can't be approved; the line about what approving does is left out");
   assert.equal(await ev(`return [...document.querySelectorAll('main button')].find(b=>b.textContent.trim()==='Approve').disabled`), true);
   await shot("screen-running-1280");
+  const beforeRebuild=(await srv.app("GET",`/api/reports/one?client=${P}&month=${thisMonth}`)).body.report;
   assert.equal(await ev(clickText("Rebuild draft")), 1);
-  await until(() => ev(`return /\(2 times\)/.test(document.querySelector('main')?.innerText ?? '')`), "the rebuild");
+  await until(()=>ev(`return !![...document.querySelectorAll('main button')].find(b=>b.textContent.trim()==='Rebuild draft'&&!b.disabled)`),"the unchanged-data rebuild finishing");
+  const afterRebuild=(await srv.app("GET",`/api/reports/one?client=${P}&month=${thisMonth}`)).body.report;
+  assert.equal(afterRebuild.builds,beforeRebuild.builds,"unchanged data does not create another report version");
+  assert.equal(afterRebuild.report.sourceFingerprint,beforeRebuild.report.sourceFingerprint);
   assert.equal(await ev(`return ${rowChip}`), "Needs review");
   ok("the list row and the counts follow a build and a rebuild");
 

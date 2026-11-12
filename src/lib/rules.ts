@@ -1,5 +1,6 @@
+import { identityClassifier, approvedNames } from "./identity/classifier.ts";
 import { db, type Project } from "@/lib/db";
-import { deriveBrandTerms, makeBrandMatcher, enrichQuery } from "@/lib/engine/enrich";
+import { enrichQuery } from "@/lib/engine/enrich";
 
 export interface ProjectRules {
   brandTerms: string[];
@@ -15,7 +16,7 @@ export interface ProjectRules {
  */
 export function rulesFor(p?: Partial<Project>): ProjectRules {
   return {
-    brandTerms: p?.brandTerms !== undefined ? p.brandTerms : deriveBrandTerms(p?.name, p?.client),
+    brandTerms: p?.brandTerms !== undefined ? p.brandTerms : approvedNames({name:p?.name,domain:p?.domain??p?.client,business:p?.business,aiAliases:p?.aiAliases}),
     services: p?.serviceTerms ?? [],
     cities: p?.cities ?? [],
   };
@@ -44,7 +45,8 @@ export async function setEnrichmentRules(
  */
 export async function reEnrichProject(project: Project): Promise<number> {
   const rules = rulesFor(project);
-  const isBranded = makeBrandMatcher(rules.brandTerms);
+  const classify=identityClassifier({...project,brandTerms:rules.brandTerms});
+  const isBranded=(q:string)=>classify(q)==="brand";
   const opts = { cities: rules.cities, services: rules.services };
   return db.transaction("rw", db.queryRow, async () => {
     const rows = await db.queryRow.where("projectId").equals(project.id).toArray();

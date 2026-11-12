@@ -33,9 +33,9 @@ export function bullet(text: string): string {
 }
 
 /** The stat row along the bottom of the short version: up to four, only the ones with a real number behind them. */
-export function statRow(stats: { value: string; label: string }[]): string {
+export function statRow(stats: { value: string; label: string; id?: string }[]): string {
   const s = stats.slice(0, 4);
-  return s.length >= 2 ? `<div class="stats">${s.map((x) => `<div class="stat"><div class="n${x.value === TO_CONFIRM ? " tc" : ""}">${esc(x.value)}</div><div class="t">${esc(x.label)}</div></div>`).join("")}</div>` : "";
+  return s.length >= 1 ? `<div class="stats">${s.map((x) => `<div data-report-key="${esc(x.id ?? x.label)}" data-copy-kind="stat" class="stat"><div class="n${x.value === TO_CONFIRM ? " tc" : ""}">${esc(x.value)}</div><div class="t">${esc(x.label)}</div></div>`).join("")}</div>` : "";
 }
 
 /** A panel: the soft grey block with a red edge (a recovery story, a note, a reason). */

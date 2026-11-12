@@ -31,6 +31,7 @@
 // ---------------------------------------------------------------------------
 
 import crypto from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs/promises";
 import { once } from "node:events";
 import { createReadStream, createWriteStream } from "node:fs";
@@ -298,6 +299,17 @@ export function createVaultRoutes(opts) {
   const countsSidecar = path.join(dataDir, "vault-counts.json");
   const activity = createActivityLog(dataDir);
   const virginSentinel = path.join(dataDir, "vault-virgin");
+  // A report may reuse only these small tables after its evidence writes finish.
+  // The scope belongs to this vault instance and expires with the caller; it is never a global cache.
+  const readSnapshots = new AsyncLocalStorage();
+  const snapshotTables = new Set(["project", "workItem", "linkPlanItem", "prRelease", "syndication", "issue", "annotation", "googleUpdate", "trackedKeyword", "servicePage", "profileEntry", "reportAgency", "sitePage"]);
+  function withReadSnapshot(snapshot, fn) {
+    const names = Object.keys(snapshot?.tables ?? {});
+    if (!Number.isFinite(snapshot?.mtimeMs) || names.length > 13 || !names.every(name => snapshotTables.has(name) && Array.isArray(snapshot.tables[name]))) {
+      throw new Error("A report read scope needs a dated snapshot of at most thirteen small reporting tables.");
+    }
+    return readSnapshots.run(snapshot, fn);
+  }
 
   const gzipBackups = !!opts.gzipBackups;
   const requirePrecondition = !!opts.requirePrecondition;
@@ -1346,6 +1358,11 @@ export function createVaultRoutes(opts) {
     if (!names.length || names.length > 32 || !names.every((n) => isTableName(n) || n === "~tombstones")) {
       return sendJson(res, 400, { ok: false, code: "bad-names", error: "names must be 1–32 comma-separated table names" });
     }
+    const scoped = readSnapshots.getStore();
+    // A concurrent owner write invalidates this optimization immediately. Unknown tables and hash requests use the normal reader.
+    if (scoped && q.get("hashes") !== "1" && names.every(name => Object.hasOwn(scoped.tables, name)) && await mtime() === scoped.mtimeMs) {
+      return sendJson(res, 200, { ok: true, mtimeMs: scoped.mtimeMs, tables: Object.fromEntries(names.map(name => [name, scoped.tables[name]])) });
+    }
     let fh;
     try {
       fh = await fs.open(file, "r");
@@ -1573,5 +1590,5 @@ export function createVaultRoutes(opts) {
     );
   }
 
-  return { handle, sweepTmp, sendJson, checkpoint, activity, exclusive, paths: { dataDir, file, backupsDir } };
+  return { handle, sweepTmp, sendJson, checkpoint, activity, exclusive, withReadSnapshot, paths: { dataDir, file, backupsDir } };
 }

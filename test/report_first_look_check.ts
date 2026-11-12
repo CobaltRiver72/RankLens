@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import {firstRankLook,firstAiLook} from '../server/reportFirstLook.mjs';
+import {renderReportHtml,buildReport} from '../src/lib/report/monthly.ts';
+import {monthlyInput} from './lib/brandFixture.ts';
+import {CHATGPT_UPDATE_TEXT,seoReport} from '../src/lib/report/sharedUpdates.ts';
+const at=(day:string)=>Date.parse(day+'T18:00:00Z');
+const project={id:'p',name:'Eclipse Auto Pros',domain:'example.com',cities:['Sturgis']};
+const tracked=[{query:'window tinting',location:'Sturgis',tier:'money',status:'active'},{query:'ppf sturgis',location:'Sturgis',tier:'money',status:'active'}];
+const check=(keyword:string,date:string,rank:number,device='mobile')=>({keyword,location:'Sturgis',device,checkedAt:at(date),depth:20,items:[{type:'organic',domain:'example.com',rankGroup:rank}]});
+const organic=[check('window tinting','2026-10-30',1),check('window tinting','2026-11-03',4),check('window tinting','2026-11-06',2),check('ppf sturgis','2026-11-03',1,'desktop'),check('ppf sturgis','2026-11-04',9)];
+const maps=[{...check('window tinting','2026-11-04',1),items:[{type:'maps',domain:'example.com',rankGroup:1}]}];
+const store={checksBetween:(_id:string,o:{kind:string})=>o.kind==='organic'?organic:maps,mapsListings:()=>[]};
+const first=firstRankLook(store,project,tracked,'2026-10',['mobile'])!;
+assert.equal(first.firstAt,at('2026-11-03'));assert.equal(first.ranks.find((r:any)=>r.keyword==='window tinting')?.google?.rank,4,'Use the first reading, not a later better rank or an October test');assert.equal(first.ranks.find((r:any)=>r.keyword==='ppf sturgis')?.google?.rank,9,'Computer checks cannot substitute for phone readings');
+assert.equal(firstRankLook(store,{...project,name:'Other Shop'},tracked,'2026-10',['mobile']),null,'Existing October tracking cannot be labelled new November tracking');
+const ai=firstAiLook([{id:'1',platform:'chatgpt',at:at('2026-11-04'),cycleAt:1,mentioned:true},{id:'2',platform:'chatgpt',at:at('2026-11-04'),cycleAt:1,mentioned:false},{id:'5',platform:'chatgpt',at:at('2026-11-06'),cycleAt:1,mentioned:true},{id:'3',platform:'chatgpt',at:at('2026-11-06'),cycleAt:2,mentioned:true},{id:'4',platform:'chatgpt',at:at('2026-11-04'),cycleAt:1,status:'failed',mentioned:true}]);
+assert.equal(ai.length,1);assert.equal(ai[0].hits,1);assert.equal(ai[0].of,2);
+const report=buildReport(monthlyInput());report.client.name=project.name;report.firstLook={...first,ai};
+report.workGroups=[{area:'off',label:'Setup',items:[{id:'setup',line:'Updated saved tracking settings during the month. Setup is separate from receiving results.',doneOn:'2026-10-30',kind:'other'}]}] as never;
+const original=JSON.stringify(report),html=renderReportHtml(report);
+assert.equal(JSON.stringify(report),original);assert.match(html,/Tracking started November 2026\. Your first results are below, and your November report will show the change\./);assert.match(html,/#4 · November 2026/);assert.match(html,/#1 · November 2026/);assert.match(html,/1 of 2 answers · November 2026/);assert.doesNotMatch(html,/Set up tracking for 2 searches on Google, the Google map and AI tools\./);assert.doesNotMatch(html,/Updated saved tracking settings during the month/);
+const overview=html.match(/<section id="overview"[^]*?<\/section>/)![0];assert.doesNotMatch(overview,/Search visibility|AI answers that named you/);assert.ok(!html.includes(CHATGPT_UPDATE_TEXT));assert.equal((html.match(/id="coming-from-chatgpt"/g)??[]).length,0);
+for(const name of ['LVDetailer','LV Detailer','Monochrome Tattoo','Colbern Comm','EVO Solution','WeAreCarCare','NVS Customs','Acme Plumbing (Sample)']){assert.equal(seoReport({name}),false);assert.ok(!renderReportHtml({...report,client:{...report.client,name}}).includes(CHATGPT_UPDATE_TEXT));}
+assert.equal(seoReport({name:'DaVinci of Michigan'}),true);
+for(const name of ['Curbside Detail','DaVinci Detail'])assert.ok(!renderReportHtml({...report,client:{...report.client,name}}).includes(CHATGPT_UPDATE_TEXT));
+assert.equal(seoReport({name:'Future Non SEO',seo:false}),false);assert.ok(!renderReportHtml({...report,month:'2026-11',firstLook:undefined}).includes(CHATGPT_UPDATE_TEXT),'Shared update stays absent in future months');
+console.log('First look PASS: real first dates, first rather than best/later readings, phone-only scope, dated counts, failed-answer exclusion, empty-card replacement, setup copy, owner preservation and removed shared block.');

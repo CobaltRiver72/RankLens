@@ -1,3 +1,4 @@
+import { clientWorkVolumeHtml, clientPresentationHtml } from './content.ts';
 // ---------------------------------------------------------------------------
 // "Year in review" (docs/DATA-PLAN.md §6): a client's monthly frozen summaries as trends, the biggest wins, what worked best for the client, and room for
 // next year's plan. It reads ONLY stored snapshots (the baseline and the monthly summaries), never today's live numbers, so it never shifts when a
@@ -265,10 +266,10 @@ export function renderYearHtml(r: YearReport, brand: BrandSpec = SP_BRAND): stri
       { head: "Rating", get: (t) => (t.rating == null ? null : String(t.rating)) },
     ];
     const cols = allCols.filter((c) => rowsAll.some((t) => c.get(t) != null));
-    add("rank", `<section><h2>Month by month</h2><p class="src">Each point is a monthly summary written once at the end of its month. The dashed line is the starting point (${start ? esc(longDay(r.startedOn)) : TO_CONFIRM}).</p><div class="trends">${chart("Clicks from Google a day", (t) => t.clicksPerDay)}${chart("Searches on page 1", (t) => t.page1)}${chart("Searches in Google's top 3", (t) => t.top3)}${chart("Map: share of spots in the top 3", (t) => t.mapTop3Share, "%")}${chart("AI answers naming the business", (t) => t.aiNamedPct, "%")}${chart("Google reviews", (t) => t.reviews)}${chart("Websites linking to the site", (t) => t.referringDomains)}${chart("Work finished to date", (t) => t.workDone)}${r.series.some((t) => t.issuesFound) ? chart("Site issues still open", (t) => t.issuesOpen ?? null) + chart("Site issues fixed to date", (t) => t.issuesFixed ?? null) : ""}</div>
+    add("rank", `<section><h2>Month by month</h2><p class="src">Each point is a monthly summary written once at the end of its month. The dashed line is the starting point (${start ? esc(longDay(r.startedOn)) : TO_CONFIRM}).</p><div class="trends">${chart("Clicks from Google a day", (t) => t.clicksPerDay)}${chart("Searches on page 1", (t) => t.page1)}${chart("Searches in Google's top 3", (t) => t.top3)}${chart("Map: share of spots in the top 3", (t) => t.mapTop3Share, "%")}${chart("AI answers naming the business", (t) => t.aiNamedPct, "%")}${chart("Google reviews", (t) => t.reviews)}${r.series.some((t) => t.issuesFound) ? chart("Site issues still open", (t) => t.issuesOpen ?? null) + chart("Site issues fixed to date", (t) => t.issuesFixed ?? null) : ""}</div>
 ${table(`<th>Month</th>${cols.map((c) => `<th class="n">${esc(c.head)}</th>`).join("")}`, rowsAll.map((t) => `<tr><td>${esc(t.label)}</td>${cols.map((c) => { const v = c.get(t); return v == null ? `<td class="n tc">${TO_CONFIRM}</td>` : `<td class="n">${esc(v)}</td>`; }).join("")}</tr>`).join(""))}</section>`);
   }
-  if (r.wins.length) add("rank", `<section><h2>The biggest wins</h2><ul class="work">${r.wins.map((w) => `<li><strong>${esc(P(w.text))}</strong><div class="sub">Source: ${esc(P(w.source))}</div></li>`).join("")}</ul></section>`);
+  if (r.wins.length) add("rank", `<section><h2>The biggest wins</h2><ul class="work">${r.wins.filter(w=>!/\b(?:links?|linking|backlinks?|citations?|listings?|articles?|work (?:done|finished))\b/i.test(w.text)).map((w) => `<li><strong>${esc(P(w.text))}</strong><div class="sub">Source: ${esc(P(w.source))}</div></li>`).join("")}</ul></section>`);
 
   // --- the honest part: a year is read as a year, not month against month ---
   const notes = [...r.notes, `Figures come from the frozen monthly summaries (Google's search data, our ranking checks, Google Maps scans, AI answers and our work records), where this site has them. A number we do not have says ${TO_CONFIRM}.`];
@@ -291,12 +292,12 @@ ${table(`<th>Month</th>${cols.map((c) => `<th class="n">${esc(c.head)}</th>`).jo
 
   const heads = r.headline;
   const subBits = [`Work began ${esc(longDay(r.startedOn))}${r.through ? `, through ${esc(monthLabel(r.through))}` : ""}`, r.client.domain ? esc(r.client.domain) : "", `${r.monthsCovered} of 12 months covered`, r.preparedBy ? `prepared by ${esc(r.preparedBy)}` : ""].filter(Boolean);
-  return renderBrandDoc({
+  return clientPresentationHtml(clientWorkVolumeHtml(renderBrandDoc({
     title: `${r.client.name}, year in review`,
     year: Number((r.through ?? r.startedOn).slice(0, 4)),
     cover: { eyebrow: COVER_EYEBROW, lines: [r.client.name, "Year in review"], red: "SEO Report", sub: subBits.join(" &nbsp;&middot;&nbsp; ") },
     short: { title: "The year in a few lines", bullets: heads.map(bullet), empty: "There are not yet enough stored months to say anything.", stats: "" },
     sections: sec,
     closing: { eyebrow: `{brand} &nbsp;&middot;&nbsp; ${esc(r.client.name)}`, line1: r.complete ? "A year of work." : "The work so far.", line2: "Here is what it added up to." },
-  }, brand);
+  }, brand)));
 }

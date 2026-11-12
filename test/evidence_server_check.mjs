@@ -82,7 +82,7 @@ const srv = await startThrowawayServer({
     // a map check that has the client's own listing (so the tracker knows which business is the client)
     store.addCheck({ id: "m1", projectId: "c1", keyword: "ceramic coating naples", kind: "maps", locationName: "Naples,Florida,United States", device: "desktop", depth: 20, checkedAt: NOW - 3 * 86_400_000, items: [{ type: "maps", rankGroup: 1, title: "Demo Shop", domain: "demo-shop.invalid", url: "https://demo-shop.invalid/", cid: "c-you", ratingValue: 4.8, ratingVotes: 40 }, { type: "maps", rankGroup: 2, title: "Rival Shop", domain: "rival.invalid", cid: "c-rival" }], itemTypes: ["maps"] }, "schedule");
     store.addEvents([
-      { id: "gbp|c1|c-you|d1|gbp_category", project: "c1", keyword: "(business profile)", kind: "gbp_category", severity: "normal", at: NOW - 86_400_000, day: day(NOW - 86_400_000), who: "Demo Shop", summary: "Demo Shop added a category: \"Paint protection\".", detail: { added: ["Paint protection"], cid: "c-you", you: true } },
+      { id: "gbp|c1|c-you|d1|gbp_category", project: "c1", keyword: "(business profile)", kind: "gbp_category", severity: "normal", at: NOW - 86_400_000, day: day(NOW - 86_400_000), who: "Demo Shop", summary: "Demo Shop added a category: \"Paint protection\".", detail: { added: ["Paint protection"], cid: "c-you", you: true,agencyOwned:true,actor:"recorded agency operator",actionId:"w-cat" } },
       { id: "gbp|c1|c-rival|d1|gbp_category", project: "c1", keyword: "(business profile)", kind: "gbp_category", severity: "normal", at: NOW - 86_400_000, day: day(NOW - 86_400_000), who: "Rival Shop", summary: "Rival added a category.", detail: { added: ["X"], cid: "c-rival", you: false } },
     ]);
     store.addReviews("c1", "c-you", [{ reviewId: "r1", rating: 5, at: NOW - 5 * 86_400_000, ownerAnswer: "Thank you!", ownerAt: NOW - 4 * 86_400_000 }, { reviewId: "r2", rating: 4, at: NOW - 3 * 86_400_000, ownerAnswer: "Thanks!", ownerAt: NOW - 2 * 86_400_000 }, { reviewId: "r3", rating: 5, at: NOW - 3 * 86_400_000 }], NOW);
@@ -116,7 +116,7 @@ try {
   assert.equal(link.clientLine, "Got a link to your ceramic coating page from gazette.example.");
   const replies = items.filter((w) => String(w.dedupeKey).startsWith("ev:replies:"));
   const total = replies.reduce((n, w) => n + Number(/Replied to (\d+)/.exec(w.title)?.[1] ?? 0), 0);
-  assert.equal(total, 2, "the client's own two replies (not the rival's, not the unanswered review)");
+  assert.equal(total, 0, "public owner replies do not establish agency ownership");
   const again = (await srv.app("POST", "/api/evidence/run?client=c1")).body.run;
   assert.equal(again.created + again.marked, 0, "a second run changes nothing");
   // the guard on a client line: the server refuses the agency's name
@@ -125,7 +125,7 @@ try {
   assert.equal(bad.body.violations[0].field, "clientLine");
   const fine = await srv.putVault({ project: [{ id: "c1", name: "Demo Shop", client: "https://demo-shop.invalid/", createdAt: 1, updatedAt: 1 }], trackedKeyword: [], workItem: [...items, wi("w-ok", "gmb-post", { clientLine: "Posted an update for you." })], linkPlanItem: [], annotation: [], issue: [], "~tombstones": [] });
   assert.equal(fine.status, 200, JSON.stringify(fine.body));
-  ok("the Work Log fills itself on a real server: the logged category change, the verified link and the replies, each done on the day it was seen; the open one stays open; a rerun adds nothing; a client line with the agency's name is refused (409)");
+  ok("the Work Log fills itself on a real server: the recorded agency category action and the verified link, each with dated proof; public owner replies stay unclaimed; the open one stays open; a rerun adds nothing; a client line with the agency's name is refused (409)");
 } finally {
   await srv.stop();
 }

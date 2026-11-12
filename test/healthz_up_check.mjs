@@ -14,7 +14,7 @@ try {
   assert.equal(h.app, "ranklens");
   assert.ok(Number.isFinite(h.startedAt));
   assert.equal(h.market, "on", "the market store");
-  assert.deepEqual(h.up, { linkmapRead: true, linkmapQueue: true, ai: true, evidence: true, reports: true, costs: true, research: true, gbpExtras: true });
+  assert.deepEqual(h.up, { linkmapRead: true, linkmapQueue: true, ai: true, evidence: true, reports: true, costs: true, research: true, gbpExtras: true, slack: true });
   assert.ok(Object.values(h.up).every((v) => typeof v === "boolean"), "booleans only: no detail leaks");
   console.log("  ✓ /healthz reports the market store, the LinkMap read routes and queue, and the AI tracker as up");
 } finally {

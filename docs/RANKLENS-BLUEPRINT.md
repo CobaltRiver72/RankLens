@@ -128,6 +128,7 @@ What's on, what it costs and how to switch it: `docs/SWITCHES.md`, and each page
   - [Link Marketplace (`marketplace`)](#link-marketplace-marketplace)
   - [Link spend (`linkspend`)](#link-spend-linkspend)
   - [Costs (`costs`)](#costs-costs)
+  - [Requests (`requests`)](#requests-requests)
   - [What worked (`whatworked`)](#what-worked-whatworked)
   - [Work · all clients (`workacross`)](#work--all-clients-workacross)
   - [Campaigns (`campaigns`)](#campaigns-campaigns)
@@ -184,7 +185,7 @@ and the line at the bottom of the sidebar that says whether your data is backed 
     Plan, Work Plan, Timeline); Client setup (Client, Imports). Click a group title to fold it; this browser remembers which are folded.
     The group holding the page you're on always stays open.
   - **Work Plan number**: open work items planned for this month or earlier.
-  - **All clients**: Link Marketplace, Link spend, Costs, What worked, Work · all clients, Campaigns, Issues · all clients. These do not
+  - **All clients**: Link Marketplace, Link spend, Costs, Requests, What worked, Work · all clients, Campaigns, Issues · all clients. These do not
     change when you switch client.
   - **New project** button at the bottom: same as the menu item.
 - *Sidebar: backup line (bottom)*
@@ -413,6 +414,30 @@ of keywords to work on.
 
 ## Reports (`reports`)
 
+**Reporting system v3, November 6, 2026.** Shared calculation and data-state repairs, stored-action evidence, recurring Work Plan priorities, native profile performance support, goal measurement definitions and versioned fleet policy extend this same reporting system. See `docs/REPORTING-SYSTEM-V3.md` for behavior, migration safeguards and reproducible acceptance. Live activation is recorded separately from implementation. Approved pages remain byte-identical.
+
+**Report fixes, 4 November 2026.** Reports use one per-client settings record: Phone (the default), Computer or Both; seven source switches (rank checks, Search Console, map grid, Business Profile, AI answers, Google AI box, Analytics); Core services only (default), All tracked or chosen markets; and a separate social/directory table, or off. These settings also drive Market's Google results, headline counts and measured work outcomes. No Ahrefs, Semrush or Mangools authority figures enter monthly client reports. Every rankings row prints its check date; the automatic tracker statement names DataForSEO and the device. Client reports do not print check-origin cities or pins: no “Checked from Shop” / city lines, row-origin annotations or origin sentence in the intro. Location matching still filters the stored checks internally; no location evidence is removed.
+
+**Every word can be edited.** `report_layout.editable` lists each copy id, its kind, automatic words, current words, whether hidden, and whether the source is auto, client or draft. The catalog includes hidden sections, individual honest-part lines, number-strip values and labels, the closing panel, sub-parts, every table header/cell/row, captions, chart legends, Work Log lines, competitor names and picture text alternatives. `edit_report_draft` accepts `content: { "id from editable": { text: "Words for this draft", hidden: false } }`; `hidden:true` hides an item (a column switch removes its header and matching cells). `null` removes the draft override and inherits the client's default; `{auto:true}` reverts to automatic copy even over a client default. `set_report_preferences content` uses the same shape for reusable defaults. Every replacement goes through the plain-words guard, refuses promises of results and numbers not present in that item's automatic evidence, and accepts only escaped text, **bold** and numbered lines. Measurements are never replaced. History keeps previous versions. Approved reports remain locked; no SEO tool approves or sends.
+
+**Fixed opening note and final glossary (4 November 2026, report version `2026-11-04-report-words-v3`).** Every monthly client report carries `note` immediately after its cover, before the short version, and `glossary` after the closing panel as its last section. These cannot be moved, hidden through the generic section switches, or used as block anchors. Reports → Settings → **Words shared by all client reports** edits the one agency-wide opening note and glossary; each save redraws draft reports and preserves previous versions. Approved reports and private approved pages remain frozen. No paid calls are made.
+
+The opening note defaults verbatim to the CEO's title and four paragraphs in `src/lib/report/editorial.ts` (source: SEO-Main/_Playbook/Report-Guidelines-CEO-2026-11-04.md). It is stored once in the shared agency defaults, never copied into client preferences. `report_defaults` reads the shared words. `set_report_defaults note:{text}` replaces the agency note; `note:null` restores the CEO version. Per client, `set_report_preferences note:{text}` overrides it, `{off:true}` switches it off, and `null` inherits again. Per draft, `edit_report_draft note:{text}` overrides either level and `null` inherits the client's or agency's setting. Draft text takes priority over a client off switch. Notes allow 2,000 characters, plain paragraphs and a **bold title line**, checked by the same report plain-words guard. `report_layout.note` lists the id, effective text, off state, source (`agency`, `client`, `draft`), and each layer; the note is also in `client_report.report.editorial.note` and the printable HTML.
+
+The shared glossary has 18 starter terms, matching forms and verbatim definitions in `editorial.ts`. `set_report_glossary entries:[{term, forms?, definition?, off?, revert?}]` adds or edits terms, switches them off/on, or restores starter words. Reverting an added term switches it off and keeps its words and history. Definitions pass the same plain-words guard; only the explicitly approved starter labels may name jargon they explain. `edit_report_draft glossary:{"Clicks":"Your definition", "Ranking":false}` replaces a definition or hides it for this draft; a term set to `null` inherits the shared definition again. Keys are canonical term names from `report_layout.glossary`, ignoring case. Unknown terms are refused for a draft. All edits persist through rebuilds.
+
+Every monthly build and redraw scans the final visible report text, after headline edits, section hiding, per-item copy changes and custom blocks, including the note. Case, singular/plural and the saved forms match whole words. Only terms that appear are included, ordered by their first appearance. Glossary definitions never trigger more terms. The last section is **Words Used in This Report**, each line `Term: definition.`; the old mini glossary is suppressed in monthly reports. `report_layout` lists both fixed ids and effective glossary entries; `client_report.report.glossary` contains the used entries. HTML and print share the same renderer. Agency defaults and every replaced draft edit retain history; nothing is deleted. SEO tools still never approve or send.
+
+**The short version.** `numberStrip` chooses up to four available measured numbers, in order (`clicks`, `page1`, `reviews`, `ai`, `leads`, `links`, `impressions`, `work`); `report_layout.numberStrip.available` lists the actual available values. An empty list hides the strip; draft `null` inherits the client default. Item copy edits change labels or hide individual cards. Values always come from stored evidence. New-review numbers stay unavailable during the unverified-review period, even if selected explicitly.
+
+**Rebuilds and plain copy.** `report_layout.warnings` identifies recognized edited headline counts that disagree with the sections, numeric content overrides whose evidence changed, and saved edits whose item is currently absent. `edit_report_draft resyncNumbers:true` previews or refreshes recognized headline page-1, map top-3, click, appearance and AI-answer counts while preserving the rest of the wording. Per-item `{auto:true}` restores the latest automatic numbers and wording. Dynamic keyword rows and work items retain their own identities across ordering changes. Custom blocks now allow 40 blocks with 6000 characters each, **bold**, and numbered lines.
+
+**Honest part and reviews.** Auto copy excludes work completed before the client's SEO start and does not point to hidden sections. The honest section remains present, but every line can be hidden or replaced. Fake listings are a per-client opt-in, default off. October 2026 and later monthly new-review/reply counts stay suppressed in every report surface until the review-data repair is verified in `reviewQuality.ts`; ratings and lifetime totals remain. Nothing claims the underlying review data has already been repaired.
+
+**Maps and visibility.** Small single-scan grids use two columns. Comparable before/after grids share a row, previous left and newest right, with both dates and top-3 coverage. A later-month preview with only an earlier scan shows it on the left and an explicitly blank “next scan not available” panel on the right; no result or percentage is invented. “Search visibility” replaces client-facing “market share,” including charts and captions. Its note explains the average of measured Google, map, map-grid and AI showing across tracked searches, out of 100, with known search demand weighting; it is not a share of sales. Below 10 readable AI-box readings, show X of Y searches and named Z times with “too few readings yet”; no bar, percentage, strongest/weakest claim or contribution to the overall number. Keyword AI-answer samples use the same minimum.
+
+**Readable report tables (4 November 2026).** Search-visibility tables reserve space for all four columns. Long Google AI-box readings wrap as normal paragraphs; numeric-cell styling never forces sentences onto one line. On narrow screens, data tables scroll within their own wrapper, with minimum widths based on their header count. This keeps keywords and headings readable without widening the report page. Map-grid pictures keep their own two-per-row layout. Print uses the available paper width and repeats table headers. Layout attributes preserve every existing MCP copy id, column edit/hide switch and revert; no report words or measurements change.
+
 **Look and wording.** Every report (and the Backlinks client summary) is drawn in the Shop Positioner brand: see `docs/REPORT-BRAND.md`.
 
 **What it's for.** The reports you send clients, and one internal report across all clients. The server builds each client's monthly report
@@ -512,6 +537,8 @@ sends a report.
 # Part 2 · Search & visibility
 
 ## Market (`market`)
+
+**Check locations and history (4 November 2026).** Reports and Market accept only checks whose saved location and request proof match the keyword's own saved city, chosen ZIP or point. Wrong-city results are set aside as suspect, never deleted. The free `review_check_locations` tool previews all mismatches (or one client) and with `dryRun:false` sets them aside and stops affected unfinished jobs. A startup audit runs before durable jobs resume; late answers from a stopped job remain stored as suspect. Every flagged result remains readable in history. “Fill in earlier months” retries unavailable months while final historical snapshots remain frozen; current report/share views may read their stored evidence with the client's current settings. Missing volume uses Search Console impressions for market weighting.
 
 **What it's for.** For the open client, how much of each market it owns. A market is one service in one area ("PPF in Naples"). Each is read
 in Google results, the map pack, the map grid, AI answers (to questions and to the keyword as typed) and Google's AI Overview. The page
@@ -2792,7 +2819,7 @@ hold, and what they wrote in their intake form. Every other page reads it.
     names the days and **Compare with your Google listing** shows both side by side (the days that differ marked):
     **Keep RankLens's hours** or **Use Google's hours** (then Save). Never replaced silently.
 - Location tab ("Where rankings are checked from")
-  - A warning until the pin is confirmed: checks run from the middle of the city.
+  - A warning until the pin is confirmed: the map pack and the map grid are checked from the middle of the city.
   - Map with the pin, the listing's name and address, and the coordinates.
   - **Confirm this is the shop** (only you can do this), **Move pin** → drag → **Save this position** / **Cancel**,
     **Use another listing** (click a grey dot), **Stop using this pin**.
@@ -2805,6 +2832,7 @@ hold, and what they wrote in their intake form. Every other page reads it.
     keywords with their own location keep it. After a save: **Use Wilmington, NC for N** (the keywords with no location) and **Move N
     to …** / **Keep them** (the keywords on the old default). Free. Per-service locations are not built (see the SERP Tracker
     section).
+  - **Check location** card (2026-11-03): where the client's Google checks are made from, one choice for **Searches for {city}** (default **The city name**) and one for **“Near me” searches** (default **The shop pin**, because a city-name near-me check came back statewide), each **The city name**, **The shop's ZIP code** (a ZIP field, default the business postal code, **Save**) or **The shop pin**. Other cities are always asked by name; the map pack, Local Finder and map grid always use the pin. Changing it starts a new baseline in the change log. MCP: `set_check_location`. Evidence and test plan: docs/RANK-ACCURACY.md.
 - Owner tab: **First name**, **Last name**, **Goes by**, **Role** (Owner, Founder, CEO, Other), **Job title shown**,
   **Photo URL**, **Phone**, **Email**, **Gender** (for your reference only), **Date of birth**, **Education**, **Occupation**,
   **Disambiguating description**, **Short bio**.
@@ -3296,6 +3324,24 @@ shown). Nothing here makes a paid call.
 
 **Related pages.** Link spend (the link part of the measured cost), Reports (the CEO report's "Costs and savings" section reads the
 same numbers), Imports → API connections.
+
+---
+
+## Requests (`requests`)
+**What it's for.** What the team asks for in Slack that Kalraj has to do. The RankLens Slack bot (`docs/SLACK-BOT.md`) answers questions from
+RankLens's own data, but when someone asks for a change or an action it **does nothing**: it logs a request here and replies `Logged for Kalraj (#12)`.
+*Sidebar: all clients, under Costs.*
+
+- **Filters**: Status (Open = new + accepted, New, Accepted, Done, Declined, All, each with its count), Asked by, Client.
+- **Each request**: its number, status chip, client, Claude's one-line summary, who asked and when, who it is for, the asker's own words (quoted),
+  and a **Note**.
+- **Buttons**: **Accept**, **Mark done**, **Decline**, **Reopen** (on a closed one), **Save note only**. Done and declined post to the Slack thread
+  the request was asked in (`<@asker> #12 is done: <note>`); accepted does not. If Slack can't be reached the change is saved and the server retries
+  every minute. A request is never deleted; every change is kept in its history.
+- **MCP**: `list_requests` (filter from / for / status / client), `update_request` (Kalraj's action only; `dryRun` shows the Slack message first).
+- **Settings → Slack bot**: setup steps and the request URL, the AI model (default `gpt-4.1-mini`), and **Team** (Slack member id ↔ name ↔ role owner/team;
+  an unknown Slack user is team). The keys (Slack bot token and signing secret, OpenAI) are in Settings → Keys and tokens. The bot's AI spend has its own
+  daily limit in Settings → Daily limits.
 
 ---
 
@@ -3860,3 +3906,33 @@ Useful questions to start a Claude session with this blueprint:
 - SERP Tracker table: a mark on each keyword not found ("not in Google's top 20", "not in Maps' top 100", **not ranking** = neither
   Google's nor Maps' top 100), a bar with **Show** filters per kind, and **Re-check Google deeper (N) · top 50/100**, which opens SERP
   Explorer → Check now with exactly those keywords ticked at that depth (price first). Maps checks always read the top 100.
+
+### Monthly report layout v2 (approved 2026-11-04)
+
+This replaces the older monthly skin, grouping, short strip defaults and glossary placement described above. Other report kinds retain their existing renderers. `src/lib/report/layoutV2.ts`, `layoutV2Css.ts` and `layoutV2Fonts.ts` draw the same self-contained page in Reports, private links, HTML exports and PDF downloads. The source of truth is SEO-Main `_Review/report-sample/407-october-REPORT-LAYOUT-v2-for-CEO.html`. Preview notices, example badges and fake publication rows are not copied.
+
+Default order: cover and two-column contents; inherited CEO note; black **Part 1** bar; `overview` (four tiles: Google clicks, leads, search visibility /100, AI named X of Y), `onpageWork` (blue count chips and checklist), `wins` (up to three green cards), `honest` (amber cards with Why / What we do), `next` (three numbered priorities with date pills); grey **Part 2** bar; `marketShare` (search visibility donut/bars, service scores/table), `rankings` (phone badges and map badges in one table), `mapGrid`, `analytics`, `search`, `pr` (sent/published releases with a nested `links` copy scope), `gbp`, `ai`, `sources`; final visible-term glossary; closing panel. Section IDs stay stable for the existing tools. Existing order, hide/show, notes, blocks, KPI blocks, source settings, selection and per-item content overrides still apply. Explicitly edited headlines appear beneath the overview tiles, with the `short` copy scope. Goals remain under priorities. Brand and optional prepared-by credit appear only in the footer. Brand metadata preserves approved-page freezing.
+
+Empty sections keep their headings and an honest reason; missing readings are never zeros. The month of a sent date is explicit. Draft/approved-only releases and planned/ordered links are excluded from publication cards. Links are only live/verified items; a recorded live date outside the month is excluded. No sample publication rows, invented causes, future dates or promises are generated. A publication timestamp alone does not override a release's draft status. Counts for new reviews remain suppressed. Fake-listing evidence remains off by default; the existing explicit per-client switch is retained.
+
+`cards.ts` derives wins and honest cards from the same measured figures shown in the details. Daily-average traffic changes use the stored change, rather than comparing unequal month totals. Every displayed decline gets an amber explanation/action, including leads, engagement, visibility and AI losses; causes are stated as unknown when not recorded. Hidden sections do not feed these cards. `phoneView.ts` prevents desktop ranks in older stored reports being relabelled as phone ranks. It derives phone counts from stored phone rows or shows a missing-phone-data state. Structured check-origin locations remain internal evidence and are never printed. `queryArea.ts` filters the displayed Search Console query table using saved client areas and recognized place names; source notes explain that full account totals still cover all searches.
+
+New `edit_report_draft` fields (one draft only, retained in edit history):
+
+- `wins: [{number, title, sentence}]` (maximum three).
+- `drops: [{title, why, whatWeDo}]` (maximum 100).
+- `priorities: [{text, date}]` (exactly three).
+
+Each field can be `null` to restore the latest automatic cards. Every supplied string passes the existing plain-words/no-agency/no-long-dash/no-promises guard; card sentences stay under 15 words. Numbers in win/drop text must already exist in the report evidence. Priority dates are author-supplied, never generated. Monthly measured card overrides deliberately do not become reusable client defaults; reusable wording remains editable through `set_report_preferences.content`. `report_layout.cards` lists automatic, effective and draft values. Its `editable` catalog lists every generic copy ID, including card internals, labels, table cells/columns, captions, legends and sources. Generic edits and `{auto:true}` retain their existing meaning. `numberStrip` now also accepts `visibility`; its default order is clicks, leads, visibility, AI. Explicitly selected review figures remain suppressed.
+
+Fonts: embedded Orbitron (titles, red labels, Part bars), Exo 2 700/800 (big numbers), Inter 400/600/700 (body). Free font licenses are in `docs/REPORT-FONTS-LICENSES.txt`. Colors follow the approved red/green/amber/blue palette; purple is reserved for AI bars. Mobile rules are `@media screen and (max-width:760px)`: two-column tiles/cards and wrapped tables, without horizontal scrolling. Map cards stay two per row; matched before/after scans sit within one card. Pairing requires equal size, spacing, source and depth. An odd card count adds a map-reading box.
+
+Print: Letter, zero page margins, exact colors, repeated table headers. Trend arrows and checklist ticks are CSS shapes, so server exports never depend on missing symbol fonts. Part bars, rankings, maps and glossary start new pages. Cards, rows, checklist profile box, glossary items, source/legend groups and closing panel stay together. Dense ranking tables use slightly tighter print rows to retain all tracked searches on one page. No mobile styles run in print.
+
+`GET /api/reports/pdf?client=<id>&month=yyyy-mm` is authenticated and read-only. PDF dependencies load only for a PDF request, so an unavailable browser cannot prevent the Reports service starting. Export failures return a plain message and authenticated diagnostic details. If the optional Reports service fails to start, its authenticated 503 response includes the startup diagnostic; public health remains limited to readiness flags. It prints the same presented HTML through headless Chrome (`server/reportPdf.mjs`), waits for embedded fonts, blocks remote requests and page scripts, returns an attachment and always closes the temporary browser. Concurrent exports receive 429 rather than starting extra browsers. The supported CommonJS Puppeteer entry avoids accessing Passenger’s unavailable input socket; a native regression test reproduces that host constraint. Linux uses bundled free Chromium copied with its graphics libraries to a private versioned cache under the existing state directory, because shared-host temporary folders cannot execute binaries; macOS uses installed Chrome; an operator may set `RANKLENS_CHROME_PATH`. The monthly **Download PDF** action now downloads a PDF directly, including from full screen. Other report kinds retain their existing print action. Downloads never approve or send.
+
+`client_reports` adds optional `formats:["html","pdf"]` with `outDir`. The old call still exports HTML by default; rows add `pdf` when requested. `build_client_report` remains a free draft rebuild from stored inputs, preserves owner edits and refuses approved reports. Neither MCP exports nor card edits can approve or send. A9 release scoring remains **outside RankLens, not done**, in its separate app.
+
+Validation: `test/report_layout_v2_check.ts` covers default order, empty states, print CSS, source filtering, grid compatibility, sent/live publication filters, unique copy IDs and structured/generic card edit/revert. `test/report_layout_v2_server_check.mjs` covers persisted draft isolation, dry runs, rebuilds, numeric validation, reverts, PDF request guards and approved locks. `scripts/preview-report-layout-v2.mjs` uses GET-only remote inputs, an isolated report store, and the real `client_reports` handler to export review HTML/PDFs without changing live client data.
+
+Linux disables GPU/WebGL/Vulkan initialization: reports use text and SVG and need no graphics device. Both platforms use Puppeteer's supported control interface over a private process pipe, without opening a loopback debugging port. Bundled font configuration and disabled shared-memory/crash services avoid host-specific startup failures. Browser commands have a 30-second protocol limit, PDF printing a 45-second limit, and closing a 10-second limit with forced cleanup. `GET /api/reports/pdf/status` is an authenticated owner diagnostic with phase, elapsed time, busy state and the last error. Browser dependency failures return HTTP 424 so the hosting proxy does not automatically restart the failed job; concurrent exports remain 429. The optional direct command-line mode is tested with full local Chrome and used for local review copies. The bundled server shell requires the control interface, as described in [its package documentation](https://github.com/Sparticuz/chromium). Both print paths and a deliberately stalled child are covered by `test/report_pdf_engine_check.mjs`.

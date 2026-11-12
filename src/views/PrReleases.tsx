@@ -28,6 +28,7 @@ import { CopyChecksPanel, useComparisonCopy } from "@/components/editor/CopyChec
 import { ExportBar } from "@/components/editor/ExportBar";
 import type { FileRef } from "@/lib/placement/types";
 import { monthSyndicationReport, type RowView, type SyndicationRecord } from "@/lib/pr/syndicationRows";
+import { isPreferredPrPublicationUrl } from "@/lib/pr/preferredOutlets";
 import type { ControlVerdict } from "@/lib/pr/syndication";
 import { horizonMonths, monthKey, monthLabel } from "@/lib/work/store";
 import { safeHref } from "@/lib/safeHref";
@@ -73,6 +74,7 @@ const STATE_LABEL: Record<string, { text: string; variant: ChipVariant }> = {
   "live-unverified": { text: "Can't verify host", variant: "warning" },
   "link-missing": { text: "Page up, no link", variant: "bad" },
   "suspect-soft-404": { text: "May be gone", variant: "warning" },
+  "control-inconclusive": { text: "Control inconclusive", variant: "warning" },
   gone: { text: "Gone (404)", variant: "bad" },
   blocked: { text: "Blocked the check", variant: "warning" },
   unreachable: { text: "Unreachable", variant: "warning" },
@@ -89,11 +91,12 @@ const CONTROL_LABEL: Record<ControlVerdict, string> = {
   unreachable: "Unreachable",
 };
 
-const controlText = (c: ControlVerdict | null) => (c ? CONTROL_LABEL[c] : "Not run");
+const controlText = (c: ControlVerdict | null, status?: number | null) => status === 429 ? "Control rate limited; retry later" : (c ? CONTROL_LABEL[c] : "Not run");
+const statusText = (r: RowView) => r.statusLabel;
 const controlIsBad = (c: ControlVerdict | null) => c === "soft-200" || c === "soft-redirect";
 const INDEXED_LABEL: Record<RowView["indexed"], string> = { indexed: "Indexed", "not-indexed": "Not indexed", unknown: "Not checked" };
 const networkText = (r: RowView) => (r.networkSize > 1 ? `${fmtInt(r.networkSize)} in one network` : "Independent");
-const linkText = (r: RowView) => (r.state === "live" || r.state === "live-unverified" ? `${r.rel ?? "link"}${r.anchor ? ` · “${r.anchor}”` : ""}` : "—");
+const linkText = (r: RowView) => (r.linkPresent ? `${r.rel ?? "link"}${r.anchor ? ` · “${r.anchor}”` : ""}` : "—");
 const targetText = (r: RowView) => (r.target ? r.target.replace(/^https?:\/\//, "") : "—");
 
 const linesToLinks = (s: string) =>
@@ -131,7 +134,7 @@ export function PrReleases() {
   const months = React.useMemo(() => [...new Set([...horizonMonths(3), ...(all ?? []).map((r) => r.month), month])].sort(), [all, month]);
   const versions = React.useMemo(() => (projectId ? releasesOfMonth(all ?? [], projectId, month) : []), [all, projectId, month]);
   const selected = versions.find((v) => v.id === pickedId) ?? currentRelease(versions);
-  const report = React.useMemo(() => monthSyndicationReport(versions, syn ?? []), [versions, syn]);
+  const report = React.useMemo(() => monthSyndicationReport(versions, (syn ?? []).filter(row => isPreferredPrPublicationUrl(row.url))), [versions, syn]);
 
   if (!projectId) {
     return (
@@ -593,18 +596,18 @@ function StatusCell({ r }: { r: RowView }) {
   const st = STATE_LABEL[r.state] ?? STATE_LABEL.unchecked;
   return (
     <div className="min-w-0">
-      <Chip variant={st.variant}>{st.text}</Chip>
-      {r.lostAt ? <div className="text-xs text-muted-foreground">Lost {fmtDateTime(r.lostAt)}</div> : null}
+      <Chip variant={st.variant}>{statusText(r)}</Chip>
+      {r.lostAt ? <div className="text-xs text-muted-foreground">Link lost {fmtDateTime(r.lostAt)}</div> : null}
     </div>
   );
 }
 
-function ControlCell({ control }: { control: ControlVerdict | null }) {
+function ControlCell({ control, status }: { control: ControlVerdict | null; status?: number | null }) {
   return controlIsBad(control) ? (
-    <Chip variant="warning">{controlText(control)}</Chip>
+    <Chip variant="warning">{controlText(control,status)}</Chip>
   ) : (
-    <span className="block truncate text-muted-foreground" title={controlText(control)}>
-      {controlText(control)}
+    <span className="block truncate text-muted-foreground" title={controlText(control,status)}>
+      {controlText(control,status)}
     </span>
   );
 }
@@ -646,7 +649,7 @@ function placementColumns(hideControl: boolean, hideNetwork: boolean): ColumnDef
       id: "status",
       header: "Status",
       size: COL_W.status,
-      accessorFn: (r) => (STATE_LABEL[r.state] ?? STATE_LABEL.unchecked).text,
+      accessorFn: (r) => statusText(r),
       cell: ({ row }) => <StatusCell r={row.original} />,
       meta: { label: "Status" } satisfies ColumnMetaRL,
     },
@@ -664,8 +667,8 @@ function placementColumns(hideControl: boolean, hideNetwork: boolean): ColumnDef
       id: "control",
       header: "Fake-page check",
       size: COL_W.text,
-      accessorFn: (r) => controlText(r.control),
-      cell: ({ row }) => <ControlCell control={row.original.control} />,
+      accessorFn: (r) => controlText(r.control,r.controlStatusCode),
+      cell: ({ row }) => <ControlCell control={row.original.control} status={row.original.controlStatusCode} />,
       meta: { label: "Fake-page check", ...(hideControl ? { defaultHidden: true } : {}) } satisfies ColumnMetaRL,
     },
     textCol("indexed", "Indexed", COL_W.status, (r) => INDEXED_LABEL[r.indexed], true),
@@ -686,7 +689,7 @@ function Placements({ release, report }: { release: PrRelease; report: ReturnTyp
   const canAdd = release.status !== "draft" && release.status !== "superseded";
   const rows = report.rows;
 
-  const controlAll = sameOnEvery(rows, (r) => controlText(r.control));
+  const controlAll = sameOnEvery(rows, (r) => controlText(r.control,r.controlStatusCode));
   const networkAll = sameOnEvery(rows, networkText);
   const indexedAll = sameOnEvery(rows, (r) => INDEXED_LABEL[r.indexed]);
   const columns = React.useMemo(() => placementColumns(controlAll != null, networkAll != null), [controlAll, networkAll]);
@@ -704,13 +707,14 @@ function Placements({ release, report }: { release: PrRelease; report: ReturnTyp
 
   return (
     <Section title="Where it was published">
+      <p className="text-sm text-muted-foreground">Selected publication outlets for your reports. The full distribution list is in Backlinks.</p>
       <StatGrid cols={3}>
         <StatCard label="Placements" value={fmtInt(s.totalPlacements)} />
         <StatCard label="Live" value={fmtInt(s.live)} meta={s.liveUnverified ? `${fmtInt(s.liveUnverified)} can't be verified` : undefined} />
         <StatCard
           label={s.independentSources === 1 ? "Independent source" : "Independent sources"}
           value={fmtInt(s.independentSources)}
-          meta={s.independentLive !== s.independentSources ? `${fmtInt(s.independentLive)} with a live link` : undefined}
+          meta={s.independentLive !== s.independentSources ? `${fmtInt(s.independentLive)} with a live publication` : undefined}
         />
       </StatGrid>
       {s.warnings.map((w) => (
@@ -751,7 +755,7 @@ function Placements({ release, report }: { release: PrRelease; report: ReturnTyp
                   { label: "Reply code", value: r.statusCode ?? "—" },
                   { label: "Link", value: <span className="[overflow-wrap:anywhere]">{linkText(r)}</span> },
                   { label: "Points to", value: <span className="[overflow-wrap:anywhere]">{targetText(r)}</span> },
-                  { label: "Fake-page check", value: <ControlCell control={r.control} /> },
+                  { label: "Fake-page check", value: <ControlCell control={r.control} status={r.controlStatusCode} /> },
                   { label: "Indexed", value: INDEXED_LABEL[r.indexed] },
                   { label: "First seen", value: fmtDateTime(r.firstSeenAt) },
                   { label: "Last checked", value: fmtDateTime(r.lastCheckedAt) },

@@ -1,3 +1,5 @@
+// Historical monthly renderer coverage. Approved v2 output is covered by report_layout_v2_check and report_layout_v2_server_check.
+import { settingsOf } from "../src/lib/report/settings";
 // The monthly report's pictures, goals and per-client customisation (src/lib/report/marketCharts.ts, goals.ts, custom.ts): the chart maths, the goal verdicts, the
 // preferences and draft edits, the plain-words check, the section layout, and the page in both brand skins. Pure: no server, nothing spent.
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/report_custom_check.ts
@@ -9,7 +11,7 @@ import { buildMarketShare, renderMarketShareHtml } from "../src/lib/report/marke
 import { arcPath, buildCharts, chartPalette, donutSlices, strengthWords } from "../src/lib/report/marketCharts";
 import { CLOSE_WITHIN, buildGoalsPart, goalSentence, goalVerdict, normaliseGoals, renderGoalsHtml, suggestGoals } from "../src/lib/report/goals";
 import { applyPatch, clientTextProblem, editsOf, EMPTY_EDITS, layOut, normalisePrefs, DEFAULT_PREFS, resolveCustom, withId, SECTION_IDS, type IdSection } from "../src/lib/report/custom";
-import { buildReport, htmlRuleProblem, renderReportHtml, reportSections } from "../src/lib/report/monthly";
+import { buildReport, htmlRuleProblem, legacyRenderReportHtml as renderReportHtml, legacyReportSections as reportSections } from "../src/lib/report/monthly";
 import { monthlyInput, acmeBrand } from "./lib/brandFixture";
 import { SP_BRAND } from "../src/lib/report/brand/brands";
 import { JARGON } from "../src/lib/report/brand/plain";
@@ -98,7 +100,7 @@ before5.month = "2026-09";
     assert.equal(chartPalette(brand).accent, accent, `${name}: the brand's colour`);
     assert.ok(html.includes(accent), `${name}: the accent is in the pictures`);
     assert.match(html, /<svg[^>]*role="img"[^>]*aria-labelledby="share-donut-t share-donut-d"/, `${name}: the donut is an image with a title and a description`);
-    assert.match(html, /<title id="share-donut-t">Your share of the market<\/title><desc id="share-donut-d">You hold about \d+% of the market/);
+    assert.match(html, /<title id="share-donut-t">Your search visibility<\/title><desc id="share-donut-d">Your search visibility is about \d+ out of 100/);
     assert.match(html, /<title id="share-bars-t">Where you show up<\/title><desc id="share-bars-d">Your average in each place/);
     assert.match(html, />\d+%<\/text>/, `${name}: the big number in the middle`);
     assert.match(visible(html), /Strongest: Google map\. Most room to grow: AI answers\./, name);
@@ -137,7 +139,7 @@ before5.month = "2026-09";
   assert.equal(row("grid").actual, 50);
   assert.equal(row("grid").verdict, "missed", "goal 60, reached 50");
   assert.equal(row("ai").verdict, "hit");
-  assert.equal(goalSentence({ ...row("overall"), target: 30, actual: 32, verdict: "hit" }), "Overall share: goal 30%, we reached 32%: hit.");
+  assert.equal(goalSentence({ ...row("overall"), target: 30, actual: 32, verdict: "hit" }), "Search visibility: goal 30 out of 100, we reached 32 out of 100: hit.");
   assert.deepEqual(g.next!.rows.map((r) => [r.key, r.target, r.actual]), [["overall", 45, part.overall.share], ["ai", 25, 20]]);
   // a place nobody measured has no reading: unknown, never a zero
   const std = buildMarketShare(snapshotOf(FIX, { month: "2026-10", kind: "final" }), null)!;
@@ -153,7 +155,7 @@ before5.month = "2026-09";
   assert.match(t, /Our goal for next month/);
   assert.match(t, /The goals for October 2026/);
   assert.match(t, /Our goals for November 2026/);
-  assert.match(t, /Overall share: goal 30%, we reached \d+%: hit\./);
+  assert.match(t, /Search visibility: goal 30 out of 100, we reached \d+ out of 100: hit\./);
   assert.match(t, /Get past the first third\./, "the note under its goal");
   assert.match(t, /More answers that name us\./);
   assert.match(t, /Missed/);
@@ -243,8 +245,8 @@ before5.month = "2026-09";
   const before = JSON.stringify(e);
   throws(() => applyPatch(e, { hide: ["pr"], blocks: [{ title: "Bad", text: "A CTR note", after: "short" }] }), /CTR/);
   assert.equal(JSON.stringify(e), before, "a refused patch changes nothing (nothing is applied partly)");
-  assert.equal(applyPatch(EMPTY_EDITS, { blocks: Array.from({ length: 12 }, (_, i) => ({ title: `T${i}`, text: "x ok", after: "short" })) }).blocks.length, 12);
-  throws(() => applyPatch(applyPatch(EMPTY_EDITS, { blocks: Array.from({ length: 12 }, (_, i) => ({ title: `T${i}`, text: "x ok", after: "short" })) }), { blocks: [{ title: "T13", text: "x ok", after: "short" }] }), /At most 12/);
+  assert.equal(applyPatch(EMPTY_EDITS, { blocks: Array.from({ length: 40 }, (_, i) => ({ title: `T${i}`, text: "x ok", after: "short" })) }).blocks.length, 40);
+  throws(() => applyPatch(applyPatch(EMPTY_EDITS, { blocks: Array.from({ length: 40 }, (_, i) => ({ title: `T${i}`, text: "x ok", after: "short" })) }), { blocks: [{ title: "T13", text: "x ok", after: "short" }] }), /At most 40/);
   assert.deepEqual(editsOf(undefined), EMPTY_EDITS);
   assert.equal(resolveCustom(DEFAULT_PREFS, EMPTY_EDITS), null, "nothing asked for: a plain report");
   const rc = resolveCustom(p, applyPatch(EMPTY_EDITS, { show: ["pr"], hide: ["authority"], blocks: [{ title: "T", text: "ok", after: "short" }] }))!;
@@ -290,7 +292,7 @@ before5.month = "2026-09";
     assert.equal(htmlRuleProblem(html, null), null, `${name}: the hard rules hold`);
     assert.ok(!/—/.test(html), `${name}: no em dash`);
     assert.match(t, /Our goal for next month/, name);
-    assert.match(t, /Overall share: goal 30%, we reached \d+%: (hit|close|missed)\./, name);
+    assert.match(t, /Search visibility: goal 30 out of 100, we reached \d+ out of 100: (hit|close|missed)\./, name);
     assert.match(t, /Our goals for November 2026/, name);
     assert.match(t, /A word on this report/, name);
     assert.match(t, /The goal is to reach half of the market by spring\./, name);
@@ -308,7 +310,7 @@ before5.month = "2026-09";
   // no custom, no goals: byte for byte what it always was (the same sections in the same order)
   assert.equal(renderReportHtml({ ...base, custom: undefined, goals: undefined }), plain);
   // a part shown by default is not duplicated
-  assert.equal((plain.match(/Your share of the market/g) ?? []).length >= 1, true);
+  assert.equal((plain.match(/Your search visibility/g) ?? []).length >= 1, true);
   ok("the report page: goals, blocks, notes, order and hidden sections in both skins; the honest part stays; the short version's numbers follow what was left out; no customisation draws the page it always did");
 }
 

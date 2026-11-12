@@ -1,3 +1,4 @@
+import { CALCULATION_VERSION } from "../report/measurement.ts";
 // ---------------------------------------------------------------------------
 // Share of market (docs/MARKET-PLAN.md, "Share of market"): the Market overview's numbers frozen once a month, so the Market page and the
 // monthly client report can say what a client holds NOW against last month.
@@ -14,6 +15,8 @@
 // Pure: the report service, the Market page, the report and the MCP all load it. Nothing here reads a store or spends.
 // ---------------------------------------------------------------------------
 
+import { businessLabel } from "./businessLabel.ts";
+import type { ReportSettings } from "../report/settings.ts";
 import type { CellState, Market, MarketOverview, Place } from "./types.ts";
 import { PLACES } from "./types.ts";
 
@@ -33,6 +36,9 @@ export interface ShareLeader {
 }
 
 export interface ShareCell {
+  checkedAt?: string | null;
+  supportingQuery?: string;
+  sourceScope?: string | null;
   /** A reading the share counts: the place was read and is not a hard-to-win cell. */
   measured: boolean;
   state: CellState;
@@ -47,6 +53,7 @@ export interface ShareCell {
 }
 
 export interface ShareMarket {
+  definition?: string;
   id: string;
   /** "PPF in Naples", "Window tinting near me". */
   title: string;
@@ -67,7 +74,9 @@ export interface ShareMarket {
 export type ShareKind = "final" | "sofar" | "unavailable";
 
 export interface ShareSnapshot {
+  calculationVersion?: string;
   v: 1;
+  settings?: ReportSettings;
   client: { id: string; name: string };
   month: string;
   /** final: the month's end, frozen. sofar: the month still running, replaced as it goes. unavailable: nothing stored to rebuild it from (`note` says why). */
@@ -121,18 +130,21 @@ export function snapshotOf(o: MarketOverview, x: { month: string; kind: Exclude<
     for (const p of PLACES) {
       const c = m.cells[p];
       const ahead = m.ahead.find((a) => a.place === p);
+      const name = ahead ? businessLabel(ahead.name) ?? businessLabel(names.get(ahead.entityId)) ?? businessLabel(ahead.entityId) : null;
       cells[p] = {
+        checkedAt:c?.checkedAt??null, supportingQuery:c?.proof?.keyword, sourceScope:c?.place,
         measured: !!c && isMeasured(c.state),
         state: c?.state ?? "off",
         value: c?.value ?? null,
         label: c?.label || "not measured",
-        leader: ahead ? { name: names.get(ahead.entityId) ?? ahead.entityId, why: ahead.why } : null,
+        leader: ahead && name ? { name, why: ahead.why } : null,
         youLead: !!c && c.state === "win" && !ahead,
       };
     }
     const { share, measured } = marketShareOf(cells);
     return {
       id: m.id,
+      definition:JSON.stringify({version:CALCULATION_VERSION,keywords:[...m.keywords].sort(),settings:o.reportSettings??null,places:SHARE_PLACES.filter(p=>cells[p]?.measured),weight:m.demand?.searches??null,supporting:SHARE_PLACES.map(p=>({query:cells[p].supportingQuery,scope:cells[p].sourceScope}))}),
       title: shareTitle(m),
       service: m.service,
       area: m.area,
@@ -146,7 +158,8 @@ export function snapshotOf(o: MarketOverview, x: { month: string; kind: Exclude<
   });
   const everywhereOff = SHARE_PLACES.filter((p) => markets.length > 0 && markets.every((m) => m.notMeasured.includes(p)));
   return {
-    v: 1,
+    v: 1, calculationVersion:CALCULATION_VERSION,
+    settings: o.reportSettings,
     client: { id: o.client.id, name: o.client.name },
     month: x.month,
     kind: x.kind,
@@ -211,7 +224,10 @@ export function viewOf(now: ShareSnapshot, before: ShareSnapshot | null): ShareV
   const prev = before && before.kind !== "unavailable" && hasReading(before) ? before : null;
   const prevMarkets = new Map((prev?.markets ?? []).map((m) => [m.id, m]));
   const markets: MarketView[] = [...now.markets].sort(byMarketOrder).map((m) => {
-    const pm = prevMarkets.get(m.id);
+    const candidate = prevMarkets.get(m.id);
+    // Older snapshots can be read, but a changed source/keyword/weight cohort never creates a performance move.
+    const samePlaces=candidate && SHARE_PLACES.every(p=>!!candidate.cells[p]?.measured===!!m.cells[p]?.measured);
+    const pm=candidate && samePlaces && (m.definition||candidate.definition ? m.definition===candidate.definition : JSON.stringify(now.settings??null)===JSON.stringify(prev?.settings??null)) ? candidate : undefined;
     return {
       id: m.id,
       title: m.title,

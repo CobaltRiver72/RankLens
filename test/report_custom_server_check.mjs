@@ -42,7 +42,7 @@ try {
   // --- the service ---
   const { store } = await openReportStore(":memory:");
   let clock = Date.UTC(2026, 10, 5, 12); // 5 Nov 2026
-  const projects = [{ id: "c1", name: "Alpha" }];
+  const projects = [{ id: "c1", name: "Alpha", reportingClassification: {status:"seo"} }];
   const now = snapshotOf(FIX, { month: "2026-10", kind: "final" });
   const before = { ...JSON.parse(JSON.stringify(now)), month: "2026-09" };
   const part = buildMarketShare(now, before);
@@ -114,11 +114,11 @@ try {
     assert.equal(cur.status, "draft");
     assert.equal(cur.builds, draft.builds, "redrawn, not rebuilt: no build was run");
     // October's own goals (set a month ago), against where the client landed, show as last month's goals
-    store.goals.save({ client: "c1", month: MONTH, goals: { overall: { target: 5 }, places: { ai: { target: 60 } } }, by: "owner", now: 5 });
+    store.goals.save({ client: "c1", month: MONTH, goals: { measurementBasis:{calculationVersion:draft.report.setup.version,cohort:draft.report.setup.cohort}, overall: { target: 5 }, places: { ai: { target: 60 } } }, by: "owner", now: 5 });
     await svc.setGoals({ clientId: "c1", month: MONTH, goals: { overall: { target: 25, note: "Reach one in four." }, places: { ai: { target: 30 } } } });
     const t = visible(store.get("c1", MONTH, { body: true }).html);
     assert.match(t, /The goals for October 2026/);
-    assert.match(t, /Overall share: goal 5%, we reached \d+%: hit\./);
+    assert.match(t, /Search visibility: goal 5 out of 100, we reached \d+ out of 100: hit\./);
     assert.match(t, /AI answers: goal 60%, we reached \d+%: missed\./);
     ok("goals: set for the month after (dry run first, nothing written), shown on the draft as next month's goals with their note, last month's goals against where the client landed; the draft is redrawn, not rebuilt");
   }
@@ -136,9 +136,9 @@ try {
     let t = visible(cur.html);
     assert.deepEqual(cur.report.custom.hidden, ["links"]);
     assert.ok(!/Links to your website/.test(t), "hidden by the client's preference");
-    assert.ok(t.indexOf("Showing up in AI search") < t.indexOf("Where you rank on Google"), "AI leads");
+    assert.ok(t.indexOf("Do AI tools name your shop?") < t.indexOf("Where you rank on Google"), "AI leads");
     assert.ok(!/Always lead with AI/.test(cur.html), "the requirements are notes for whoever builds it: never printed");
-    assert.match(cur.html, /Section 2 &middot; Showing up in AI search/);
+    assert.match(cur.html, /Part 2 · The details/);
     // a rebuild keeps them
     await svc.build({ clientId: "c1", month: MONTH });
     cur = store.get("c1", MONTH, { body: true });
@@ -150,10 +150,10 @@ try {
     await svc.savePrefs({ clientId: "c1", prefs: { hidden: ["links", "marketShare"] }, by: "claude" });
     assert.deepEqual(builds.at(-1).hidden, ["marketShare"]);
     cur = store.get("c1", MONTH, { body: true });
-    assert.ok(!/Your share of the market/.test(visible(cur.html)) && !cur.report.headline.some((l) => /hold about/.test(l)), "gone from the page and the headline");
+    assert.ok(!/Your search visibility/.test(visible(cur.html)) && !cur.report.headline.some((l) => /hold about/.test(l)), "gone from the page and the headline");
     // putting it back for this draft beats the preference
     await svc.setSection({ clientId: "c1", month: MONTH, section: "marketShare", hidden: false });
-    assert.match(visible(store.get("c1", MONTH, { body: true }).html), /Your share of the market/);
+    assert.match(visible(store.get("c1", MONTH, { body: true }).html), /Your search visibility/);
     // preferences are kept, the replaced version too
     await svc.savePrefs({ clientId: "c1", prefs: { hidden: ["links"] }, by: "owner" });
     assert.ok(JSON.parse(store.db.prepare("SELECT history FROM report_prefs").get().history).length >= 2);
@@ -174,7 +174,7 @@ try {
     const t = visible(cur.html);
     assert.match(t, /About this report Everything here is in plain words\./);
     assert.match(t, /We check these every week\./);
-    assert.ok(cur.html.indexOf("About this report") < cur.html.indexOf("Showing up in AI search"), "the block follows the short version");
+    assert.ok(cur.html.indexOf("About this report") < cur.html.indexOf("Do AI tools name your shop?"), "the block follows the short version");
     assert.deepEqual(cur.report.custom.blocks.map((b) => b.id), ["cb1"]);
     // switched off, never deleted
     await svc.editDraft({ clientId: "c1", month: MONTH, patch: { blocks: [{ id: "cb1", on: false }], notes: { rankings: null } } });
@@ -270,9 +270,10 @@ try {
     assert.throws(() => svc.saveTemplate({ template: { name: "Bad", blocks: [{ title: "x", text: "Our CTR rose", after: "short" }] }, dryRun: true }), (e) => e.status === 400 && /CTR/.test(e.message));
     assert.throws(() => svc.saveTemplate({ template: { name: "" } }), /needs a name/);
     const spec = { name: "AI first", about: "Leads with the AI sections.", order: ["ai", "aiKeywords"], hidden: ["links"], charts: { bars: false }, selection: { rankings: { limit: 6 } }, blocks: [{ title: "About this report", text: "We lead with how you show up in AI answers.", after: "short" }], kpis: [{ metric: "share.overall", after: "marketShare" }] };
+    const existingTemplates=store.templates.list().length;
     const dry = svc.saveTemplate({ template: spec, dryRun: true });
     assert.equal(dry.dryRun, true);
-    assert.equal(store.templates.list().length, 0, "a dry run saves nothing");
+    assert.equal(store.templates.list().length, existingTemplates, "a dry run saves nothing; the shared policy template is retained");
     const t = svc.saveTemplate({ template: spec, by: "claude" }).template;
     assert.deepEqual([t.name, t.spec.prefs.order, t.spec.blocks.length, t.spec.kpis.length, t.updatedBy], ["AI first", ["ai", "aiKeywords"], 1, 1, "claude"]);
     assert.throws(() => svc.saveTemplate({ template: { ...spec, name: "ai FIRST" } }), (e) => e.status === 409, "names are unique");
@@ -294,8 +295,8 @@ try {
     // archived, never deleted
     const arch = svc.saveTemplate({ id: t.id, template: spec, archived: true }).template;
     assert.equal(arch.archived, true);
-    assert.equal(store.templates.list().length, 0);
-    assert.equal(store.templates.list({ archived: true }).length, 1);
+    assert.equal(store.templates.list().length,existingTemplates);
+    assert.equal(store.templates.list({ archived: true }).length,existingTemplates+1);
     await rejects(() => svc.applyTemplate({ id: t.id, clientId: "c1", mode: "client" }), 409);
     assert.throws(() => store.db.exec("DELETE FROM report_template"), /archived, never deleted/);
     assert.equal(store.templates.get(t.id).versions, 2, "the version replaced is kept");

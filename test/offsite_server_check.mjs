@@ -116,7 +116,7 @@ try {
   // (No activity log in this throwaway state.)
   assert.deepEqual(
     keys,
-    ["ai", "backlinks", "clients", "costs", "files-keys", "ga4", "gsc", "history", "manifest", "market", "places", "reports", "vault", "watch"].map((n) => `sets/${today}/${n}${n === "manifest" ? ".json" : ["gsc", "ga4", "market", "ai", "places", "reports", "costs", "watch", "history", "backlinks"].includes(n) ? ".sqlite.gz" : ".json.gz"}`),
+    ["ai", "backlinks", "clients", "costs", "files-keys", "ga4", "gsc", "history", "manifest", "market", "places", "reports", "slack", "vault", "watch"].map((n) => `sets/${today}/${n}${n === "manifest" ? ".json" : ["gsc", "ga4", "market", "ai", "places", "reports", "costs", "watch", "history", "backlinks", "slack"].includes(n) ? ".sqlite.gz" : ".json.gz"}`),
   );
   const manifest = JSON.parse(fake.objects.get(`sets/${today}/manifest.json`).body);
   for (const n of ["gsc.sqlite", "ga4.sqlite", "market.sqlite", "places.sqlite", "reports.sqlite", "costs.sqlite", "backlinks.sqlite"]) {

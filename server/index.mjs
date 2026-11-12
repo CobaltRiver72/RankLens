@@ -190,7 +190,7 @@ const vault = createVaultRoutes({
 });
 const statics = createStatic(DIST);
 // API keys saved in the app (apiKeys.mjs) go into process.env BEFORE anything reads it.
-const { createApiKeys, createApiKeysApi } = await import("./apiKeys.mjs");
+const { createApiKeys, createApiKeysApi, redactSecrets } = await import("./apiKeys.mjs");
 const apiKeys = createApiKeys({ dir: path.join(STATE_DIR, "secrets") });
 await apiKeys.load();
 const apiKeysApi = createApiKeysApi({ keys: apiKeys, sendJson: json });
@@ -207,6 +207,14 @@ const ownerSettings = createOwnerSettings({
     vault.activity.appendPerson([{ uid: `tz|${at}`, at, table: "ownerSetting", key: "timeZone", projectId: null, status: "updated", title: "Time zone", before: { timeZone: before }, after: { timeZone: after } }]),
 });
 const ownerSettingsApi = createOwnerSettingsApi({ settings: ownerSettings, sendJson: json });
+const {createClientPackages,createClientPackagesApi}=await import('./clientPackages.mjs');
+const {readJsonBody:readPackageBody}=await import('./v1Api.mjs');
+const packageVault=(await import('./placementMonitor.mjs')).createInProcessVault(vault.handle,'packages');
+const clientPackages=createClientPackages({dir:VAULT_DIR,vault:packageVault,zone:()=>ownerSettings.timeZone()});
+await clientPackages.load();
+(await import('./vaultGuards.mjs')).setPackageBudgetGuard((prev,next)=>clientPackages.guard(prev,next));
+const clientPackagesApi=createClientPackagesApi({packages:clientPackages,sendJson:json,readBody:readPackageBody});
+
 /** The DataForSEO balance last read (GET /api/dataforseo/balance), kept a minute. */
 let dfsBalance = null;
 /** The balance, from DataForSEO's free user_data call: kept a minute (`fresh` asks again, at most every 10 s). Read for the SERP pages and by the spend ledger. */
@@ -312,10 +320,11 @@ let onboardingApiHandle = null;
 const OFFSITE_DIR = path.join(STATE_DIR, "offsite");
 const MARKET_FILE = path.join(STATE_DIR, "market", "market.sqlite");
 const AI_FILE = path.join(STATE_DIR, "ai", "ai.sqlite");
-const PLACES_FILE = path.join(HERE, "data", "places.sqlite");
+const PLACES_FILE = process.env.RANKLENS_PLACES_FILE || path.join(HERE, "data", "places.sqlite");
 const REPORTS_FILE = path.join(STATE_DIR, "reports", "reports.sqlite");
 const WATCH_FILE = path.join(STATE_DIR, "watch", "watch.sqlite");
 const COSTS_FILE = path.join(STATE_DIR, "costs", "costs.sqlite");
+const SLACK_FILE = path.join(STATE_DIR, "slack", "slack.sqlite");
 const HISTORY_FILE = path.join(STATE_DIR, "history", "history.sqlite");
 const GSC_FILE = path.join(GSC_DIR, "gsc.sqlite");
 const BACKLINKS_FILE = path.join(STATE_DIR, "backlinks", "backlinks.sqlite");
@@ -386,7 +395,7 @@ const offsite = createOffsiteBackup({
     const stage = path.join(OFFSITE_DIR, "stage");
     await fs.mkdir(stage, { recursive: true });
     const staged = [];
-    for (const [name, file] of [["market.sqlite", MARKET_FILE], ["ai.sqlite", AI_FILE], ["places.sqlite", PLACES_FILE], ["watch.sqlite", WATCH_FILE], ["ga4.sqlite", GA4_FILE], ["backlinks.sqlite", BACKLINKS_FILE]]) {
+    for (const [name, file] of [["market.sqlite", MARKET_FILE], ["ai.sqlite", AI_FILE], ["places.sqlite", PLACES_FILE], ["watch.sqlite", WATCH_FILE], ["ga4.sqlite", GA4_FILE], ["backlinks.sqlite", BACKLINKS_FILE], ["slack.sqlite", SLACK_FILE]]) {
       if (!(await fs.stat(file).then(() => true, () => false))) continue;
       try {
         const dest = path.join(stage, name);
@@ -422,13 +431,14 @@ const offsite = createOffsiteBackup({
         { name: "clients.json", path: path.join(process.env.RANKLENS_DATA_DIR, "clients.json") },
         // The owner's settings (the time zone): one small file, kept with the rest.
         ...((await fs.stat(ownerSettings.file).then(() => true, () => false)) ? [{ name: "owner-settings.json", path: ownerSettings.file }] : []),
+        ...((await fs.stat(clientPackages.file).then(()=>true,()=>false))?[{name:"client-packages.json",path:clientPackages.file}]:[]),
         ...(fileKeys ? [{ name: "files-keys.json", path: fileKeys }] : []),
       ],
     };
   },
 });
 // The monthly restore test (restoreDrill.mjs), the monthly size check (sizeWatch.mjs) and the archive made before a client is deleted for good (clientArchive.mjs).
-const liveStoreFiles = () => ({ "gsc.sqlite": GSC_FILE, "ga4.sqlite": GA4_FILE, "reports.sqlite": REPORTS_FILE, "costs.sqlite": COSTS_FILE, "history.sqlite": HISTORY_FILE, "market.sqlite": MARKET_FILE, "ai.sqlite": AI_FILE, "places.sqlite": PLACES_FILE, "watch.sqlite": WATCH_FILE, "backlinks.sqlite": BACKLINKS_FILE });
+const liveStoreFiles = () => ({ "gsc.sqlite": GSC_FILE, "ga4.sqlite": GA4_FILE, "reports.sqlite": REPORTS_FILE, "costs.sqlite": COSTS_FILE, "history.sqlite": HISTORY_FILE, "market.sqlite": MARKET_FILE, "ai.sqlite": AI_FILE, "places.sqlite": PLACES_FILE, "watch.sqlite": WATCH_FILE, "backlinks.sqlite": BACKLINKS_FILE, "slack.sqlite": SLACK_FILE });
 const restoreDrill = createRestoreDrill({ offsite, scratchRoot: path.join(OFFSITE_DIR, "scratch"), live: liveStoreFiles, busy: () => offsite.status().running });
 const sizeWatch = createSizeWatch({ offsite, dirs: [STATE_DIR, VAULT_DIR], stores: liveStoreFiles });
 const clientArchiver = createClientArchiver({
@@ -693,6 +703,16 @@ async function handleRequestInner(req, res) {
       return res.end();
     }
 
+    // Slack's Events API (slackBot.mjs): public, because Slack cannot sign in. It is checked against the app's signing secret over the raw body and the
+    // timestamp on EVERY request, or refused. A wide per-address limit keeps a flood from doing work; a wrong signature costs one HMAC.
+    if (pathname === "/api/slack/events") {
+      if (!slackBot) return json(res, 503, { ok: false, code: "slack-starting" });
+      const retryS = overLimit(`${ip}:slack`, 600, 60 * 1000);
+      if (retryS) return rateLimited(res, retryS);
+      await slackBot.handle(req, res);
+      return;
+    }
+
     // /api/v1/*: the direct API for other apps. Bearer token only, never a session cookie, so it sits BEFORE the
     // session gate. Failed attempts are limited per address; a valid token has its own limit (120 a minute).
     if (pathname.startsWith("/api/v1/")) {
@@ -898,6 +918,18 @@ async function handleRequestInner(req, res) {
       if (await apiKeysApi(req, res, url)) return;
     }
 
+    // The Slack bot's own screens: Requests, Settings → Slack and Team (slackApi.mjs). Signed in only.
+    if (pathname.startsWith("/api/slack/") || pathname.startsWith("/api/requests")) {
+      if (!slackApi) return json(res, 503, { ok: false, code: "slack-starting" });
+      if (req.method !== "GET") {
+        const retryS = overLimit(`${ip}:slackapi`, 60, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (await slackApi(req, res, url)) return;
+    }
+
+    if(pathname.startsWith('/api/packages')||pathname.startsWith('/api/client-package')){if(await clientPackagesApi(req,res,url))return;}
+
     // The owner's settings: the time zone (ownerSettings.mjs).
     if (pathname === "/api/settings/owner") {
       if (req.method !== "GET") {
@@ -919,7 +951,7 @@ async function handleRequestInner(req, res) {
 
     // Client reports: the monthly drafts, the Ready-for-review list, Approve, private links.
     if (pathname.startsWith("/api/reports")) {
-      if (!reportsApi) return json(res, 503, { ok: false, code: "reports-starting" });
+      if (!reportsApi) return json(res, 503, { ok: false, code: "reports-starting", ...(optionalStartErrors.has("client reports")?{diagnostic:optionalStartErrors.get("client reports")}: {}) });
       if (req.method === "POST") {
         const retryS = overLimit(`${ip}:reports`, Number(process.env.RANKLENS_REPORTS_POST_LIMIT) || 120, 60 * 1000);
         if (retryS) return rateLimited(res, retryS);
@@ -988,6 +1020,20 @@ async function handleRequestInner(req, res) {
         if (retryS) return rateLimited(res, retryS);
       }
       if (await gbpExtrasApi(req, res, url)) return;
+    }
+
+    // A second opinion on one Google ranking from Mangools SERPChecker (server/mangoolsSerp.mjs): uses a SERP lookup of the Mangools plan, stores nothing.
+    if (req.method === "POST" && pathname === "/api/research/mangools-serp") {
+      const retryS = overLimit(`${ip}:mangools-serp`, 20, 60 * 1000);
+      if (retryS) return rateLimited(res, retryS);
+      const q = (k) => url.searchParams.get(k) ?? "";
+      if (!q("keyword") || !q("location")) return json(res, 400, { ok: false, code: "keyword-and-location-required" });
+      try {
+        const { mangoolsSerp } = await import("./mangoolsSerp.mjs");
+        return json(res, 200, { ok: true, ...(await mangoolsSerp({ keyword: q("keyword"), location: q("location"), device: q("device") || "desktop", domain: q("domain") })) });
+      } catch (e) {
+        return json(res, 502, { ok: false, code: "mangools-failed", message: redactSecrets(String(e?.message || e)) });
+      }
     }
 
     // Competitor research: every read is paid, shown with its price first and confirmed (researchApi.mjs).
@@ -1301,17 +1347,57 @@ async function mountLinkmapQueue(store) {
 }
 
 /** One optional part of the market's start-up: a failure is logged and skipped, never taking the rest down with it. Returns whether it started. */
+const optionalStartErrors = new Map();
 async function optionalStart(name, fn) {
   try {
     await fn();
     return true;
   } catch (e) {
+    optionalStartErrors.set(name,{code:e?.code??e?.name,message:String(e?.message??e)});
     console.error(`[ranklens] ${name} failed to start (the rest of the market runs without it):`, e);
     return false;
   }
 }
+/**
+ * The Slack bot (slackBot.mjs, slackApi.mjs, slackStore.mjs; docs/SLACK-BOT.md): its own SQLite file (requests, team, settings), the public Slack
+ * endpoint, and the signed-in routes behind the Requests screen and Settings → Slack. It reads RankLens's data in-process (the MCP's read functions
+ * through the in-process transport), never through our own address. Starts with the server; it answers nothing until the Slack keys and the OpenAI
+ * key are saved (Settings → Keys and tokens).
+ */
+let slackBot = null;
+let slackApi = null;
+let slackStore = null;
+async function startSlack() {
+  const { openSlackStore } = await import("./slackStore.mjs");
+  const opened = await openSlackStore(SLACK_FILE);
+  if (!opened.ok) throw new Error(`the Slack store did not open: ${opened.reason}`);
+  slackStore = opened.store;
+  const { createSlackBot } = await import("./slackBot.mjs");
+  const { createSlackTools, captureMcpReads } = await import("./slackTools.mjs");
+  const { createSlackApi } = await import("./slackApi.mjs");
+  const kit = await import("../mcp/toolkit.mjs");
+  const { authedFetch } = await import("../mcp/vaultSource.mjs");
+  const live = async () => (await kit.allProjects()).filter((p) => !p.trashedAt && !p.deletedAt);
+  const { projectDomain } = await import("../src/lib/projectDomain.ts");
+  const tools = createSlackTools({
+    handlers: captureMcpReads,
+    store: slackStore,
+    baseUrl: PUBLIC_BASE_URL,
+    listClients: async () => (await live()).map((p) => ({ id: p.id, name: p.name, domain: projectDomain(p) ?? null })),
+    readReport: async (client, month) => {
+      const r = await authedFetch(`/api/reports/one?client=${encodeURIComponent(client)}&month=${encodeURIComponent(month)}`);
+      const b = await r.json().catch(() => null);
+      return r.ok && b?.ok ? b.report : null;
+    },
+  });
+  slackBot = createSlackBot({ store: slackStore, spend: companion.spend, tools, sendJson: json, publicUrl: PUBLIC_BASE_URL });
+  slackApi = createSlackApi({ store: slackStore, bot: slackBot, sendJson: json });
+  slackBot.start();
+  console.log("[ranklens] slack      bot ready (answers once the Slack and OpenAI keys are saved)");
+}
+
 /** What came up, for /healthz. */
-const marketUp = { linkmapRead: false, linkmapQueue: false, ai: false, evidence: false, reports: false, costs: false, research: false, gbpExtras: false };
+const marketUp = { slack: false, linkmapRead: false, linkmapQueue: false, ai: false, evidence: false, reports: false, costs: false, research: false, gbpExtras: false };
 
 /**
  * The AI visibility tracker (aiStore.mjs, aiScheduler.mjs, aiApi.mjs): its own SQLite file, a scheduler that posts and reads runs for
@@ -1576,7 +1662,16 @@ async function getMarketOverview() {
     costs: () => costStore,
     gapTools,
     // The last overview of each client on disk: a restart serves it at once while the fresh one builds.
-    cacheDir: path.join(STATE_DIR, "cache", "market-overview"),
+    cacheDir: path.join(STATE_DIR, "cache", "market-overview-report-v2"),
+    reportPrefs: (id) => reportStore?.custom.prefs(id)?.prefs,
+    searchImpressions: async (p, at) => {
+      if (!gscAccess) return [];
+      const c = (await import("../companion/registry.mjs")).getClients().find((c) => c.projectId === p.id);
+      if (!c?.gscProperty) return [];
+      const end = new Date(at).toISOString().slice(0, 10);
+      const start = end.slice(0, 7) + "-01";
+      return (await gscAccess.read("queries", c.gscProperty, start, end, { limit: 100000 })).rows ?? [];
+    },
   });
   return marketOverviewRef;
 }
@@ -1611,7 +1706,7 @@ async function startMarket() {
     marketUp.evidence = await optionalStart("evidence", async () => {
       const { createEvidence } = await import("./evidence.mjs");
       const M1 = await import("./placementMonitor.mjs");
-      evidence = createEvidence({ vault: M1.createInProcessVault(vault.handle, "evidence"), store: opened.store });
+      evidence = createEvidence({ vault: M1.createInProcessVault(vault.handle, "evidence"), store: opened.store, activity:vault.activity, zone:()=>ownerSettings.timeZone(), completionEvents:async p=>{const baseline=reportStore?.baseline(p.id);return baseline?[{id:`baseline:${baseline.id}`,projectId:p.id,action:"baseline-saved",at:baseline.takenAt,source:"baseline",actor:"RankLens",ownership:"agency",stage:"research",line:"Saved the dated starting measurements.",evidence:`baseline:${baseline.id}`}]:[];} });
       if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_EVIDENCE ?? "").trim())) evidence.start();
     });
     marketUp.reports = await optionalStart("client reports", async () => {
@@ -1621,7 +1716,12 @@ async function startMarket() {
       const opened2 = await openReportStore(path.join(STATE_DIR, "reports", "reports.sqlite"));
       if (!opened2.ok) throw new Error(opened2.reason);
       reportStore = opened2.store;
-      const svc = createReportService({ store: opened2.store, vault: M2.createInProcessVault(vault.handle, "reports"), evidence, costs: async () => (costApi ? await costApi.portfolioSection() : null), patterns: async () => (await (await getLearnData()).playbook({ client: "all" })).patterns, /* the playbook table (docs/DATA-PLAN.md §5.5): Year in review and the CEO portfolio */ /* Share of market snapshots (src/lib/market/share.ts): the overview as of a day, from what is stored */ overviewAt: async (clientId, at) => (await getMarketOverview()).overviewAt(clientId, at), sendJson: json });
+      const {createGbpPerformance,createGbpPerformanceGoogle}=await import("./gbpPerformance.mjs");
+      const gscConnection=await import("../companion/gsc.mjs");
+      const performance=createGbpPerformance({db:reportStore.db,google:createGbpPerformanceGoogle({getToken:()=>gscConnection.getAccessToken(),hasScope:gscConnection.hasScope}),readProject:async id=>(await M2.createInProcessVault(vault.handle,"gbp-performance").read(["project"]))?.tables.project?.find(p=>p.id===id),sendJson:json});
+      const {createOnboardingStatus}=await import("./onboardingStatus.mjs");
+      const reportTrackingGate=createOnboardingStatus({vault:M2.createInProcessVault(vault.handle,"report-tracking-gate"),market:()=>marketStoreRef,ai:()=>aiStoreRef,gsc:()=>gscAccess,reports:()=>reportStore});
+      const svc = createReportService({ packages:clientPackages, readScope:(snapshot,fn)=>vault.withReadSnapshot(snapshot,fn), workPlanGate:clientId=>reportTrackingGate.status(clientId), performance, zone:()=>ownerSettings.timeZone(), store: opened2.store, vault: M2.createInProcessVault(vault.handle, "reports"), evidence, costs: async () => (costApi ? await costApi.portfolioSection() : null), patterns: async () => (await (await getLearnData()).playbook({ client: "all" })).patterns, /* the playbook table (docs/DATA-PLAN.md §5.5): Year in review and the CEO portfolio */ /* Share of market snapshots (src/lib/market/share.ts): the overview as of a day, from what is stored */ overviewAt: async (clientId, at) => (await getMarketOverview()).overviewAt(clientId, at), sendJson: json });
       reportsApi = svc;
       if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_REPORTS ?? "").trim())) svc.start();
     });
@@ -1754,11 +1854,14 @@ async function startMarket() {
       const M2 = await import("./placementMonitor.mjs");
       const SJ = await import("./serpJobs.mjs");
       serpJobs = SJ.createSerpJobs({ adaptDepths: depthAdapter, vault: M2.createInProcessVault(vault.handle, "serp-jobs"), store: opened.store, spend: companion.spend, serp: R2.dataforseoSerp(), stateFile: path.join(STATE_DIR, "market", "serp-jobs.json") });
+      const { reviewCheckLocations } = await import("./checkLocations.mjs");
+      const audit = await reviewCheckLocations({ store: opened.store, serpJobs, readTables: async names => (await M2.createInProcessVault(vault.handle, "check-locations").read(names))?.tables ?? {}, dryRun: false });
+      console.log(`[ranklens] location audit: ${audit.setAside} checks set aside, ${audit.stopped} jobs stopped; history kept`);
       void serpJobs.resume().then((r) => r.resumed && console.log(`[ranklens] serp jobs  picked up ${r.resumed} job(s) after the restart`)).catch((e) => console.warn("[ranklens] serp jobs  resume failed:", e?.message || e));
       serpJobs.startSweep();
       serpJobsRef = serpJobs;
     });
-    marketApi = createMarketApi({ store: opened.store, scheduler, adaptDepths: depthAdapter, sendJson: json, paid, serpJobs, overview: getMarketOverview, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, shots: shotTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
+    marketApi = createMarketApi({ store: opened.store, reportPrefs: (id) => reportStore?.custom.prefs(id)?.prefs, scheduler, adaptDepths: depthAdapter, sendJson: json, paid, serpJobs, overview: getMarketOverview, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, shots: shotTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
     marketState = "on";
   } catch (e) {
     marketState = "unavailable";
@@ -1863,6 +1966,7 @@ async function main() {
     void startMarket();
     void startPageWatch();
     void startCosts();
+    void optionalStart("slack bot", startSlack).then((up) => (marketUp.slack = up));
     void startHistory();
     void startUrlInspection();
   });
@@ -1959,7 +2063,11 @@ async function openBacklinks() {
  */
 async function openGsc() {
   const opened = await openGscStore(path.join(GSC_DIR, "gsc.sqlite"));
-  const getClients = async () => (await import("../companion/registry.mjs")).getClients();
+  const getClients = memoFor(30_000,async()=>{
+    const registry=(await import("../companion/registry.mjs")).getClients();
+    const M=await import("./placementMonitor.mjs");const projects=(await M.createInProcessVault(vault.handle,"gsc-identity").read(["project"]))?.tables.project??[];
+    return registry.map(c=>{const p=projects.find(p=>p.id===c.projectId);return p?{...c,rules:{...c.rules,identity:{name:p.name,domain:p.domain,brandTerms:p.brandTerms,aiAliases:p.aiAliases,identityExclusions:p.identityExclusions,identityNonBrand:p.identityNonBrand,business:p.business},...(p.brandTerms!==undefined?{brandTerms:p.brandTerms}:{})}}:c;});
+  });
   if (!opened.ok) {
     console.warn(`[ranklens] GSC store unavailable: ${opened.reason}`);
     gscApi = createGscApi({ store: null, unavailableReason: opened.reason, ingest: null, getClients, sendJson: json });
@@ -2160,7 +2268,7 @@ async function openGa4() {
 }
 
 async function openPlaces() {
-  const file = path.join(HERE, "data", "places.sqlite");
+  const file = PLACES_FILE;
   const opened = await openPlacesStore(file);
   if (!opened.ok) {
     console.warn(`[ranklens] places store unavailable: ${opened.reason}`);

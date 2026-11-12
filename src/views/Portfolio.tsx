@@ -1,3 +1,5 @@
+import {usePackageFleet} from '@/lib/packages/client';
+import {Select} from '@/components/ui/field';
 // ---------------------------------------------------------------------------
 // Portfolio — every client on one screen: Search Console clicks and
 // impressions for the last 28 days against the 28 before, and how far each
@@ -470,6 +472,8 @@ export function Portfolio() {
   const wide = useMediaQuery(TABLE_MEDIA);
   const [cardSearch, setCardSearch] = React.useState("");
   const projects = useLiveQuery(() => db.project.toArray(), []);
+  const packageFleet=usePackageFleet(),[packageFilter,setPackageFilter]=React.useState("all");
+  const packageOf=(id:string)=>packageFleet.clients.find(c=>c.client===id);
   const [status, statusError] = useGscStatus();
   const [fleet, setFleet] = React.useState<{ cur: FleetClient[]; prev: FleetClient[] } | null>(null);
   const [fleetError, setFleetError] = React.useState<string | null>(null);
@@ -557,7 +561,7 @@ export function Portfolio() {
     const cur = new Map((fleet?.cur ?? []).filter((c) => c.projectId).map((c) => [c.projectId as string, c]));
     const prev = new Map((fleet?.prev ?? []).filter((c) => c.projectId).map((c) => [c.projectId as string, c]));
     return (projects ?? [])
-      .filter((p) => !p.trashedAt)
+      .filter((p) => !p.trashedAt && (packageFilter==="all" || (packageOf(p.id)?.packageId??"unset")===packageFilter))
       .map((project) => {
         const c = cur.get(project.id);
         const property = c?.gscProperty ?? null;
@@ -602,9 +606,12 @@ export function Portfolio() {
         };
       })
       .sort((a, b) => (b.clicks ?? -1) - (a.clicks ?? -1) || a.project.name.localeCompare(b.project.name));
-  }, [projects, fleet, status, aiLines, analytics, trackingLines, fleetHealth]);
+  }, [projects, fleet, status, aiLines, analytics, trackingLines, fleetHealth,packageFilter,packageFleet.clients]);
   const hasLeads = rows.some((r) => r.leads !== null);
-  const columns = React.useMemo(() => (hasLeads ? [...COLUMNS.slice(0, 5), LEADS_COLUMN, ...COLUMNS.slice(5)] : COLUMNS), [hasLeads]);
+  const columns = React.useMemo<ColumnDef<Row,unknown>[]>(()=>{
+    const base=hasLeads?[...COLUMNS.slice(0,5),LEADS_COLUMN,...COLUMNS.slice(5)]:[...COLUMNS];
+    base.splice(1,0,{id:'package',header:'Package',accessorFn:r=>packageFleet.clients.find(p=>p.client===r.project.id)?.packageName??'Package not set',meta:{label:'Package',filterType:'text'} satisfies ColumnMetaRL});return base;
+  },[hasLeads,packageFleet.clients]);
   // The Search Console alerts and the Analytics ones in one list, worst first (the sort is stable: each source keeps its own order).
   const allAlerts = React.useMemo<Alert[]>(() => {
     const ga: Alert[] = (analytics?.alerts ?? []).map((a) => ({ clientId: a.client, projectId: a.client, name: a.clientName, kind: `ga4-${a.kind}`, severity: a.severity, title: a.title, detail: a.detail }));
@@ -673,6 +680,8 @@ export function Portfolio() {
           <StatCard label="Clients down 10% or more" value={String(down)} tone={down > 0 ? "bad" : "neutral"} meta="Clicks against the 28 days before" />
         </StatGrid>
       )}
+      {packageFleet.error&&<Note tone="warning">Packages could not be read. {packageFleet.error}</Note>}
+      <label className="flex items-center gap-3 text-sm">Package filter <Select value={packageFilter} onChange={e=>setPackageFilter(e.target.value)} className="w-64"><option value="all">All packages</option><option value="unset">Package not set</option>{packageFleet.packages.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</Select></label>
       {!wide && rows.length > 0 ? (
         <div className="space-y-3">
           <SearchInput value={cardSearch} onChange={setCardSearch} placeholder="Search clients…" className="sm:max-w-none" />
@@ -685,6 +694,7 @@ export function Portfolio() {
               </span>
             )}
             stats={(r) => [
+              {label:"Package",value:packageOf(r.project.id)?.packageName??"Package not set"},
               { label: "Tracking", value: <TrackingCell line={r.tracking} /> },
               { label: "Clicks, 28 days", value: <ValueWithDelta value={r.clicks} prev={r.prevClicks} /> },
               { label: "Impressions, 28 days", value: <ValueWithDelta value={r.impressions} prev={r.prevImpressions} /> },

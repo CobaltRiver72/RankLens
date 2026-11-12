@@ -182,7 +182,7 @@ export function WorkDetail({
           <Section title="After completion">
             {done && <ObservedEditor item={item} onUpdate={runFor} />}
             <ClientLineEditor item={item} onUpdate={runFor} />
-            {done && <DidItWork item={item} />}
+            {done && item.doneOn && <DidItWork item={item} />}
           </Section>
         )}
 
@@ -217,7 +217,7 @@ export function WorkDetail({
               </div>
             )}
             {done && (
-              <Field label="Date done" help="Correct the day it was done.">
+              <Field label="Date done" help={item.doneMonth ? `Completed in ${item.doneMonth}; the day is unknown. Enter a day only if known.` : "Correct the day it was done."}>
                 <Input id={`doneon-${item.id}`} type="date" value={item.doneOn ?? ""} max={todayIso()} onChange={(e) => e.target.value && void run({ doneOn: e.target.value })} aria-label={`Date ${item.title} was completed`} />
               </Field>
             )}

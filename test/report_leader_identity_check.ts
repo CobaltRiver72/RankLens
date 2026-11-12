@@ -1,0 +1,20 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { snapshotOf } from "../src/lib/market/share.ts";
+import { buildMarketShare, renderMarketShareHtml } from "../src/lib/report/marketShare.ts";
+import { buildEntities } from "../src/lib/market/entities.ts";
+const fixture = JSON.parse(fs.readFileSync(new URL("./fixtures/market-overview.json", import.meta.url), "utf8"));
+fixture.competitors = [];
+fixture.markets[0].ahead = [{ entityId: "cid:13082481534831610046", place: "mapPack", why: "Map pack #1" }];
+const unknown = snapshotOf(fixture, { month: "2026-11", kind: "sofar" });
+assert.equal(unknown.markets[0].cells.mapPack.leader, null);
+fixture.markets[0].ahead[0].name = "Known Tint Shop";
+assert.equal(snapshotOf(fixture, {month:"2026-11",kind:"sofar"}).markets[0].cells.mapPack.leader?.name,"Known Tint Shop");
+// Old stored snapshots also must not print machine ids in named rows or donut leaders.
+unknown.markets[0].cells.mapPack.leader = {name:"cid:13082481534831610046",why:"Map pack #1"};
+const part = buildMarketShare(unknown, null)!;
+assert.ok(!part.charts?.leaders.some((l) => l.name.startsWith("cid:")));
+assert.doesNotMatch(renderMarketShareHtml(part), /cid:13082481534831610046/);
+const entities = buildEntities({ marketOfKeyword:{k:"m"}, organic:[], maps:[{id:"c",keyword:"k",location:"Naples, FL",checkedAt:1,depth:10,items:[{type:"maps",cid:"1234567890",rankGroup:1}]}],grid:[],aiRuns:[],ownDomain:"own.test",ownNames:[],chosenByMarket:{},chosenAll:[],refDomains:{},rosterKey:(s)=>s });
+assert.equal(entities.competitors.length,0,"anonymous listings are not named businesses");
+console.log("report leader identity: titles preserved, anonymous ids omitted from competitors and reports");

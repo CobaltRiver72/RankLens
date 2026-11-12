@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import { reportRankResults } from "../server/reportRankResults.mjs";
+import { normaliseReportSettings } from "../src/lib/report/settings.ts";
+const p={id:"407",name:"407",domain:"407sunsetcustoms.com",cities:["Kissimmee, FL"]};
+const tracked=[{query:"ppf kissimmee",location:"Kissimmee, FL",status:"active"}];
+const work=[{id:"w",projectId:p.id,status:"done",doneOn:"2026-09-01",subjectKind:"keyword",subjectValue:tracked[0].query}];
+const check=(device:string,day:string,pos:number,location="Kissimmee,Florida,United States")=>({device,keyword:tracked[0].query,location,checkedAt:Date.parse(day),items:[{type:"organic",domain:p.domain,rankGroup:pos}]});
+const rows=[check("mobile","2026-08-28",17),check("mobile","2026-09-24",2),check("desktop","2026-08-28",2),check("desktop","2026-09-24",17),check("mobile","2026-09-25",99,"Fresno,California,United States")];
+const store={history:()=>rows};
+const phone=reportRankResults(store,p,tracked,work,"2026-10").w;
+assert.equal(phone.verdict,"improved");assert.match(phone.note,/Phone.*17 to 2/);
+const computer=reportRankResults(store,{...p,reportSettings:normaliseReportSettings({device:"desktop"})},tracked,work,"2026-10").w;
+assert.equal(computer.verdict,"declined");assert.match(computer.note,/Computer.*2 to 17/);
+assert.deepEqual(reportRankResults(store,p,tracked,work,"2026-08"),{});
+assert.deepEqual(reportRankResults({history:()=>[]},p,tracked,work,"2026-10"),{});
+console.log("report fixes: work outcomes follow selected device and exclude wrong city passed");

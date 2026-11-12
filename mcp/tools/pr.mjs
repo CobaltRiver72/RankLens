@@ -10,6 +10,7 @@
 //
 // The copy lock and the agency-name / disavow rules are enforced on the server
 // too (server/vaultGuards.mjs): these tools check first so the refusal is plain.
+import { registerPublicationEvidenceTools } from "./publicationEvidence.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -116,8 +117,13 @@ export const showRelease = (r, syndications = [], withCopy = false) => ({
 const placementOut = (r) => ({
   url: r.url,
   state: r.state,
+  checkerState: r.checkerState,
+  statusLabel: r.statusLabel,
+  liveReason: r.liveReason ?? null,
+  linkPresent: r.linkPresent,
   statusCode: r.statusCode,
   control: r.control,
+  controlStatusCode: r.controlStatusCode,
   rel: r.rel,
   anchor: r.anchor,
   target: r.target,
@@ -145,6 +151,7 @@ const reportTotals = (sum) => ({
 const violationText = (vs) => vs.map((v) => v.message).join(" ");
 
 export function registerPrTools(server) {
+  registerPublicationEvidenceTools(server);
   // --- create ---------------------------------------------------------------
   server.registerTool(
     "create_pr_release",
@@ -582,7 +589,7 @@ export function registerPrTools(server) {
     {
       title: "Press release placements: total vs independent",
       description:
-        "Where a client's month of press release was published: TOTAL placements beside INDEPENDENT SOURCES (placements grouped into networks: same site; the same distribution partner, whatever the dates; the same page template in the same week; placements with no partner that aren't organic count as one source). Live = the page is up and carries the link on a host whose status codes can be trusted; 'live-unverified' = the link is there but the host answers 200 to anything (the control test), so it is not counted live; 'suspect-soft-404' = no link on such a host. Lists each placement with status code, control test, target, indexed status (\"unknown\" unless a check said otherwise), first seen, last checked and network, and warns about placements with no recorded partner.",
+        "Where a client's month of press release was published: TOTAL placements beside INDEPENDENT SOURCES (placements grouped into networks: same site; the same distribution partner, whatever the dates; the same page template in the same week; placements with no partner that aren't organic count as one source). Live publication includes saved owner confirmation or a checked client link; linkPresent and checkerState remain separate. A rate-limited control is inconclusive;  'live-unverified' = the link is there but the host answers 200 to anything (the control test), so it is not counted live; 'suspect-soft-404' = no link on such a host. Lists each placement with status code, control test, target, indexed status (\"unknown\" unless a check said otherwise), first seen, last checked and network, and warns about placements with no recorded partner.",
       inputSchema: { project: PROJECT, month: MONTH.optional().describe("Default: the client's latest month with placements.") },
     },
     guarded(async ({ project, month }) => {

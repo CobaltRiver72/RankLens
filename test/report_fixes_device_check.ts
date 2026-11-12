@@ -1,0 +1,17 @@
+import assert from "node:assert/strict";
+import { buildRankings } from "../src/lib/report/rankings.ts";
+import { renderRankingsHtml, rankingsHeadline } from "../src/lib/report/rankingsHtml.ts";
+import { primaryDevice } from "../src/lib/report/settings.ts";
+const checks = ["desktop", "mobile"].map((device, i) => ({ keyword: "tint kissimmee", device, location: "Kissimmee, FL", checkedAt: Date.parse("2026-11-03"), items: [{ type: "organic", rankGroup: i ? 2 : 17, domain: "shop.test" }] }));
+const r = buildRankings(checks, [], { domain: "shop.test" }, "2026-11")!;
+assert.equal(r.keywords[0].google.end, 2);
+assert.equal(r.primaryDevice, primaryDevice());
+assert.match(renderRankingsHtml(r, "November"), /On Google, phone/);
+assert.doesNotMatch(renderRankingsHtml(r, "November"), /On Google, computer/);
+assert.ok(rankingsHeadline(r).some(h => h.t.includes("phone")));
+assert.equal(buildRankings([checks[0]], [], {domain:"shop.test"}, "2026-11"), null);
+const both = buildRankings(checks, [], {domain:"shop.test"}, "2026-11", {selection: {devices:["desktop","mobile"]}})!;
+assert.equal(both.keywords[0].google.end, 17);
+assert.equal(both.keywords[0].phone?.end, 2);
+assert.match(renderRankingsHtml(both, "November"), /On Google, computer/);
+console.log("report fixes: device labels and default passed");

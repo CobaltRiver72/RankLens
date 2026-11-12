@@ -1,3 +1,7 @@
+import {PackageWarning} from './client/Package';
+import { IdentityReview } from "./reports/IdentityReview";
+import { GbpPerformance } from "./reports/GbpPerformance";
+import {downloadMonthlyPdf} from "@/lib/reports/client";
 // ---------------------------------------------------------------------------
 // Reports: one monthly report per client, built BY THE SERVER on the 4th of each month as a DRAFT (docs/REPORTS-PLAN.md §3).
 // The owner opens a draft, edits the headline or any line, and approves it: that locks it and gives a print / PDF and a private link.
@@ -14,7 +18,7 @@ import { isoDay } from "@/lib/placement/results";
 import { lineProblem } from "@/lib/report/evidence";
 import { monthLabel, prevMonth } from "@/lib/report/monthly";
 import { reportFileName, withHtmlTitle } from "@/lib/reports/fileName";
-import { reportApprove, reportBuild, reportHeadline, reportList, reportOne, reportSection, reportShare, type ReportListRow, type StoredReport } from "@/lib/reports/client";
+import { reportApprove, reportBuildBackground, reportHeadline, reportList, reportOne, reportSection, reportShare, type ReportListRow, type StoredReport } from "@/lib/reports/client";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollView } from "@/components/ViewContainer";
@@ -35,7 +39,7 @@ import { PortfolioReport } from "@/views/reports/PortfolioReport";
 import { ReportSettings } from "@/views/reports/Settings";
 import { BrandDiffNote, BrandSelect } from "@/views/reports/BrandPicker";
 import { Customise } from "@/views/reports/Customise";
-import { ClientList, ErrorNote, FullScreenReport, PrivateLink, ReportFrame, ReportViewButtons, Reading, fail, printReport, usePreparedBy, type Failure, type StatusSpec } from "@/views/reports/parts";
+import { ClientList, ErrorNote, FullScreenReport, PrivateLink, ReportFrame, ReportViewButtons, Reading, fail, usePreparedBy, type Failure, type StatusSpec } from "@/views/reports/parts";
 
 function lastMonths(n: number): string[] {
   const out: string[] = [];
@@ -68,6 +72,7 @@ export function Reports() {
   const [view, setView] = useScreenTab<ReportView>("monthly", TABS.map((x) => x.id));
   return (
     <ScrollView>
+      <PackageWarning client={useAppState().projectId}/>
       <PageHeader title="Reports" subtitle="Read a client's report, approve it, and send it yourself. RankLens never sends one." />
       <Tabs label="Kind of report" tabs={TABS} value={view} onChange={setView} />
       {view === "since" || view === "year" ? (
@@ -94,6 +99,7 @@ function MonthlyReports({ onSettings }: { onSettings: () => void }) {
   // Bumped when the brand changes: the open report is read again, drawn in the new brand.
   const [brandVersion, setBrandVersion] = React.useState(0);
   const [rows, setRows] = React.useState<ReportListRow[] | null>(null);
+  const [excluded, setExcluded] = React.useState<ReportListRow[]>([]);
   const [auto, setAuto] = React.useState<{ last: { built: number; failed: number } | null; lastError: string | null } | null>(null);
   const [client, setClient] = React.useState<string | null>(null);
   const [error, setError] = React.useState<Failure | null>(null);
@@ -111,6 +117,7 @@ function MonthlyReports({ onSettings }: { onSettings: () => void }) {
       const r = await reportList(month);
       if (mine === request.current) {
         setRows(r.reports);
+        setExcluded(r.excluded ?? []);
         setAuto(r.auto);
         setError(null);
       }
@@ -129,7 +136,7 @@ function MonthlyReports({ onSettings }: { onSettings: () => void }) {
     document.addEventListener("visibilitychange", onShow);
     return () => document.removeEventListener("visibilitychange", onShow);
   }, [refresh]);
-  const open = rows?.find((r) => r.client === client) ?? null;
+  const open = [...(rows ?? []), ...excluded].find((r) => r.client === client) ?? null;
 
   const drafts = rows?.filter((r) => r.status === "draft").length ?? 0;
   const missing = rows?.filter((r) => r.status === "none").length ?? 0;
@@ -157,7 +164,7 @@ function MonthlyReports({ onSettings }: { onSettings: () => void }) {
       <ErrorNote error={error} />
       {!projects || !rows ? (
         error ? null : <Reading />
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && excluded.length === 0 ? (
         <EmptyState icon={FileText} title="No clients yet" description="Add a client project first." />
       ) : (
         <div className="grid items-start gap-3 xl:grid-cols-[20rem_1fr]">
@@ -171,6 +178,7 @@ function MonthlyReports({ onSettings }: { onSettings: () => void }) {
               value={client}
               onPick={(id) => mayLeave() && setClient(id)}
             />
+            {excluded.length > 0 && <div className="space-y-2"><p className="text-xs font-medium">Excluded from SEO reporting</p>{excluded.map(r => <button key={r.client} type="button" onClick={() => mayLeave() && setClient(r.client)} className="block w-full rounded border p-2 text-left text-sm"><span>{r.name}</span><span className="block text-xs text-muted-foreground">{r.eligibility?.reason} · {STATUS[r.status].text}</span></button>)}</div>}
           </div>
           <div className="min-w-0 space-y-3">
             {open ? (
@@ -189,6 +197,9 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
   const { registerNavGuard } = useAppState();
   const [rep, setRep] = React.useState<StoredReport | null | undefined>(undefined);
   const [busy, setBusy] = React.useState<string | null>(null);
+  const [buildMessage,setBuildMessage]=React.useState<string|null>(null);
+  const buildPoll=React.useRef<AbortController|null>(null);
+  React.useEffect(()=>()=>buildPoll.current?.abort(),[]);
   const [error, setError] = React.useState<Failure | null>(null);
   // Edits still in the editor (headline or a work line): Approve would lock the page without them, so it waits until they are saved or undone.
   const [unsaved, setUnsaved] = React.useState(false);
@@ -231,8 +242,16 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
       setBusy(null);
     }
   }
-  const build = () => void act("build", () => reportBuild(row.client, month, preparedBy), "build the report");
+  const build = () => {
+    buildPoll.current?.abort();const controller=new AbortController();buildPoll.current=controller;
+    setBusy('build');setError(null);setBuildMessage('Updating this draft from saved evidence. Your edits stay in place.');
+    void reportBuildBackground(row.client,month,preparedBy,{signal:controller.signal}).then(async result=>{
+      if('pending' in result){setBuildMessage('This update is still running on the server. Rebuild draft reconnects to the same update; your saved draft remains available.');return;}
+      setRep(result.report);setBuildMessage('Draft updated.');await onChanged();
+    }).catch(e=>{if(!controller.signal.aborted){setBuildMessage(null);setError(fail(e,'check the report update'));}}).finally(()=>{if(!controller.signal.aborted)setBusy(null);});
+  };
   if (rep === undefined) return error ? <ErrorNote error={error} /> : <Reading />;
+  if (rep === null && row.eligibility?.included === false) return <Card className="p-4 text-sm">Excluded from SEO reporting: {row.eligibility.reason}. No stored report for this month.</Card>;
   if (rep === null)
     return (
       <Card className="space-y-3 p-4">
@@ -242,6 +261,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
         <Button disabled={!!busy} onClick={build}>
           {busy === "build" && <Loader2 className="animate-spin" aria-hidden />}Build the draft
         </Button>
+        {buildMessage && <p className="text-sm" role="status">{buildMessage}</p>}
         <ErrorNote error={error} />
       </Card>
     );
@@ -273,13 +293,13 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
       }
       actions={
         <>
-          {!approved && (
+          {!approved && row.eligibility?.included !== false && (
             <Button variant="outline" disabled={!!busy} onClick={build} title="Read today's numbers again. Your headline edits stay.">
               {busy === "build" ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}Rebuild draft
             </Button>
           )}
-          <ReportViewButtons onDownload={() => printReport(frame.current, fileName)} onFull={() => setFull(true)} />
-          {!approved && <ConfirmCost label="Approve" variant="outline" icon={<Check aria-hidden />} disabled={!!busy || unsaved || running} busy={busy === "approve"} onConfirm={() => void act("approve", () => reportApprove(row.client, month), "approve the report")} />}
+          <ReportViewButtons downloading={busy === "pdf"} disabled={!!busy} onDownload={() => { setBusy("pdf"); void downloadMonthlyPdf(row.client,month,fileName).catch(e=>setError(fail(e,"download the PDF"))).finally(()=>setBusy(null)); }} onFull={() => setFull(true)} />
+          {!approved && row.eligibility?.included !== false && <ConfirmCost label="Approve" variant="outline" icon={<Check aria-hidden />} disabled={!!busy || unsaved || running || rep.report?.readiness?.state==="invalid"} busy={busy === "approve"} onConfirm={() => void act("approve", () => reportApprove(row.client, month), "approve the report")} />}
         </>
       }
     >
@@ -290,6 +310,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
       )}
       {!approved && !running && <p className="text-xs text-muted-foreground">Approving locks it for good: no rebuild, no edit. It gets a private link you can copy. RankLens never sends it to anyone: sending stays your action.</p>}
       {unsaved && !approved && <Note tone="warning">You have edits that aren't saved. Save or undo them before you approve: approving locks the page as it is now.</Note>}
+      {buildMessage && <Note tone="info"><span role="status">{buildMessage}</span></Note>}
       <ErrorNote error={error} />
       {approved && (
         <PrivateLink
@@ -301,7 +322,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
           onOff={() => void act("share-off", () => reportShare(row.client, month, "revoke"), "turn the link off")}
         />
       )}
-      {!approved && rep.report?.marketShare && (
+      {!approved && row.eligibility?.included !== false && rep.report?.marketShare && (
         <Card className="p-4">
           <CheckRow
             checked={!rep.report.hidden?.includes("marketShare")}
@@ -312,11 +333,14 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
           />
         </Card>
       )}
-      {!approved && rep.report && <Customise rep={rep} onReport={(r) => (setRep(r), void onChanged())} />}
-      {!approved && rep.report && <Editor rep={rep} locked={!!busy} onUnsaved={setUnsaved} onSaved={(r) => (setRep(r), void onChanged())} onRebuild={build} />}
+      {!approved && rep.report?.readiness && <Card className="space-y-2 p-4"><h3 className="font-semibold">Report readiness: {rep.report.readiness.state}</h3><p className="text-sm">Shared standard: {rep.report.policy?.name} ({rep.report.policy?.version})</p>{rep.report.readiness.exceptions.map(e=><Note key={e.id} tone="warning">{e.message} {e.action}</Note>)}<details><summary className="text-sm">Sources and dates</summary>{rep.report.readiness.dataHealth.map(d=><p key={d.source} className="text-sm">{d.source}: {d.state}. {d.reason}</p>)}</details></Card>}
+      {!approved && row.eligibility?.included !== false && rep.report && <IdentityReview client={rep.client} rows={(rep.report.search?.queryRows??[]).filter(q=>q.brandClass==="unclassified")} onSaved={()=>void onChanged()} />}
+      {!approved && row.eligibility?.included !== false && <GbpPerformance clientId={rep.client} month={month} />}
+      {!approved && row.eligibility?.included !== false && rep.report && <Customise rep={rep} onReport={(r) => (setRep(r), void onChanged())} />}
+      {!approved && row.eligibility?.included !== false && rep.report && <Editor rep={rep} locked={!!busy} onUnsaved={setUnsaved} onSaved={(r) => (setRep(r), void onChanged())} onRebuild={build} />}
       <BrandDiffNote clientId={row.client} shown={rep.brand} />
       <ReportFrame ref={frame} title={`${row.name} — ${monthLabel(month)}`} html={html} />
-      <FullScreenReport open={full} onClose={() => setFull(false)} title={heading} html={html} fileName={fileName} />
+      <FullScreenReport onDownload={() => { void downloadMonthlyPdf(row.client,month,fileName).catch(e=>setError(fail(e,"download the PDF"))); }} open={full} onClose={() => setFull(false)} title={heading} html={html} fileName={fileName} />
     </Section>
   );
 }

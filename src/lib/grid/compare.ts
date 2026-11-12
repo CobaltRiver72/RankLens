@@ -34,6 +34,7 @@ const km = 1e-4;
 /** A short plain phrase for each way two scans' grids differ ("7×7 against 9×9"), empty when they are the same grid. */
 export function gridDifferences(a: GridShape, b: GridShape): string[] {
   const out: string[] = [];
+  if ((a.depth ?? 20) !== (b.depth ?? 20)) out.push(`top ${a.depth ?? 20} against top ${b.depth ?? 20} results`);
   if (gridFamily(a.source) !== gridFamily(b.source)) out.push(`one is ${isImportedSource(a.source) ? sourceName(String(a.source)) : "a RankLens scan"}, the other ${isImportedSource(b.source) ? sourceName(String(b.source)) : "a RankLens scan"}`);
   if (a.size !== b.size) out.push(`${a.size}×${a.size} against ${b.size}×${b.size} points`);
   if (a.spacingMiles !== b.spacingMiles) out.push(`${a.spacingMiles} mi against ${b.spacingMiles} mi apart`);
@@ -273,7 +274,7 @@ export interface TrendScan extends CompareScan {
   zoom?: number;
 }
 
-const gridText = (s: TrendScan) => `${s.size}×${s.size} · ${s.spacingMiles} mi${s.imported || s.zoom == null ? "" : ` · zoom ${s.zoom}`}`;
+const gridText = (s: TrendScan) => `${s.size}×${s.size} · ${s.spacingMiles} mi${s.depth === 100 ? " · top 100" : ""}${s.imported || s.zoom == null ? "" : ` · zoom ${s.zoom}`}`;
 
 /**
  * One metric across every scan, oldest first. RankLens's own scans and imports are two series: an import is another tool's grid, so

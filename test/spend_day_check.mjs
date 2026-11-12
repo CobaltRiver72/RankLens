@@ -97,7 +97,7 @@ ok("across the daylight-saving change the day still rolls once, at Pacific midni
 
 // 4. Only the label moved: nothing in the guard writes or reads a timestamp other than the day's name.
 const rec = JSON.parse(fs.readFileSync(path.join(dir, "spend", "2026-10-22.json"), "utf8"));
-assert.deepEqual(Object.keys(rec).sort(), ["ahrefsUnits", "aiUsd", "dataforseoUsd", "mangoolsRows", "semrushUnits"], "the day file holds totals only");
+assert.deepEqual(Object.keys(rec).sort(), ["ahrefsUnits", "aiUsd", "dataforseoUsd", "mangoolsRows", "openaiUsd", "semrushUnits"], "the day file holds totals only");
 ok("the day file holds totals only: no stored timestamp was changed");
 
 console.log("spend day checks passed");

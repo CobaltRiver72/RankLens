@@ -66,6 +66,8 @@ export function wideningText(w: Widening, scanZoom: number): string {
 export const businessesAt = (p: { top: readonly string[] }) => p.top.filter(Boolean).length;
 
 export interface ScanPoint {
+  /** Imported scans may read beyond the top 20; missing ranks use their own limit + 1. */
+  notFoundRank?: number;
   row: number;
   col: number;
   lat: number;
@@ -108,7 +110,7 @@ export function metricsOver(points: readonly ScanPoint[], rankAt: (p: ScanPoint)
   return {
     points: used.length,
     avgRank: found.length ? r1(found.reduce((a, b) => a + b, 0) / found.length) : null,
-    avgTotalRank: r1(ranks.reduce<number>((a, r) => a + (r ?? NOT_FOUND_RANK), 0) / used.length),
+    avgTotalRank: r1(ranks.reduce<number>((a, r, i) => a + (r ?? used[i].notFoundRank ?? NOT_FOUND_RANK), 0) / used.length),
     shareTop3: Math.round((found.filter((r) => r <= 3).length / used.length) * 100),
     foundAt: Math.round((found.length / used.length) * 100),
   };
@@ -137,6 +139,7 @@ export const BAND_COLOR: Record<RankBand, string> = { top3: "#16a34a", top10: "#
 
 /** How a scan's grid was laid out. Only scans laid out alike can be compared point by point, or number by number. */
 export interface GridShape {
+  depth?: number;
   center: { lat: number; lng: number };
   size: number;
   spacingMiles: number;
@@ -155,6 +158,7 @@ export interface GridShape {
 export function sameGrid(a: GridShape, b: GridShape): boolean {
   return (
     gridFamily(a.source) === gridFamily(b.source) &&
+    (a.depth ?? 20) === (b.depth ?? 20) &&
     a.size === b.size &&
     a.spacingMiles === b.spacingMiles &&
     (a.zoom ?? null) === (b.zoom ?? null) &&

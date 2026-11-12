@@ -1,0 +1,335 @@
+import { leadRateWords, listingVisitLabels, leadDropAction } from './clientAnalyticsWords.ts';
+import {packageReport} from '../packages/report.ts';
+import { workMonthHtml, workMonthLabel } from './workDate.ts';
+import {lateTrackingLine,renderFirstLook} from './firstLook.ts';
+import {positionText,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,serviceSearchData,methodFreeText} from './numericResults.ts';
+import { authoredResultBlock } from './authoredResults.ts';
+import { cloudDone, cloudPriority } from './cloudWords.ts';
+import { competingShop, marketWin, priorityHope, clientResultText } from './resultWords.ts';
+import { findOutletLogo, publicationCardKey, verifiedOutletLogo, type VerifiedOutletLogo } from "../pr/outletLogos.ts";
+import { renderGoalsHtml } from "./goals.ts";
+import { normalizeSyndicationUrl } from "../pr/syndication.ts";
+import type { PublicationCampaign, PublicIndexObservation } from "../pr/publicationEvidence.ts";
+import { renderAiKeywordsHtml } from "./aiSearch.ts";
+import { phoneReport } from "./phoneView.ts";
+import { settingsOf } from "./settings.ts";
+import { queryInArea, reportAreas } from "./queryArea.ts";
+// Monthly report layout approved on 2026-11-04. Pure: no fetches or new checks.
+import type { ClientReport } from "./monthly.ts";
+import { SP_BRAND, brandKey, type BrandSpec } from "./brand/brands.ts";
+import { ORBITRON_TTF } from "./brand/assets.ts";
+import { esc } from "./brand/parts.ts";
+import { plainText, pageName } from "./brand/plain.ts";
+import { withId, layOut, type IdSection } from "./custom.ts";
+import { reportCopy, priorityDescriptionEdits, clientWorkVolumeHtml, clientPresentationHtml } from "./content.ts";
+import { serviceQueryTable } from "./serviceQueryTable.ts";
+import { priorityGroupCards } from "./priorityGroups.ts";
+import { resolveEditorial, noteHtml, glossaryEntries } from "./editorial.ts";
+import { applySelection } from "./selectionApply.ts";
+import { resolvedCards } from "./cards.ts";
+import { LAYOUT_V2_CSS } from "./layoutV2Css.ts";
+import { LAYOUT_V2_FONTS } from "./layoutV2Fonts.ts";
+import { sameLayout, type PicScan } from "./gridPicture.ts";
+import { renderKpiHtml, METRICS } from "./kpi.ts";
+
+export const V2_ORDER = ["overview","onpageWork","baselineSetup","wins","honest","next","marketShare","rankings","mapGrid","analytics","search","pr","gbp","ai","aiKeywords","sources"];
+const E = (s: unknown) => {
+  const names = ["Google Search Console","Google Analytics","RankLens"];
+  let text=String(s??"").replace(/\bGoogle AI Overviews?\b/g,"Google AI box");
+  names.forEach((name,i)=>{text=text.split(name).join(`REPORTTOOL${i}TOKEN`)});
+  text=plainText(text);
+  names.forEach((name,i)=>{text=text.split(`REPORTTOOL${i}TOKEN`).join(name)});
+  return esc(text);
+};
+const source = (_s: string) => "";
+const empty = (reason: string) => `<p class="empty">${E(reason)}</p>`;
+const table = (heads: string[], rows: string) => `<table><thead><tr>${heads.map((h,i)=>`<th${i ? ' class="n"' : ""}>${E(h)}</th>`).join("")}</tr></thead><tbody>${rows.replace(/<tr([^>]*)>([\s\S]*?)<\/tr>/g,(_match,attrs:string,cells:string)=>{let i=0;return `<tr${attrs}>${cells.replace(/<td([^>]*)>/g,(_cell,props:string)=>`<td${props} data-label="${E(heads[i++]??"")}">`)}</tr>`;})}</tbody></table>`;
+const row = (xs: string[], cls = "") => `<tr${cls ? ` class="${cls}"` : ""}>${xs.map((x,i)=>`<td${i?' class="n"':""}>${x}</td>`).join("")}</tr>`;
+const num = (n: number | null | undefined, digits = 0) => n == null ? "Not available yet" : n.toLocaleString("en-US",{maximumFractionDigits:digits});
+const day = (d: string | null | undefined) => d && /^\d{4}-(0[1-9]|1[0-2])(?:-\d{2})?/.test(d) ? new Date(d.slice(0,7)+"-01T00:00:00Z").toLocaleDateString("en-US",{month:"long",year:"numeric",timeZone:"UTC"}) : "Date not recorded";
+const period = (p: {start:string;end:string} | undefined) => p ? `${day(p.start)} to ${day(p.end)}` : "Date range not recorded";
+const change = (v: number | null | undefined, lower = false, suffix = "%") => v == null ? '<span class="flat">No earlier reading</span>' : `<span class="${v === 0 ? "flat" : (lower ? v < 0 : v > 0) ? "up" : "dn"}">${v===0 ? "" : (lower ? v<0 : v>0) ? '<span class="trend-icon rise" aria-hidden="true"></span>' : '<span class="trend-icon fall" aria-hidden="true"></span>'} ${num(Math.abs(v),1)}${E(suffix)}</span>`;
+const tile = (label: string, value: string, sub: string, id: string) => `<div class="tile" ${id==='visibility'?'data-visibility-tile="true" ':id==='leadRate'?'data-lead-rate-tile="true" ':id==='page1'?'data-page1-tile="true" ':''}data-report-key="${id}"><div class="lab">${E(label)}</div><div class="num">${value}</div><div class="small">${sub}</div></div>`;
+const tiles = (body: string) => `<div class="tiles">${body}</div>`;
+const legend = `<p class="legend">Colors: <span class="pos p1">1 to 3</span> <span class="pos p2">4 to 6</span> <span class="pos p3">7 to 10</span> <span class="pos p4">11 or lower</span> <span class="pos p0">not yet</span></p>`;
+const noEarlier = "No earlier reading";
+const internalSetupLine=(s:string)=>/\b(?:filed .*?(?:saved|search|keyword).*?roster|updated saved tracking settings|added .*?(?:selected )?searches to (?:the )?tracking roster|stored completed monitoring results from .*?tracking sources)\b/i.test(s);
+const main = (r: ClientReport, word: string) => r.rankings?.keywords.some(k=>k.keyword.toLowerCase()===word.toLowerCase() && k.tier===1);
+const aiTotals = (r:ClientReport) => r.ai?.platforms.some(p=>p.named.of>0) ? {hits:r.ai.platforms.reduce((s,p)=>s+p.named.hits,0),of:r.ai.platforms.reduce((s,p)=>s+p.named.of,0), before:r.ai.platforms.every(p=>p.namedBefore) ? r.ai.platforms.reduce((s,p)=>s+(p.namedBefore?.hits??0),0) : null} : null;
+
+function page1Words(summary:NonNullable<ClientReport['rankings']>['summary']|undefined):{value:string;detail:string} {
+ const value=summary?.googleChecked===0 ? 'Not available yet' : num(summary?.googlePage1Now);
+ const detail=!summary ? 'No ranking checks saved.' : summary.googleChecked===undefined ? 'Search check coverage is not available.' : summary.googleChecked===0 ? `No Google checks saved${summary.googleMissing?`; ${num(summary.googleMissing)} tracked searches not checked`:''}.` : summary.googleMissing===undefined ? `of ${num(summary.googleChecked)} checked; complete coverage is not available.` : `of ${num(summary.googleChecked)} checked${summary.googleMissing?`; ${num(summary.googleMissing)} tracked searches not checked`:''}.`;
+ return {value,detail};
+}
+
+export const comparableGrids = sameLayout;
+function grid(scan: PicScan, keyword: string) {
+  return `<div class="g" role="img" aria-label="Map grid for ${E(keyword)} on ${E(scan.day)}" style="grid-template-columns:repeat(${scan.size},minmax(0,1fr))">${scan.cells.flat().map(n=>`<div class="${n==null?'r0':n<=3?'r1':n<=6?'r2':n<=10?'r3':'r4'}">${n??"·"}</div>`).join("")}</div>`;
+}
+const indexNames = {google:"Google", "google-news":"Google News", bing:"Bing", yahoo:"Yahoo"} as const;
+function indexText(items: readonly PublicIndexObservation[]): string {
+  const phrases = items.filter(i=>i.status!=="unknown").map(i=>`${indexNames[i.channel]}: ${i.status === "reported-indexed" ? "reported indexed" : i.status === "reported-not-indexed" ? "reported not indexed" : i.status === "indexed" ? "indexed" : "not indexed"}`);
+  return phrases.length ? `Indexing: ${phrases.join("; ")}.` : "";
+}
+function publisherHost(raw:string):string {const url=normalizeSyndicationUrl(raw);return url?new URL(url).hostname.toLowerCase().replace(/^www\./,''):'';}
+const distributor=(p:{url:string;outlet:string})=>/(?:^|\.)abnewswire\.com$/i.test(publisherHost(p.url))||/\bab\s*newswire\b/i.test(p.outlet);
+const outletRank=(p:{url:string;outlet:string})=>{const host=publisherHost(p.url);return host==='apnews.com'?0:host==='usatoday.com'?1:host==='streetinsider.com'?2:findOutletLogo(p.outlet,p.url)||/\b(?:abc|cbs|nbc|fox|news|television)\b/i.test(p.outlet)||/^(?:k|w)[a-z]{3}(?:\.|\d)/i.test(host)?3:4;};
+function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{include?:string[];pin?:string[];limit?:number},highlightOrder?:readonly string[]): string {
+  const entries=campaigns.flatMap(c=>c.placements.filter(p=>normalizeSyndicationUrl(p.url)&&p.outlet.trim()&&!distributor(p)).map(p=>({c,p})));
+  const include=selection?.include??[],pin=selection?.pin??[],manual=include.length>0||pin.length>0||selection?.limit!==undefined;
+  const rank=(list:readonly string[],item:typeof entries[number])=>{const a=list.indexOf(item.p.url),b=list.indexOf(item.c.releaseId);return Math.min(a<0?Infinity:a,b<0?Infinity:b);};
+  if(highlightOrder){const order=new Map(highlightOrder.map((url,i)=>[normalizeSyndicationUrl(url)??url,i]));entries.sort((a,b)=>(order.get(normalizeSyndicationUrl(a.p.url)??a.p.url)??Infinity)-(order.get(normalizeSyndicationUrl(b.p.url)??b.p.url)??Infinity));}
+  else entries.sort((a,b)=>rank(pin,a)-rank(pin,b)||(manual?rank(include,a)-rank(include,b):outletRank(a.p)-outletRank(b.p)));
+  const cleanHeadline=(headline:string)=>headline.replace(/\s*\b(?:via|distributed by|from)\s+AB\s*Newswire(?:\.com)?\b/gi,'').replace(/\bAB\s*Newswire(?:\.com)?\b/gi,'').replace(/\s{2,}/g,' ').trim();
+  const headlinesByMonth=new Map<string,Set<string>>();
+  for(const {c} of entries){const headline=cleanHeadline(c.headline);if(headline){const headlines=headlinesByMonth.get(c.campaignMonth)??new Set<string>();headlines.add(headline);headlinesByMonth.set(c.campaignMonth,headlines);}}
+  const headlines=[...new Set(entries.map(({c})=>cleanHeadline(c.headline)).filter(Boolean))];
+  const links=entries.map(({c,p})=>{
+    const url=normalizeSyndicationUrl(p.url)!;
+    const stored=p.logoAsset;
+    const originOK=stored?.sourceType==='owner-file'?!!stored.provenance?.trim():stored?.sourceType==='official-url'&&!!stored.sourceUrl&&/^https:\/\//i.test(stored.sourceUrl)&&publisherHost(stored.sourceUrl)===publisherHost(url);
+    const fromStored=stored&&originOK&&/^[a-f0-9]{64}$/.test(stored.sha256)&&Number.isFinite(stored.verifiedAt)?{host:stored.host,dataUri:stored.dataUri,background:stored.background,key:`stored:${stored.host}`} as VerifiedOutletLogo:undefined;
+    const runtime=p.verifiedLogo??fromStored;
+    const asset=verifiedOutletLogo(url,runtime,p.logoKey)??findOutletLogo(p.outlet,url,p.logoKey)?.logo;
+    const logo=asset && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(asset.dataUri) ? `<span class="publication-logo${asset.background==='dark'?' dark':''}"><img src="${asset.dataUri}" alt="" /></span>` : "";
+    const month=/^\d{4}-(0[1-9]|1[0-2])$/.test(c.campaignMonth)?new Date(`${c.campaignMonth}-01T00:00:00Z`).toLocaleDateString("en-US",{month:"long",year:"numeric",timeZone:"UTC"}):c.campaignMonth;
+    const indexing=indexText(p.indexing??[]);
+    const headline=cleanHeadline(c.headline);
+    const campaign=`${headline&&(headlinesByMonth.get(c.campaignMonth)?.size??0)>1?`${E(headline)} · `:''}${E(month)} campaign${c.publishedOn?` · Published ${day(c.publishedOn)}`:''}`;
+    return `<a class="publication-outlet" data-report-key="${esc(publicationCardKey(c.releaseId,url))}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${logo}<span>${E(p.outlet)}<small>${campaign}</small>${indexing?`<small>${esc(indexing)}</small>`:''}</span></a>`;
+  }).join('');
+  return links?`<div class="publication-campaign" data-report-key="publication-gallery"><h3 class="s">Your press release appeared on</h3>${headlines.map(headline=>`<p class="publication-headline">${E(headline)}</p>`).join('')}<div class="publication-highlight"><div class="publication-outlets">${links}</div></div></div>`:'';
+}
+
+export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[] {
+  const r = phoneReport(applySelection(packageReport(input))), cards = resolvedCards(r), sections: IdSection[] = [];
+  const stablePriorities=!r.custom?.priorities&&!!(r.next.groups&&priorityGroupCards(r.next.groups,r.next.month));
+  const hidden = new Set([...(r.hidden??[]),...(r.custom?.hidden??[])]);
+  const add = (id: string, n: number, label: string, title: string, body: string, cls = "") => {
+    sections.push(withId(id,n<=5?"part1":"part2",`<section id="${id === "rankings"?"rank-sec":id === "mapGrid"?"map-sec":id}"${cls?` class="${cls}"`:""}><div class="ey">${n} · ${E(label)}</div><h2>${E(title)}</h2>${body}</section>`));
+  };
+  const queryAreas = reportAreas(input);
+  const s = hidden.has("search") ? null : r.search ? {...r.search, topQueries:r.search.topQueries.filter(q=>queryInArea(q.query,queryAreas,r.client.knownQueryAreas))} : null;
+  const a = hidden.has("analytics") ? undefined : r.analytics;
+  const m = hidden.has("marketShare") ? undefined : r.marketShare;
+
+  const ai = aiTotals(r);
+  const page1=page1Words(r.rankings?.summary);
+  const statChoices: Record<string,string> = {
+    clicks:tile("People who clicked from Google",num(s?.totals.clicks),s?change(s.vsPrevious?.clicks):"Search data is not connected.","clicks"),
+    leads:tile("Leads from Google visits",num(a?.leads?.now),a?.leads?change(a.leads.changePct):"Lead tracking is not available.","leads"),
+    visibility:tile("Search visibility",m?`${num(m.overall.share)}<small> /100</small>`:"Not available yet",m?"Starting point. Blends your Google, map and AI results.":"No visibility reading this month.","visibility"),
+    ai:tile("AI answers that named you",ai?`${num(ai.hits)}<small> of ${num(ai.of)}</small>`:"Not available yet",ai?ai.before==null?noEarlier:change(ai.hits-ai.before,false," answers"):"No AI answers saved this month.","ai"),
+    page1:tile("Searches on page 1",page1.value,page1.detail,"page1"),
+    impressions:tile("Times shown in Google",num(s?.totals.impressions),s?change(s.vsPrevious?.impressions):"Search data is not connected.","impressions"),
+    links:tile("New links confirmed live",num(r.links?.items.filter(l=>l.status==="verified").length??0),"From saved link checks.","links"),
+    work:tile("Pieces of work finished",num(r.work.total),"From this month's Work Log.","work"),
+  };
+  const authored = r.builtHeadline && JSON.stringify(r.headline)!==JSON.stringify(r.builtHeadline) ? `<div class="summary-lines" data-report-scope="short">${r.headline.map(line=>`<p>${E(line)}</p>`).join("")}</div>` : "";
+  const strip=r.custom?.numberStrip??["clicks","leads","visibility","ai"];
+  const late=r.firstLook;
+  const stripHtml=strip.filter(id=>!['links','work'].includes(id)&&(!late||!['visibility','ai'].includes(id))).map(id=>statChoices[id]??'').join('')+(late?`<div class="tile" style="grid-column:span 2" data-first-tracking-card="true"><p>${E(lateTrackingLine(late,r.next.monthLabel.replace(/\s+\d{4}$/, '')))}</p></div>`:'');
+  add("overview",1,"At a glance","This month at a glance",`<p class="sub">Your results for the month.</p>${tiles(stripHtml)}${authored}${source(`Google Search Console, Google Analytics and RankLens. ${r.monthLabel}.`)}`);
+  if(late)sections.push(withId('firstLook','part1',renderFirstLook(late,r.monthLabel,!(r.workGroups??[]).some(g=>g.items.some(w=>w.line==='Updated saved tracking settings during the month. Setup is separate from receiving results.')))));
+  const liveLinks = (r.links?.items??[]).filter(l=>["live","verified"].includes(l.status) && (l.evidenceOn??l.liveAt)?.slice(0,7)===r.month);
+  const campaigns = r.publicationCampaigns ?? [];
+  // cb9 is an existing 407 October draft containing this same campaign and cloud-link copy.
+  const releases = (r.pr?.releases??[]).filter(p=>["sent","published"].includes(p.status));
+
+  const eligibleWork = (r.workGroups??[]).flatMap(g=>g.items).filter(w=>!r.startedOn || (w.doneOn.length===7 ? w.doneOn >= r.startedOn.slice(0,7) : w.doneOn>=r.startedOn));
+  // Keep month-only cloud delivery visible if the generic work list is hidden.
+  const cloudDeliveries = campaigns.length>0 && !hidden.has("pr") ? eligibleWork.filter(w=>w.kind === "cloud-links" && w.doneOn.length === 7) : [];
+  const workWords=new Set<string>();
+  const work = eligibleWork.filter(w=>!cloudDeliveries.includes(w)&&!internalSetupLine(w.line)).filter(w=>{const line=methodFreeText(E(cloudDone(w.line,w.kind)));if(workWords.has(line))return false;workWords.add(line);return true;});
+  add("onpageWork",2,"Our work","What we did this month",work.length?`<ul class="check">${work.map(w=>`<li data-report-key="work.${E(w.id)}">${E(cloudDone(w.line,w.kind))}<span class="work-date">${workMonthLabel(w.doneOn)}</span></li>`).join("")}</ul>`:empty("No finished work was recorded for this month."));
+  const setup=r.setup;
+  const serviceResults=(setup?.services??[]).map(service=>({service,...corePositions(service,r)})).sort((a,b)=>b.win-a.win);
+  add("baselineSetup",2,"Your services","Your core services",serviceResults.length?table(["Service","Google","Google map"],serviceResults.map(v=>row([E(v.service.name),E(v.google.text),E(v.map.text)])).join("")):empty("No service results are saved for your shop this month."));
+  const currentWins=cards.wins.length?[]:winningNow(r),wins=cards.wins.length?cards.wins:currentWins;
+  add("wins",3,"Wins",currentWins.length?"Where you are winning":"What got better",wins.length?`<div class="cards">${wins.map((w,i)=>`<div class="win" data-report-key="win.${i}"><div class="big">${E(w.number)}</div><b>${E(w.title)}</b><p>${E(w.sentence)}</p></div>`).join("")}</div>`:empty("No leading positions or AI mentions are saved for your shop yet."),"keep-source");
+  const leadDrop=leadDropAction(a);
+  const drops=leadDrop&&!cards.drops.some(d=>/\bleads?\b/i.test(d.title))?[...cards.drops,leadDrop]:cards.drops;
+  const honest=groupedHonest(r,drops);
+  add("honest",4,"The honest part","What went down, and what we are doing",honest?`<div class="down" data-report-key="drop.0"><h3>${E(honest.title)}</h3><ul>${[...new Set(drops.map(d=>d.title))].map(t=>`<li>${E(t)}</li>`).join('')}</ul><div class="row"><b>Why</b><span>${E(honest.why)}</span><b>What we do</b><span>${E(honest.whatWeDo)}</span></div></div>`:empty("No confirmed drop was found in the results for this month."));
+  const shownHopes=new Set<string>();
+  const hope=(text:string)=>{const line=priorityHope(text);if(!line||shownHopes.has(line))return '';shownHopes.add(line);return `<p class="hope">${E(line)}</p>`;};
+  add("next",5,"Next",cards.priorities.length===3?"Our next 3 priorities":"Our next priorities",`${!cards.priorities.length?empty("No new work is planned for next month."):""}<div class="steps">${cards.priorities.map((p,i)=>`<div class="step" data-report-key="priority.${i}"><div class="n">${i+1}</div><p${stablePriorities?' data-report-key="description"':''}>${E(cloudPriority(p.text,r.nextClientPackage??r.clientPackage)).replace(/\. (?=\()/g,' ')}</p>${p.text.includes("cloud")?"":hope(p.text)}<span class="d">${E(p.date)}</span></div>`).join("")}</div>${source(`Saved work plan. ${r.monthLabel}. Dates remain unset unless agreed.`)}`);
+  if(m){
+    const services=[...m.markets].sort((a,b)=>marketWin(b)-marketWin(a));
+    const leader=(service:typeof services[number])=>{const lead=service.rows.find(x=>x.place==='organic')?.leader;return lead?.you?'':competingShop(lead?.name)??'';};
+    const hasLeader=services.some(leader);
+    const value=(service:typeof services[number],place:'organic'|'mapPack'|'ai')=>{const cell=service.rows.find(c=>c.place===place);if(!cell)return 'Not checked';if(place==='ai'){const n=/named in (\d+) of (\d+)/i.exec(cell.now);return n?Number(n[2])>=5?`${n[1]} of ${n[2]} answers`:'Few answers':'Not checked';}return cell.now.replace(/\s+\(outside.*\)/,'').replace(/^not /,'Not ');};
+    add("marketShare",6,"Search results","Results by service and city",table(["Service","Google","Google map","AI answers",...(hasLeader?["Who leads on Google"]:[])],services.map(v=>row([E(v.title),E(value(v,'organic')),E(value(v,'mapPack')),E(value(v,'ai')),...(hasLeader?[`<span data-competitor-cell="true">${E(leader(v))}</span>`]:[])])).join('')));
+  }else add("marketShare",6,"Search results","Results by service and city",empty("No service comparison is saved for your shop this month."));
+  const ranks = r.rankings;
+  const curatedRankTable=r.custom?.blocks?.some(b=>/^.+?: Google (?:\d+|not found); Maps /im.test(b.text));
+  const rankRows=displayedRankRows(r),rankMonth=r.monthLabel.replace(/\s+\d{4}$/,'');
+  const noRanks=ranks?.keywords.length?'No searches are selected for this report.':`Your ${input.rankings?.keywords.length?'phone rank':'rank'} tracking has no results for ${rankMonth} yet.`;
+  if(!curatedRankTable)add("rankings",7,"Google results","Where you show up on Google",rankRows.length?table(["Search","Google","Google map","Note"],rankRows.map(k=>row([E(searchSubject(k.keyword,k.location)),E(positionText(k.google.end,k.measurements?.google,k.computerRead!==false)),E(positionText(k.map.end,k.measurements?.map,k.mapRead!==false)),E(rankNote(k))])).join('')):empty(noRanks));
+  const pics=r.local?.grid?.pictures??[];
+  if (pics.length) {
+    const byShare=pics.filter(p=>p.now.day.slice(0,7)===r.month && p.now.shareTop3!=null).sort((a,b)=>(b.now.shareTop3??0)-(a.now.shareTop3??0));
+    add("mapGrid",8,"The map","Where you show on the Google map",`<p class="sub">Each square is one map check. Before and after use matching grids.</p><div class="grids">${pics.map(p=>{
+      const preview=p.now.day.slice(0,7)>r.month;
+      const before=!preview && p.before && p.before.day<p.now.day && comparableGrids(p.before,p.now)?p.before:null;
+      const tags=[...(main(r,p.keyword)?['<span class="gtag main">Main search</span>']:[]),...(byShare[0]===p?['<span class="gtag best">Strongest</span>']:[]),...(byShare[byShare.length-1]===p && byShare.length>1?['<span class="gtag weak">Weakest</span>']:[])].join(" ");
+      const one=(s:PicScan,label:string)=>`<div><div class="dt"><b>${label}</b> · ${day(s.day)}<br>Top 3: ${s.shareTop3==null?"not available yet":`${s.shareTop3}%`}</div>${grid(s,p.keyword)}</div>`;
+      return `<div class="gcard">${tags}<h3>${E(p.keyword)}</h3><div class="${before?"grid-pair":"grid-single"}">${before?one(before,"Before"):""}${one(p.now,preview?"Later preview, starting point; outside this month":before?"After":"Starting point")}</div></div>`;
+    }).join("")}${pics.length%2?'<div class="gcard how"><h3>How to read the map</h3><p>Your shop sits in the middle. Each square is a map check.</p><p>Green means nearby customers can see you near the top.</p><p>Main searches are marked above. Use these checks to guide the next work.</p></div>':""}</div>${legend}${source(`RankLens map grid and recorded imports. ${[...new Set(pics.flatMap(p=>[p.now.day,...(p.before&&comparableGrids(p.before,p.now)?[p.before.day]:[])]))].sort().map(day).join(", ")}.`)}`);
+  } else add("mapGrid",8,"The map","Where you show on the Google map",empty("No map results are saved for your shop this month."));
+  if (a) add("analytics",9,"Visits and leads","Visits and leads from Google",`<p class="sub">People who came from Google search, and what they did next.</p>${tiles(tile("Visits from Google",num(a.visits.now),change(a.visits.changePct),"visits")+tile("Stayed and looked around",`${num(a.stayed.now*100)}%`,a.stayed.prev==null?noEarlier:`${num(a.stayed.prev*100)}% before`,"stayed")+tile("Leads",num(a.leads?.now),a.leads?change(a.leads.changePct):"Lead tracking is not connected.","leads")+tile("Leads per visit",E(leadRateWords(a).value),E(leadRateWords(a).detail),"leadRate"))}<h3 class="s">Pages that brought the leads</h3>${a.topPages.length?table(["Page","Visits","Leads"],a.topPages.map(p=>row([E(pageName(p.page,{cap:true})),num(p.visits),num(p.leads)])).join("")):empty("No page visits were recorded this month.")}${source(`Google Analytics. ${period(a.period)}. Changes compare monthly totals. Previous period: ${period(a.previousPeriod??undefined)}. Source days: ${a.timeZone??"property time zone not recorded"}. Lead events: ${(a.leadEvents??[]).join(", ")||"none configured"}; these are events, not unique customers.${a.approx?" Some days are approximate.":""}`)}`);
+  else add("analytics",9,"Visits and leads","Visits and leads from Google",empty(r.dataStates?.analytics?.reason??"No eligible Google Analytics source period is available for this month."));
+  const pageRows=[...(s?.pageRows??[])].sort((a,b)=>b.clicks-a.clicks||b.impressions-a.impressions).slice(0,8);
+  const pageEvidence=pageRows.length?`<h3 class="s">Google results by page</h3>${table(["Page","Clicks","Times shown","Clicked","Average place"],pageRows.map(p=>row([E(pageName(p.page,{cap:true})),num(p.clicks),num(p.impressions),`${num(p.impressions?p.clicks/p.impressions*100:0,1)}%`,num(p.position,1)])).join(""))}`:"";
+  if (s) add("search",10,"Google search","What Google sent you",`<p class="sub">Clicks are people who tapped your site in Google's results.</p>${tiles(tile("Clicks",num(s.totals.clicks),change(s.vsPrevious?.clicks),"clicks")+tile("Times shown",num(s.totals.impressions),change(s.vsPrevious?.impressions),"impressions")+tile("Shown and clicked",s.totals.ctr==null?"Not available yet":`${num(s.totals.ctr*100,1)}%`,change(s.vsPrevious?.ctr),"ctr")+tile("Average place",num(s.totals.position,1),change(s.vsPrevious?.position,true," places"),"position"))}<p class="small">Average place is where your site appeared in Google on average.</p><h3 class="s">Top searches that found you</h3>${s.topQueries.length?table(["Search","Clicks","Times shown","Place"],s.topQueries.map(q=>row([`${E(q.query)}`,num(q.clicks),num(q.impressions),num(q.position,1)])).join("")):empty("No local searches were recorded this month.")}${serviceSearchData(r)}${pageEvidence}${source(`Google Search Console. ${period(s.period)}. Far-away searches outside your area are left out of this table. Totals include all searches. Changes compare monthly totals. Earlier period: ${period(s.previousPeriod)}. Pacific source days; all recorded devices.`)}`);
+  else add("search",10,"Google search","What Google sent you",empty(r.dataStates?.search?.reason??"No eligible Google Search Console source period is available for this month."));
+  const datedLinkTable=(items:NonNullable<ClientReport['links']>['items'])=>table(["Website","Points to","Link words","Dated evidence"],items.map(l=>row([E(l.vendor),E(pageName(l.target,{cap:true})),E(l.anchor),E(`${l.dateBasis??"Recorded date"}: ${day(l.evidenceOn??l.liveAt)}`)])).join(""));
+  const press=ownerPressStatus(r),published=press?.state==='published'||(!press&&releases.some(p=>p.status==='published'));
+  const prLine=press?.line??(published?'Your press release is published.':'Your press release is being prepared.');
+  const publicCampaigns=campaigns;
+  add("pr",11,"Press release and links","Your press release and new links",`<p data-report-key="publication-status">${esc(prLine)}</p>${publicationStrip(publicCampaigns,r.custom?.selection?.pr,(r as ClientReport & {publicationHighlightOrder?:string[]}).publicationHighlightOrder)}${cloudDeliveries.map(w=>`<p>${E(cloudDone(w.line,w.kind))}</p>`).join('')}${liveLinks.length?datedLinkTable(liveLinks):''}`);
+
+  const b=r.gbp;
+  const profileAttribution=b?`<h3 class="s">Website visits from your profile link</h3>${b.visits?tiles(tile(listingVisitLabels.visits,num(b.visits.visits),b.visits.before==null?noEarlier:`${num(b.visits.before)} before`,"gbp-sessions")+tile(listingVisitLabels.leads,num(b.visits.leads),"Events, not unique customers.","gbp-leads")):empty(b.visitsStatus?.reason??"Profile-link attribution is unavailable. Zero tagged visits would not prove zero profile traffic.")}${source(`Google Analytics profile-link attribution. ${period(b.visitsStatus?.period)}. ${b.visitsStatus?.timeZone??"Property time zone not recorded"}. Lead events: ${(b.visitsStatus?.leadEvents??[]).join(", ")||"not configured"}. This is separate from native profile actions.`)}`:"";
+
+  if (b) add("gbp",12,"Google Business Profile","Your Google listing",`<p class="sub">Your shop next to other shops in the saved Google listing checks.</p>${b.businesses.length?table(["Business","Rating","Reviews","Replied to","Posts","Photos added"],b.businesses.filter(p=>p.isYou || competingShop(p.name)).map(p=>row([E(p.isYou?r.client.name:p.name),num(p.rating,1),num(p.totalReviews),p.replies?`${num(p.replies.answered)} of ${num(p.replies.of)}`:"Not available yet",num(p.posts?.month),p.photosAdded?num(p.photosAdded.count):"Not available yet"],p.isYou?"you":"")).join("")):empty("No rival listing checks are saved yet.")}${b.checklist?`<div class="todo"><div><div class="big">${num(b.checklist.done)}<small> /${num(b.checklist.total)}</small></div><p>Things the top shops have that you have too.</p></div><div><b>Ideas from the top shops</b><ul>${b.checklist.open.map(x=>`<li>${E(x.line)}: ${E(x.topShops)} shops.</li>`).join("")}</ul><p class="small">Only add categories that match work your shop does.</p></div></div>`:empty("Not available yet. No profile checklist is saved.")}${profileAttribution}${source(`Saved Google Business Profile checks, read ${day(r.local?.gbp?.asOf??r.builtOn)}. Reviews are totals. No new-review count is shown.`)}`);
+  else add("gbp",12,"Google Business Profile","Your Google listing",empty("Not available yet. No Google listing data is saved for this month."));
+  const aiPart=r.ai;
+  if(aiPart){
+    const valid=aiPart.platforms.filter(p=>p.named.of>=5),few=aiPart.platforms.filter(p=>p.named.of<5).map(p=>p.label);
+    const rivals=[...(aiPart.competitors??[]),...(aiPart.alsoNamed??[])].filter(c=>c.named.hits>0&&competingShop(c.name)).sort((a,b)=>b.named.hits-a.named.hits);
+    const seen=new Set<string>();
+    add("ai",13,"AI search","Do AI tools name your shop?",`<p class="sub">We ask AI tools the same sample questions each month. Answers change from one ask to the next, so this is a sample, not a full count.</p>`+(valid.length?table(["Tool","Named you","Cited your site"],valid.map(p=>row([E(p.label),`${num(p.named.hits)} of ${num(p.named.of)} answers`,`${num(p.cited.hits)} of ${num(p.cited.of)} answers`])).join('')):'')+(few.length?`<p>Too few AI answers yet from: ${E(few.join(', '))}.</p>`:'')+(rivals.length?`<h3 class="s">Other shops AI tools mention</h3>${table(['Shop','Named in'],rivals.filter(c=>!seen.has(c.name)&&(seen.add(c.name),true)).map(c=>row([`<span data-competitor-cell="true">${E(c.name)}</span>`,`${num(c.named.hits)} of ${num(c.named.of)} answers`])).join(''))}`:''));
+  }else add("ai",13,"AI search","Do AI tools name your shop?",empty("No AI answers are saved for your shop this month."));
+  if(r.aiKeywords){const aiBySearch=renderAiKeywordsHtml(r.aiKeywords,1000);if(!(/Too few AI answers yet for:/i.test(aiBySearch)&&!/<table\b/i.test(aiBySearch)))add("aiKeywords",13,"AI by search","AI answers for your main searches",aiBySearch.replace(/^<section[^>]*>|<\/section>$/g,'').replace(/^<h2>[^<]*<\/h2>/,''));}
+  else add("aiKeywords",13,"AI by search","AI answers for your main searches",empty("No search-based AI answers are saved for your shop this month."));
+  const nest = (parent:string,id:string,html:string) => {
+    if (!html || hidden.has(id)) return;
+    const slot=sections.find(s=>s.id===parent);
+    if(slot)slot.html=slot.html.replace(/<\/section>$/,`<div data-report-scope="${id}">${html.replace(/^<section[^>]*>|<\/section>$/g,"")}${r.custom?.notes[id]?`<p class="panel">${E(r.custom.notes[id])}</p>`:""}</div></section>`);
+  };
+  if(r.goals)nest("next","goals",renderGoalsHtml(r.goals,{month:r.monthLabel,next:r.next.monthLabel}).replace(/<p class="sub">[\s\S]*?<\/p>/g,'').replace(/Not measured/g,'Not checked'));
+  if(settingsOf(r.custom).fakeListings && r.gbp?.spam?.listings.length) nest("gbp","gbpFake",`<h3>Fake listings in your results</h3><p>These are signs to review. They do not prove a listing is fake.</p><ul>${r.gbp.spam.listings.map(l=>`<li>${E(l.name)}${l.signs.length?`: ${E(l.signs.join(" "))}`:""}</li>`).join("")}</ul>`);
+  return sections;
+}
+
+export const V2_EXTRA_CSS = `
+#baselineSetup td,#marketShare td,#rank-sec td,#aiKeywords td,#ai td,#map-sec td,#gbp td{text-align:left;vertical-align:top}
+#baselineSetup th.n,#baselineSetup td.n{text-align:center}
+.hope{font-weight:600}
+@media screen and (max-width:600px){
+#baselineSetup thead,#marketShare thead,#rank-sec thead,#aiKeywords thead,#ai thead,#map-sec thead,#gbp thead{display:none}
+#baselineSetup table,#marketShare table,#rank-sec table,#aiKeywords table,#ai table,#map-sec table,#gbp table,
+#baselineSetup tbody,#marketShare tbody,#rank-sec tbody,#aiKeywords tbody,#ai tbody,#map-sec tbody,#gbp tbody,
+#baselineSetup tr,#marketShare tr,#rank-sec tr,#aiKeywords tr,#ai tr,#map-sec tr,#gbp tr{display:block;width:100%}
+#baselineSetup tr,#marketShare tr,#rank-sec tr,#aiKeywords tr,#ai tr,#map-sec tr,#gbp tr{border-bottom:1px solid #ddd;padding:12px 0}
+#baselineSetup td,#marketShare td,#rank-sec td,#aiKeywords td,#ai td,#map-sec td,#gbp td{display:block;width:auto;border:0;padding:5px 0;font-size:14px;line-height:1.5;overflow-wrap:break-word}
+#baselineSetup td:first-child,#marketShare td:first-child,#rank-sec td:first-child,#aiKeywords td:first-child,#ai td:first-child,#map-sec td:first-child,#gbp td:first-child{font-weight:700}
+#baselineSetup td.n{text-align:left}
+#baselineSetup td:not(:first-child):before,#marketShare td:not(:first-child):before,#rank-sec td:not(:first-child):before,#gbp td:not(:first-child):before{content:attr(data-label) ": ";font-weight:700}
+}
+
+.publication-campaign{margin:18px 0}.publication-outlets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.publication-outlet{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:8px;min-height:80px;padding:12px;border:1px solid #e6e6e6;border-radius:8px;color:#111;font-weight:650;text-decoration:underline;overflow-wrap:anywhere}.publication-outlet small{display:block;font-weight:400;text-decoration:none}.publication-logo{display:inline-flex;align-items:center;justify-content:flex-start;max-width:100%;padding:4px;border-radius:3px;background:#fff}.publication-logo.dark{background:#29313b}.publication-outlet img{max-width:min(150px,100%);width:auto;height:30px;object-fit:contain;object-position:left center}.publication-outlet:focus-visible{outline:3px solid #1f5fbf}@media screen and (max-width:760px){.publication-outlets{grid-template-columns:repeat(2,minmax(0,1fr))}}@media screen and (max-width:430px){.publication-outlets{grid-template-columns:1fr}}@media print{.publication-campaign,.publication-highlight,.publication-outlets{break-inside:auto!important;page-break-inside:auto!important}.publication-outlets{display:block}.publication-outlet{display:inline-flex;vertical-align:top;width:calc(33.333% - 10px);margin:0 10px 10px 0;break-inside:avoid;page-break-inside:avoid}}
+
+.num small{font:700 15px Inter,sans-serif}.tile .date-num{font:700 18px/1.3 Inter,sans-serif;display:block}
+.trend-icon{display:inline-block;width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;vertical-align:middle;margin-right:4px}.trend-icon.rise{border-bottom:8px solid currentColor}.trend-icon.fall{border-top:8px solid currentColor}
+ul.check li:after{content:"";position:absolute;left:12px;top:10px;width:6px;height:11px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.up{color:var(--green);font-weight:700}.dn{color:var(--amber);font-weight:700}.flat{color:var(--muted)}
+.chip b.missing-count{font-size:18px}.chip-reason{display:block;font-size:11px;margin-top:4px}
+.empty{color:var(--muted);margin-bottom:0}.small{font-size:14px}.win p{margin:6px 0 0}.step p{margin:6px 0}
+.bar .track{background:#eee;border-radius:6px;height:16px;overflow:hidden}.bar .fill{display:block;height:100%;background:var(--red)}.bar .fill.ai{background:var(--purple)}.step .n{text-align:left}
+.steps{grid-template-columns:repeat(3,minmax(0,1fr))}.step{min-width:0;overflow-wrap:anywhere}
+.work-date{display:block;color:var(--muted);font-size:12px}.legend{font-size:12px;color:var(--muted);line-height:2}.legend .pos{font-size:11px;min-width:0}
+.grid-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.grid-single{margin-top:8px}.g{width:100%;max-width:260px}.g div{min-width:0}
+.g .r1{background:#2e7d4f;color:white}.g .r2{background:#8fbf6f;color:white}.g .r3{background:#e0a64e;color:white}.g .r4{background:#ecd067;color:#333}.g .r0{background:#d9d9d9;color:#666}.gcard .dt{margin:6px 0}.grid-pair .g div{font-size:8px}.how{background:var(--soft)}
+.gcard .gtag{display:inline-block}.donut{width:180px;height:180px;border-radius:50%;background:conic-gradient(var(--red) calc(var(--score)*1%),#e6e6e6 0);display:grid;place-items:center;margin:auto}.donut>div{width:132px;height:132px;border-radius:50%;background:white;display:flex;flex-direction:column;align-items:center;justify-content:center}.donut b{font:800 40px 'Exo 2',sans-serif}.donut span{font-size:12px}.svc{grid-template-columns:repeat(auto-fit,minmax(100px,1fr));margin-bottom:16px}.svc b{display:block}.ai-bars{max-width:100%}.ai-bars .bar{grid-template-columns:150px minmax(0,1fr) 70px}.pillok,.pillwarn{display:inline-block;max-width:100%}
+.report-note{background:var(--soft);border-left:6px solid var(--ink)}.report-note p{margin:0 0 10px;font-size:15.5px;line-height:1.55}.report-note h2{font-size:20px}.report-note p:last-child{margin-bottom:0}
+section,table,.tiles,.cards,.steps,.grids,.prcard,.vis{min-width:0}td,th{overflow-wrap:break-word}.n{text-align:right}.panel{background:var(--soft);padding:12px;margin-top:12px}.gloss{display:grid;grid-template-columns:1fr 1fr}.gloss p{margin:0 0 10px}.end .f{font-size:12px}
+@media screen and (max-width:760px){html,body{max-width:100%;overflow-x:hidden}.page{width:100%}.tiles,.did,.cards,.steps,.grids,.prcard,.svc,.toc{grid-template-columns:repeat(2,minmax(0,1fr))}.tile{padding:12px}.tile .num{font-size:26px}.cover h1{font-size:25px}.grid-pair{grid-template-columns:1fr}.gloss{grid-template-columns:1fr}.bar,.ai-bars .bar{grid-template-columns:85px minmax(0,1fr) 42px;font-size:12px}.vis{grid-template-columns:1fr}table{table-layout:fixed;font-size:11px}td,th{padding:6px 3px;overflow-wrap:anywhere}.down .row{grid-template-columns:80px minmax(0,1fr)}.donut{margin:12px auto}.step .n{font-size:24px}.win .big{font-size:23px}}
+@media screen and (max-width:560px){.steps{grid-template-columns:1fr}}
+@media print{#rank-sec.dense table{font-size:14px;line-height:1.25}#rank-sec.dense td{padding:3px 6px}#rank-sec.dense .pos{font-size:13px;line-height:16px}#rank-sec.dense .mk{line-height:16px}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}.page{width:auto}thead{display:table-header-group}tfoot{display:table-footer-group}.tile,.chip,.win,.down,.step,.gcard,.todo,.prcard,.svc>div,tr,.bar,.gloss p,.about,.end{break-inside:avoid;page-break-inside:avoid}.keep-source{break-inside:avoid;page-break-inside:avoid}.src,.legend{break-before:avoid;page-break-before:avoid}.part{break-before:page;page-break-before:always;break-after:avoid}#rank-sec,#map-sec,#glossary{break-before:page;page-break-before:always}h2,h3,.ey,.sub{break-after:avoid;page-break-after:avoid}.gloss{display:block;columns:2;column-gap:32px}.gloss p{break-inside:avoid-column}.end{break-inside:avoid}}
+/* Table date captions must not chain adjacent cells/rows across print pages. */
+@media print{.table-wrap .sub{break-after:auto;page-break-after:auto}[data-report-authored]{break-inside:avoid;page-break-inside:avoid}}
+/* Print-only flow and continuity; source content and screen layout stay unchanged. */
+@page {
+  size: Letter;
+  margin: 7mm 0 12mm;
+  @bottom-center {
+    content: "Page " counter(page) " of " counter(pages);
+    font: 10.5pt Inter, Arial, sans-serif;
+    color: #555;
+    vertical-align: middle;
+  }
+}
+@media print {
+  body { font-size: 14px; line-height: 1.35; }
+  section { padding: 14px 28px; break-inside: auto; page-break-inside: auto; }
+  .part, #rank-sec, #map-sec, #gloss-sec, #glossary {
+    break-before: auto !important;
+    page-break-before: auto !important;
+  }
+  .part { padding: 9px 28px; font-size: 14px; line-height: 1.3; break-inside: avoid; page-break-inside: avoid; }
+  .cover { padding: 28px 28px 22px; }
+  .cover h1 { font-size: 32px; margin-top: 12px; }
+  .cover .m { margin-top: 14px; padding-top: 10px; font-size: 14px; }
+  .toc { margin-top: 14px; font-size: 14px; }
+  h2 { font-size: 18px; line-height: 1.3; margin-bottom: 7px; }
+  h3.s { font-size: 14.5px; margin: 14px 0 6px; }
+  h2, h3, .ey, .part { break-after: avoid; page-break-after: avoid; }
+  p { orphans: 3; widows: 3; break-inside: avoid; page-break-inside: avoid; }
+  section p { margin-top: 0; margin-bottom: 8px; }
+  .sub { font-size: 14px; line-height: 1.35; margin-bottom: 10px; }
+  .report-note p { font-size: 14px; line-height: 1.35; margin-bottom: 8px; }
+  .report-note h2 { font-size: 18px; }
+  table, #rank-sec.dense table { font-size: 14px; line-height: 1.35; }
+  td, #rank-sec.dense td { padding: 4px 5px; }
+  th { font-size: 14px; padding: 6px 5px; }
+  tr { break-inside: avoid; page-break-inside: avoid; }
+  .service-query-section { break-inside: auto !important; page-break-inside: auto !important; }
+  .service-query-table table, .service-query-table th, .service-query-table td { font-size: 14px !important; line-height: 1.35; }
+  .service-query-table th, .service-query-table td { padding: 5px !important; }
+  .table-wrap .sub { break-after: auto; page-break-after: auto; }
+  [data-report-authored] { break-inside: auto !important; page-break-inside: auto !important; }
+  .about, .publication-highlight, .publication-outlets { break-inside: auto; page-break-inside: auto; }
+  .tile, .chip, .win, .down, .step, .gcard, .publication-outlet { padding: 12px; }
+  .tiles, .cards, .steps, .grids, .grid-pair { gap: 10px; }
+  .small, .src, .legend, .gloss, .about ul, .tile .lab, .step .d, .work-date { font-size: 14px; line-height: 1.35; }
+  #map-sec > .sub { break-after: auto; page-break-after: auto; }
+  .g { max-width: 240px; }
+  .gloss { column-gap: 24px; }
+  .gloss p { margin-bottom: 7px; }
+  .end { padding: 16px 28px; }
+}
+`;
+/** Same renderer serves the app, shared pages, HTML exports and headless PDF. */
+export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCopy=false,internalCatalog=false):string {
+  const r=phoneReport(applySelection(packageReport(input))),editorial=r.editorial??resolveEditorial();
+  const gone=[...new Set([...(r.hidden??[]),...(r.custom?.hidden??[])])];
+  const kpiBlocks=(r.custom?.kpis??[]).filter(k=>Object.prototype.hasOwnProperty.call(METRICS,k.metric) && !/\b(?:links?|listings?|citations?|articles?|posts?|placements?|distribution network|publication copies|work|tasks?)\b/i.test(`${k.title??""} ${k.caption??""}`)).flatMap(k=>{const result=r.kpis?.find(x=>x.id===k.id);return result?[{id:k.id,title:k.title??"",text:"",after:k.after,html:renderKpiHtml({...k,caption:undefined},result,brand).replace(/<p class="sub">[\s\S]*?<\/p>/g,'')}]:[]});
+  const custom={order:[],notes:{},charts:{donut:true,bars:true},...r.custom,hidden:gone,blocks:[...(r.custom?.blocks??[]),...kpiBlocks]};
+  const copyEdits={...r.custom?.content,...r.custom?.clientContent,...r.custom?.draftContent};
+  custom.blocks=custom.blocks.map(b=>({...b,html:authoredResultBlock(b,r)??(Object.entries(copyEdits).some(([id,edit])=>(id===b.id||id.startsWith(`${b.id}/`))&&!edit.auto)?b.html:serviceQueryTable(b)??b.html)}));
+  const authoredIds=new Set(custom.blocks.map(b=>b.id));
+  const laid=(layOut(v2Sections(r),custom).sections as IdSection[]).map(s=>authoredIds.has(s.id)?{...s,html:s.html.replace(/<section\b/,'<section data-report-authored="true"')}:s);
+  let part="";const shownParts=new Set<string>();
+  const sections=laid.map(s=>{const group=s.group==="part1"||s.group==="custom"?"part1":"part2";const band=group!==part&&!shownParts.has(group)?`<div class="part${group==="part2"?" two":""}" data-report-scope="${group}">${group==="part1"?'Part 1 · The one-minute read<small>The main results, our work, the honest part and what comes next.</small>':'Part 2 · The details<small>Where drivers can find you and what comes next.</small>'}</div>`:"";part=group;shownParts.add(group);return band+s.html}).join("");
+  const note=noteHtml(editorial.note);
+  const closing=`<footer class="end" data-report-scope="closing"><h2>${E(r.monthLabel)} in review</h2><p>Ask us about any part of this report.</p><!--sp:brand--><div class="f">&copy; ${brand.kind==="sp"?"Shop Positioner LLC":esc(brand.name)} ${E((r.builtOn??r.month).slice(0,4))}${r.preparedBy?` · prepared by ${esc(r.preparedBy)}`:""}${brand.website?` · ${esc(brand.website)}`:""}</div><!--/sp:brand--></footer>`;
+  const coverBits=[r.client.domain,r.startedOn&&/^\d{4}-(0[1-9]|1[0-2])(?:-\d{2})?$/.test(r.startedOn)?`${day(r.startedOn)} is your starting month`:null].filter(Boolean).map(E).join(" · ");
+  let html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><!--sp:brand--><meta name="report-brand" content="${esc(brandKey(brand))}"><meta name="report-brand-name" content="${esc(brand.name)}"><!--/sp:brand--><title>${E(r.client.name)} · ${E(r.monthLabel)} SEO report</title><style id="sp-assets">@font-face{font-family:Orbitron;font-style:normal;font-weight:400 900;src:url(data:font/ttf;base64,${ORBITRON_TTF}) format('truetype')}${LAYOUT_V2_FONTS}</style><style>${LAYOUT_V2_CSS}${V2_EXTRA_CSS}</style></head><body><main class="page" data-report-layout="v2"><header class="cover" data-report-scope="cover"><div class="k">SEO progress report</div><h1>${E(r.client.name)}<br>${E(r.monthLabel)}<span>SEO Report</span></h1><div class="m">${coverBits}</div><div class="toc"><div><b>Part 1 · The one-minute read</b><br>At a glance · What we did · Wins · What went down · Next priorities</div><div><b>Part 2 · The details</b><br>Google results · Map · Visits · Press and links · Google listing · AI · Words used</div></div></header>${note}${sections}<!--report:glossary-->${closing}</main></body></html>`;
+  // Generic edits apply before matching glossary terms. Fixed note/glossary have dedicated controls.
+  const stablePriorities=!r.custom?.priorities&&!!(r.next.groups&&priorityGroupCards(r.next.groups,r.next.month));
+  html=automaticCopy?html:reportCopy(html,stablePriorities?priorityDescriptionEdits(r.custom?.clientContent??r.custom?.content):r.custom?.clientContent??r.custom?.content,stablePriorities?priorityDescriptionEdits(r.custom?.draftContent):r.custom?.draftContent).html;
+  const catalogHtml=html;
+  html=clientResultText(html,r.setup?.services.map(s=>s.name));
+  const terms=glossaryEntries(html.replace(closing,""),editorial);
+  const glossary=`<section id="glossary"><div class="ey" data-report-scope="glossaryLabel">Words used</div><h2 data-report-scope="glossaryTitle">Words used in this report</h2><div class="gloss">${terms.map(t=>`<p data-report-scope="glossaryEntry.${encodeURIComponent(t.term.toLowerCase())}"><strong>${esc(t.term)}:</strong> ${esc(t.definition)}</p>`).join("")}</div></section>`;
+  const glossaryEdits = (edits:Record<string,unknown> | undefined) => Object.fromEntries(Object.entries(edits??{}).filter(([key])=>/^glossary(?:Label|Title|Entry\.)/.test(key)&&!key.startsWith("glossaryEntry.cloud%20links")&&!key.startsWith("glossaryEntry.search%20visibility")));
+  const finalGlossary=automaticCopy?glossary:reportCopy(glossary,glossaryEdits(r.custom?.clientContent??r.custom?.content) as never,glossaryEdits(r.custom?.draftContent) as never).html;
+  const result=clientResultText(html.replace("<!--report:glossary-->",finalGlossary),r.setup?.services.map(s=>s.name)).replace(/—|&mdash;|&#8212;/g,",");
+  return internalCatalog ? catalogHtml.replace("<!--report:glossary-->",glossary) : clientPresentationHtml(workMonthHtml(clientWorkVolumeHtml(result)),r.startedOn,r.month,gone.includes('search')?undefined:r.search?.period,leadDropAction(gone.includes('analytics')?null:r.analytics)?.whatWeDo,!gone.includes('marketShare')&&!!r.marketShare,!gone.includes('ai')&&!!r.ai,!gone.includes('analytics')&&r.analytics&&((r.analytics.leadEvents?.length??0)>0||r.analytics.leads!=null)?leadRateWords(r.analytics).detail:undefined,page1Words(r.rankings?.summary));
+}
+
+/** Internal editor catalog only: exposes original source-copy IDs; never serve as client HTML. */
+export const renderV2CatalogHtml = (input:ClientReport,brand:BrandSpec=SP_BRAND):string => renderV2(input,brand,true,true);

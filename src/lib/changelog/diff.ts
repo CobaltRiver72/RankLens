@@ -30,6 +30,7 @@ const LABELS: Record<string, string> = {
   mapGrid: "Map grid",
   gbpTracking: "Business Profile tracking",
   homePoint: "Home point",
+  checkLocation: "Check location",
   onboarding: "Tracking setup",
   "onboarding.override": "Tracking-first override",
   volumes: "Keyword volumes",
@@ -134,7 +135,7 @@ export function flatten(row: Row | null | undefined): Row {
   const out: Row = {};
   for (const [k, v] of Object.entries(row ?? {})) {
     if (NOISE.has(k)) continue;
-    if (isPlain(v) && Object.keys(v).length && !/^(rankSchedule|aiTracking|mapGrid|linkmapSync|homePoint|volumes|area|gbpTracking|onboarding)$/.test(k)) {
+    if (isPlain(v) && Object.keys(v).length && !/^(rankSchedule|aiTracking|mapGrid|linkmapSync|homePoint|checkLocation|volumes|area|gbpTracking|onboarding)$/.test(k)) {
       for (const [k2, v2] of Object.entries(v)) out[`${k}.${k2}`] = v2;
     } else out[k] = v;
   }

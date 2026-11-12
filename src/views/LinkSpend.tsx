@@ -1,3 +1,7 @@
+import {usePackageFleet} from '@/lib/packages/client';
+import {packageBudget} from '@/lib/packages/model';
+import {Card} from '@/components/ui/card';
+import {Note} from '@/components/ui/note';
 // ---------------------------------------------------------------------------
 // Link spend — every client's (or every vendor's) link spend on one screen:
 // committed, paid, unpaid, links verified now, and cost per verified link
@@ -101,6 +105,7 @@ function columns(by: By): ColumnDef<Row, unknown>[] {
 
 export function LinkSpend() {
   const { setProjectId, setView } = useAppState();
+  const packageFleet=usePackageFleet();
   const [by, setBy] = React.useState<By>("project");
   const [range, setRange] = React.useState<Range>("3m");
   const [cardSearch, setCardSearch] = React.useState("");
@@ -137,6 +142,7 @@ export function LinkSpend() {
           </>
         }
       />
+      <Card className="space-y-2 p-4"><h2 className="font-semibold">Package link budgets this month</h2>{packageFleet.error&&<Note tone="warning">{packageFleet.error}</Note>}<div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>Client</th><th>Package</th><th>Planned total</th><th>Monthly budget</th><th>Hard cap</th></tr></thead><tbody>{packageFleet.clients.map(p=>{const b=packageBudget(p,(items??[]).filter(i=>i.month===monthsBack(1)));return <tr key={p.client}><td className="py-2">{p.name}</td><td>{p.packageName}</td><td>${b.total.toFixed(2)}</td><td>{b.monthlyBudget==null?'Not set':'$'+b.monthlyBudget.toFixed(2)}</td><td>{b.hardCap==null?'Not set':'$'+b.hardCap.toFixed(2)}{b.hardBlocked?' · Over cap':b.overBudget?' · Over budget':''}</td></tr>;})}</tbody></table></div></Card>
       <StatGrid cols={4}>
         <StatCard label="Committed" value={showMoney(total.committed)} title={showMoney(total.committed)} meta="Ordered or later" />
         <StatCard label="Paid" value={showMoney(total.paid)} title={showMoney(total.paid)} />

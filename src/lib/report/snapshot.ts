@@ -237,6 +237,7 @@ export function gbpSnapshot(maps: readonly RankCheck[], id: RankIdentity, spec: 
 // --- map grid ------------------------------------------------------------------------------------------------------------------
 
 export interface GridScanIn {
+  depth?: number;
   id: string;
   keyword: string;
   size: number;
@@ -249,6 +250,7 @@ export interface GridScanIn {
   points: readonly { row: number; col: number; lat: number; lng: number; rank: number | null; top: string[]; suspect?: boolean }[];
 }
 export interface SnapGridScan {
+  depth?: number;
   scanId: string;
   keyword: string;
   day: string;
@@ -270,7 +272,7 @@ export interface SnapGrid extends Sourced {
 }
 
 /** Two map scans can be set against each other only when laid out alike: the same source family, size and spacing. */
-export const sameScanGrid = (a: Pick<SnapGridScan, "source" | "size" | "spacingMiles">, b: Pick<SnapGridScan, "source" | "size" | "spacingMiles">) => (a.source ?? "own") === (b.source ?? "own") && a.size === b.size && a.spacingMiles === b.spacingMiles;
+export const sameScanGrid = (a: Pick<SnapGridScan, "source" | "size" | "spacingMiles" | "depth">, b: Pick<SnapGridScan, "source" | "size" | "spacingMiles" | "depth">) => (a.source ?? "own") === (b.source ?? "own") && (a.depth ?? 20) === (b.depth ?? 20) && a.size === b.size && a.spacingMiles === b.spacingMiles;
 
 export function gridSnapshot(scans: readonly GridScanIn[], spec: SnapshotSpec): SnapGrid | null {
   const usable = scans.filter((s) => (s.status === "done" || s.status === "partial") && s.points.length > 0);
@@ -285,7 +287,7 @@ export function gridSnapshot(scans: readonly GridScanIn[], spec: SnapshotSpec): 
     if (!m.points) continue;
     const cells: (number | null)[][] = Array.from({ length: s.size }, () => Array.from({ length: s.size }, () => null));
     for (const p of s.points) if (cells[p.row]?.[p.col] !== undefined) cells[p.row][p.col] = p.suspect ? null : p.rank;
-    out.push({ scanId: s.id, keyword: s.keyword, day: dayOf(s.finishedAt ?? s.startedAt), ...(isImportedSource(s.source) ? { source: s.source } : {}), size: s.size, spacingMiles: s.spacingMiles, points: m.points, shareTop3: m.shareTop3, foundAt: m.foundAt, avgRank: m.avgRank, cells });
+    out.push({ scanId: s.id, keyword: s.keyword, day: dayOf(s.finishedAt ?? s.startedAt), ...(isImportedSource(s.source) ? { source: s.source } : {}), size: s.size, spacingMiles: s.spacingMiles, ...(s.depth === 100 ? { depth: 100 } : {}), points: m.points, shareTop3: m.shareTop3, foundAt: m.foundAt, avgRank: m.avgRank, cells });
   }
   if (!out.length) return null;
   out.sort((a, b) => a.keyword.localeCompare(b.keyword));

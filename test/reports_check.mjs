@@ -51,7 +51,7 @@ const rejects = async (fn, status, re) => assert.rejects(Promise.resolve().then(
   try {
     const { store } = await openReportStore(":memory:");
     let clock = Date.UTC(2026, 9, 2, 12); // Oct 2: before the 4th
-    const projects = [{ id: "c1", name: "Alpha" }, { id: "c2", name: "Beta" }, { id: "c3", name: "Gone", trashedAt: 1 }];
+    const projects = [{ id: "c1", name: "Alpha", createdAt: 1, reportingClassification: {status:"seo"} }, { id: "c2", name: "Beta", createdAt: 1, reportingClassification: {status:"seo"} }, { id: "c3", name: "Gone", trashedAt: 1 }];
     const calls = [];
     const evidenceCalls = [];
     const svc = createReportService({ liveTtlMs: 0,
@@ -60,7 +60,7 @@ const rejects = async (fn, status, re) => assert.rejects(Promise.resolve().then(
       buildFor: async (p, month, o) => {
         calls.push([p.id, month, o.preparedBy]);
         if (p.id === "c2" && calls.filter((c) => c[0] === "c2").length === 1) throw new Error("search console is down");
-        return { client: { id: p.id, name: p.name }, month, monthLabel: month, headline: [`${p.name} headline`], search: null, work: { total: 0, byArea: [] }, links: null, pr: null, issues: { open: 0, openHighOrCritical: 0 }, ai: null, rankings: null, workGroups: [], didItWork: [], market: [], next: { month: "x", monthLabel: "x", items: [], more: 0 }, notes: [] };
+        return { client: { id: p.id, name: p.name }, month, monthLabel: month, sourcePeriod:month<new Date(clock).toISOString().slice(0,7)?"whole month":"so far", headline: [`${p.name} headline`], search: null, work: { total: 0, byArea: [] }, links: null, pr: null, issues: { open: 0, openHighOrCritical: 0 }, ai: null, rankings: null, workGroups: [], didItWork: [], market: [], next: { month: "x", monthLabel: "x", items: [], more: 0 }, notes: [] };
       },
       evidence: { run: async (o) => void evidenceCalls.push(o.clientId) },
       sendJson: () => {},
@@ -77,7 +77,7 @@ const rejects = async (fn, status, re) => assert.rejects(Promise.resolve().then(
     assert.match(early.note, /before the 4th/);
     assert.deepEqual(calls, []);
     // the 4th: every active client gets a draft for the month before; one failing doesn't stop the rest
-    clock = Date.UTC(2026, 9, 4, 6);
+    clock = Date.UTC(2026, 9, 4, 12);
     const run1 = await svc.autoBuild();
     assert.deepEqual([run1.month, run1.built, run1.failed], ["2026-09", 1, 1], "Alpha built, Beta failed, the trashed client never tried");
     assert.deepEqual(calls.map((c) => c[0]), ["c1", "c2"]);
@@ -85,8 +85,8 @@ const rejects = async (fn, status, re) => assert.rejects(Promise.resolve().then(
     assert.equal(store.get("c1", "2026-09").status, "draft");
     assert.equal(store.get("c2", "2026-09"), null);
     const run2 = await svc.autoBuild();
-    assert.deepEqual([run2.built, run2.skipped], [1, 1], "the failed one is tried again on the next pass; the existing draft is left alone");
-    assert.equal(calls.filter((c) => c[0] === "c1").length, 1);
+    assert.deepEqual([run2.built, run2.skipped], [1, 1], "the failed one is retried; the unchanged existing draft is reconciled without another version");
+    assert.equal(calls.filter((c) => c[0] === "c1").length, 2,"existing drafts are re-read for late data");
     // an approved report is never touched by the monthly job or a rebuild
     store.approve({ client: "c1", month: "2026-09" });
     const run3 = await svc.autoBuild();
@@ -96,7 +96,7 @@ const rejects = async (fn, status, re) => assert.rejects(Promise.resolve().then(
     clock = Date.UTC(2026, 9, 22, 12);
     await svc.build({ clientId: "c1", month: "2026-10" });
     const previewAt = store.get("c1", "2026-10").builtAt;
-    clock = Date.UTC(2026, 10, 4, 6);
+    clock = Date.UTC(2026, 10, 4, 12);
     const octCalls = () => calls.filter((c) => c[0] === "c1" && c[1] === "2026-10").length;
     const beforeAuto = octCalls();
     const run4 = await svc.autoBuild();
@@ -104,8 +104,8 @@ const rejects = async (fn, status, re) => assert.rejects(Promise.resolve().then(
     assert.equal(octCalls(), beforeAuto + 1, "the October preview is rebuilt with the whole month");
     assert.ok(store.get("c1", "2026-10").builtAt > previewAt);
     await svc.autoBuild();
-    assert.equal(octCalls(), beforeAuto + 1, "a draft built after the month ended is left alone");
-    clock = Date.UTC(2026, 9, 4, 6);
+    assert.equal(octCalls(), beforeAuto + 2, "settled drafts are re-read so late source data can refresh them");
+    clock = Date.UTC(2026, 9, 4, 12);
     // headline edits: hard rules, length, reset
     await svc.build({ clientId: "c2", month: "2026-09", preparedBy: "  Acme Agency  " });
     assert.equal(store.get("c2", "2026-09").preparedBy, "Acme Agency");
@@ -126,7 +126,7 @@ const rejects = async (fn, status, re) => assert.rejects(Promise.resolve().then(
     await rejects(() => svc.editHeadline({ clientId: "c2", month: "2026-09", lines: ["late edit"] }), 409);
     const l = await svc.list("2026-09");
     assert.deepEqual(l.map((r) => [r.name, r.status]), [["Alpha", "approved"], ["Beta", "approved"]], "the trashed client isn't listed");
-    ok("service: no draft before the 4th, then one per active client (a failure doesn't stop the rest, the next pass retries it, existing reports are never rebuilt by the job); evidence runs first; headline edits pass the hard rules and survive a rebuild; an approved report refuses everything; no network was touched");
+    ok("service: no draft before the 4th, then one per active client (a failure doesn't stop the rest, the next pass retries it, unchanged drafts keep their version after a late-data re-read); evidence runs first; headline edits pass the hard rules and survive a rebuild; an approved report refuses everything; no network was touched");
   } finally {
     globalThis.fetch = realFetch;
   }

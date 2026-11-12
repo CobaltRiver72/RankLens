@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { openMarketStore } from "../server/marketStore.mjs";
 import { createMarketApi } from "../server/marketApi.mjs";
+import { normalisePrefs } from "../src/lib/report/custom.ts";
 import { createMarketOverview } from "../server/marketOverview.mjs";
 import { createV1Market } from "../server/v1Market.mjs";
 
@@ -48,13 +49,13 @@ const tables = {
 };
 const run = (id, promptId, platform, mentioned, named) => ({ id, promptId, platform, sample: 1, at: NOW - 6 * DAY, cycleAt: NOW - 6 * DAY, kind: "cycle", mentioned, rank: mentioned ? 2 : null, cited: false, citedUrls: [], competitors: [], sources: [{ domain: "yelp.com", rank: 1 }], named });
 const aiRows = [
-  ...[0, 1, 2].map((i) => run(`a${i}`, "p1", "chatgpt", false, [{ name: "Ceramic Pro Naples", who: "ceramicpronaples.com" }])),
-  ...[0, 1, 2].map((i) => run(`b${i}`, "p2", "chatgpt", i === 0, [{ name: "Ceramic Pro Naples", who: "ceramicpronaples.com" }])),
+  ...Array.from({ length: 12 }, (_, i) => i).map((i) => run(`a${i}`, "p1", "chatgpt", false, [{ name: "Ceramic Pro Naples", who: "ceramicpronaples.com" }])),
+  ...Array.from({ length: 12 }, (_, i) => i).map((i) => run(`b${i}`, "p2", "chatgpt", i < 4, [{ name: "Ceramic Pro Naples", who: "ceramicpronaples.com" }])),
   run("brand1", "p3", "chatgpt", true, []),
 ];
 const aiStore = { rows: (_c, { from, to }) => aiRows.filter((r) => r.at >= from && r.at < to), measuredPrices: () => ({}) };
 let calls = 0;
-const mo = createMarketOverview({ store, ai: () => aiStore, readTables: async (names) => (calls++, Object.fromEntries(names.map((n) => [n, tables[n] ?? []]))), learn: async () => ({ playbook: async () => ({ rows: [] }), events: async () => ({ events: [{ id: "e1", day: "2026-10-05", source: "work", kind: "title", title: "PPF title rewritten", keywords: ["ppf naples"], ref: { workItemId: "w1" } }] }) }), now: () => NOW });
+const mo = createMarketOverview({ store, reportPrefs: () => normalisePrefs({ settings: { device: "desktop", markets: "all" } }), ai: () => aiStore, readTables: async (names) => (calls++, Object.fromEntries(names.map((n) => [n, tables[n] ?? []]))), learn: async () => ({ playbook: async () => ({ rows: [] }), events: async () => ({ events: [{ id: "e1", day: "2026-10-05", source: "work", kind: "title", title: "PPF title rewritten", keywords: ["ppf naples"], ref: { workItemId: "w1" } }] }) }), now: () => NOW });
 
 const sent = [];
 const api = createMarketApi({ store, sendJson: (res, status, body) => (sent.push({ status, body }), undefined), overview: async () => mo, now: () => NOW });
@@ -86,8 +87,8 @@ const call = async (method, url) => {
     assert.equal(ppf.cells[place].state, "off", `${place} off`);
     assert.equal(ppf.cells[place].value, null, `${place}: not measured is never 0`);
   }
-  assert.equal(ppf.cells.ai.label, "named in 0 of 3 answers", "brand checks are not counted");
-  assert.equal(o.markets.find((m) => m.id === "ceramic coating|naples").cells.ai.label, "named in 1 of 3 answers", "a prompt with no keyword is mapped to its market by its text");
+  assert.equal(ppf.cells.ai.label, "named in 0 of 12 answers", "brand checks are not counted");
+  assert.equal(o.markets.find((m) => m.id === "ceramic coating|naples").cells.ai.label, "named in 4 of 12 answers", "a prompt with no keyword is mapped to its market by its text");
   assert.equal(o.markets.find((m) => m.id === "ppf|naples").service, "PPF");
   const cov = Object.fromEntries(o.coverage.map((c) => [c.place, c]));
   assert.equal(cov.organic.state, "measured");
@@ -100,11 +101,11 @@ const call = async (method, url) => {
   assert.equal(ceramic.chosen, true);
   assert.equal(ceramic.ranks.organic, false, "chosen and an AI favourite, but not in Google's top 10");
   assert.equal(ceramic.ranks.ai, true);
-  assert.deepEqual(ceramic.places.ai, { named: 6, of: 6 });
+  assert.deepEqual(ceramic.places.ai, { named: 24, of: 24 });
   assert.ok(o.chosenCheck.some((c) => c.market === "ppf|naples" && c.notRanking.includes("ppfnaples.com") && c.suggested.includes("xpel-naples.example")));
   assert.ok(o.causes.some((c) => c.source === "linkmap" && c.issueId === "lm|sfsc|redirect-chain"), "LinkMap's finding reaches the market");
   assert.ok(o.causes.some((c) => c.source === "cannibalisation" && c.markets[0] === "ppf|naples"), "the cannibalisation issue reaches its market");
-  assert.ok(o.causes.some((c) => c.source === "aiSources" && /0 of 6/.test(c.evidence)), "AI cites the client 0 of 6 times");
+  assert.ok(o.causes.some((c) => c.source === "aiSources" && /0 of 24/.test(c.evidence)), "AI cites the client 0 of 6 times");
   assert.ok(!o.causes.some((c) => c.source === "issue" && /Fixed thing/.test(c.title)), "a fixed issue is not a cause");
   assert.ok(o.moves.length > 0 && o.moves.every((m) => m.gain.basis === "estimate"), "no measured changes: estimates");
   {
@@ -173,11 +174,12 @@ const call = async (method, url) => {
 // --- a copy on disk (2026-10-22): a restart serves the last overview at once while the fresh one builds --------------------
 {
   const cacheDir = path.join(dir, "overview-cache");
-  const deps = { store, ai: () => aiStore, readTables: async (names) => Object.fromEntries(names.map((n) => [n, tables[n] ?? []])), learn: async () => ({ playbook: async () => ({ rows: [] }), events: async () => ({ events: [] }) }) };
+  const deps = { store, reportPrefs: () => normalisePrefs({ settings: { device: "desktop", markets: "all" } }), ai: () => aiStore, readTables: async (names) => Object.fromEntries(names.map((n) => [n, tables[n] ?? []])), learn: async () => ({ playbook: async () => ({ rows: [] }), events: async () => ({ events: [] }) }) };
   const first = createMarketOverview({ ...deps, cacheDir, now: () => NOW });
   const built = await first.overview("sfsc");
   for (let i = 0; i < 50 && !(fs.existsSync(cacheDir) && fs.readdirSync(cacheDir).some((x) => x.endsWith(".json"))); i++) await new Promise((r) => setTimeout(r, 20));
   assert.ok(fs.readdirSync(cacheDir).some((x) => x.endsWith(".json")), "the overview is written to disk");
+  assert.ok(fs.readdirSync(cacheDir).filter((x) => x.endsWith(".json")).every((x) => x.length === 69), "settings-aware cache filenames stay within filesystem limits");
   // A new server (after a restart) two hours later: the copy on disk is served at once, without waiting for a build.
   let reads = 0;
   const second = createMarketOverview({ ...deps, readTables: async (names) => (reads++, await new Promise((r) => setTimeout(r, 300)), Object.fromEntries(names.map((n) => [n, tables[n] ?? []]))), cacheDir, now: () => NOW + 2 * 3600_000 });

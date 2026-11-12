@@ -267,7 +267,7 @@ async function catchUp(held) {
  * Shared by the vault read and the per-client GSC API.
  * @param {string} pathAndQuery e.g. "/api/gsc/summary?client=acme"
  */
-export async function authedFetch(pathAndQuery, init = {}, { waitOn429 = true } = {}) {
+export async function authedFetch(pathAndQuery, init = {}, { waitOn429 = true, retryAuth = true } = {}) {
   // Who is asking, for the server's spend ledger: every request made while one of Claude's tools runs says which tool it was (server/index.mjs reads it).
   const tool = runningTool.getStore();
   if (tool) init = { ...init, headers: { ...init.headers, "x-ranklens-source": "claude-mcp", "x-ranklens-tool": tool } };
@@ -277,7 +277,7 @@ export async function authedFetch(pathAndQuery, init = {}, { waitOn429 = true } 
     return fetch(`${base()}${pathAndQuery}`, { ...init, headers: { ...init.headers, Cookie: jar } });
   };
   let res = await get();
-  if (res.status === 401) {
+  if (res.status === 401 && retryAuth) {
     // Session expired or the site's session epoch was bumped: sign in afresh.
     jar = null;
     res = await get();

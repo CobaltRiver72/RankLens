@@ -11,6 +11,7 @@ export interface ReportListRow {
   name: string;
   month: string;
   status: ReportStatus;
+  eligibility?: { included: boolean; reason: string | null };
   builtAt?: number;
   approvedAt?: number | null;
   headlineEdited?: boolean;
@@ -33,16 +34,31 @@ export interface StoredReport {
   brand?: { kind: "sp" | "agency"; agencyId?: string; name: string } | null;
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api/reports${path}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
+async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(`/api/reports${path}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined, cache: "no-store", signal });
   const out = (await res.json().catch(() => null)) as ({ ok?: boolean; message?: string; code?: string } & T) | null;
   if (!res.ok || !out?.ok) throw Object.assign(new Error(out?.message || `Reports: HTTP ${res.status}`), { code: out?.code });
   return out;
 }
 const q = encodeURIComponent;
-export const reportList = (month: string) => call<{ reports: ReportListRow[]; auto: { lastRunAt: number | null; last: { built: number; failed: number } | null; lastError: string | null } }>("GET", `?month=${q(month)}`);
+export const reportList = (month: string) => call<{ reports: ReportListRow[]; excluded: ReportListRow[]; auto: { lastRunAt: number | null; last: { built: number; failed: number } | null; lastError: string | null } }>("GET", `?month=${q(month)}`);
 export const reportOne = (client: string, month: string) => call<{ report: StoredReport | null }>("GET", `/one?client=${q(client)}&month=${q(month)}`);
 export const reportBuild = (client: string, month: string, preparedBy?: string) => call<{ report: StoredReport }>("POST", `/build?client=${q(client)}&month=${q(month)}`, { preparedBy });
+export interface ReportBuildJob { id:string|null;client:string;month:string;state:'idle'|'running'|'complete'|'failed'|'interrupted';startedAt?:number;finishedAt?:number|null;error?:{code:string;message:string};message?:string }
+export async function reportBuildBackground(client:string,month:string,preparedBy?:string,options:{signal?:AbortSignal;onProgress?:(job:ReportBuildJob)=>void;pollMs?:number;maxWaitMs?:number}={}):Promise<{report:StoredReport;job:ReportBuildJob}|{pending:true;job:ReportBuildJob}> {
+  const suffix=`?client=${q(client)}&month=${q(month)}`;
+  const deadline=Date.now()+(options.maxWaitMs??5*60_000);
+  const requestSignal=(bounded=true)=>AbortSignal.any([...(options.signal?[options.signal]:[]),AbortSignal.timeout(Math.max(1,bounded?Math.min(15_000,deadline-Date.now()):15_000))]);
+  let {job}=await call<{job:ReportBuildJob}>('POST','/build'+suffix,{preparedBy,background:true},requestSignal());
+  for(;;){
+    options.onProgress?.(job);
+    if(job.state==='complete'){const {report}=await call<{report:StoredReport|null}>('GET','/one'+suffix,undefined,requestSignal(false));if(!report)throw new Error('The update finished, but its saved draft could not be read. Reopen this report.');return {report,job};}
+    if(job.state==='failed'||job.state==='interrupted')throw Object.assign(new Error(job.error?.message??job.message??'The report update could not finish.'),{code:job.error?.code??'build-interrupted'});
+    if(Date.now()>=deadline)return {pending:true,job};
+    await new Promise<void>((resolve,reject)=>{const abort=()=>{clearTimeout(timer);reject(new DOMException('Report polling stopped.','AbortError'));};const timer=setTimeout(()=>{options.signal?.removeEventListener('abort',abort);resolve();},options.pollMs??3000);if(options.signal?.aborted)abort();else options.signal?.addEventListener('abort',abort,{once:true});});
+    try{({job}=await call<{job:ReportBuildJob}>('GET',`/build-status${suffix}&job=${q(job.id??'')}`,undefined,requestSignal()));}catch(error){if(!options.signal?.aborted&&Date.now()>=deadline)return {pending:true,job};if(options.signal?.aborted)throw error;throw new Error('Update progress could not be checked. The server may still be updating this draft; reopen it before requesting another update.');}
+  }
+}
 export const reportHeadline = (client: string, month: string, lines: string[]) => call<{ report: StoredReport }>("POST", `/headline?client=${q(client)}&month=${q(month)}`, { lines });
 export const reportApprove = (client: string, month: string) => call<{ report: StoredReport }>("POST", `/approve?client=${q(client)}&month=${q(month)}`, { confirm: true });
 export const reportShare = (client: string, month: string, action: "new" | "revoke") => call<{ report: StoredReport }>("POST", `/share?client=${q(client)}&month=${q(month)}`, { action });
@@ -72,9 +88,17 @@ export interface LayoutSelection {
   clientDefault: SectionSelection | null;
   draft: SectionSelection | null;
   effective: SectionSelection | null;
-  available?: { keywords?: RankOption[] | string[]; scans?: GridOption[]; platforms?: string[]; items?: ({ id: string; line: string } | string)[] };
+  available?: { publications?: (Omit<import("@/lib/pr/publicationEvidence").PublicationCampaign,"placements"> & {placements:(import("@/lib/pr/publicationEvidence").PublicationPlacement & {logoOptions:string[]})[]})[]; selected?: import("@/lib/pr/publicationEvidence").PublicationCampaign[]; selectedOrder?: string[]; logoLibrary?: string[]; keywords?: RankOption[] | string[]; scans?: GridOption[]; platforms?: string[]; items?: ({ id: string; line: string } | string)[] };
 }
 export interface ReportLayout {
+  identityReview?: {query:string;clicks:number;impressions:number}[];
+  readiness?: import("../report/health").ReportReadiness | null;
+  policy?:{name:string;version:string};
+  workSources?: unknown[];
+  priorityProvenance?: unknown[];
+  note?: import("@/lib/report/editorial").ReportEditorial["note"] & {id:string; client:import("@/lib/report/custom").ReportNote | null; draft:{text:string} | null; agency:{text:string} | null; builtInText:string};
+  glossary?: {id:string; heading:string; terms:import("@/lib/report/editorial").GlossaryTerm[]; overrides:Record<string,string|false>; shown:ReturnType<typeof import("@/lib/report/editorial").glossaryEntries>};
+  marketOptions?: { id: string; label: string }[];
   month: string;
   status: ReportStatus;
   locked: boolean;
@@ -100,7 +124,7 @@ export interface ReportLayout {
 }
 export const reportLayout = (client: string, month: string) => call<ReportLayout>("GET", `/layout?client=${q(client)}&month=${q(month)}`);
 /** The client's preferences (they apply every month); its drafts are redrawn. */
-export const reportPrefsSave = (client: string, month: string, prefs: Partial<ReportPrefs>) => call<{ layout: ReportLayout }>("POST", `/prefs?client=${q(client)}&month=${q(month)}`, { prefs });
+export const reportPrefsSave = (client: string, month: string, prefs: Omit<Partial<ReportPrefs>, "note"> & {note?:import("@/lib/report/custom").ReportNote | null}) => call<{ layout: ReportLayout }>("POST", `/prefs?client=${q(client)}&month=${q(month)}`, { prefs });
 /** One draft's order, hidden sections, notes and custom blocks. */
 export const reportEditsSave = (client: string, month: string, patch: DraftPatch) => call<{ layout: ReportLayout }>("POST", `/edits?client=${q(client)}&month=${q(month)}`, { patch });
 /** The goals for the month AFTER `month`. */
@@ -119,7 +143,7 @@ export interface TemplateRow {
 export const reportTemplates = () => call<{ templates: TemplateRow[] }>("GET", "/templates");
 export const reportTemplateSave = (template: Record<string, unknown>, id?: string) => call<{ template: TemplateRow }>("POST", "/templates", { template, ...(id ? { id } : {}) });
 /** "client": the template becomes the client's default; "draft": applied to this draft. */
-export const reportTemplateApply = (client: string, month: string, id: string, mode: "client" | "draft") => call<{ layout: ReportLayout }>("POST", `/templates/apply?client=${q(client)}&month=${q(month)}`, { id, mode });
+export const reportTemplateApply = (client: string, month: string, id: string, mode: "client" | "draft" | "all-clients") => call<{ layout: ReportLayout }>("POST", `/templates/apply?client=${q(client)}&month=${q(month)}`, { id, mode });
 
 // --- share of market: the stored monthly snapshots (src/lib/market/share.ts) ---
 import type { ShareKind, ShareSnapshot, ShareView } from "@/lib/market/share";
@@ -200,3 +224,26 @@ export const pageBuild = (kind: PageKind, client: string, preparedBy?: string) =
 export const pageApprove = (kind: PageKind, client: string, id: number) => call<{ report: StoredPage }>("POST", `/${kind}/approve?client=${q(client)}&id=${id}`, { confirm: true });
 export const pageShare = (kind: PageKind, client: string, id: number, action: "new" | "revoke") => call<{ report: StoredPage }>("POST", `/${kind}/share?client=${q(client)}&id=${id}`, { action });
 export const portfolioOf = (preparedBy?: string) => call<{ html: string; report: { totals: { compared: number; clients: number } } }>("GET", `/portfolio${preparedBy ? `?preparedBy=${q(preparedBy)}` : ""}`);
+
+// One shared agency record, independent of each client's monthly preferences.
+import type { EditorialDefaults, GlossaryTerm } from "@/lib/report/editorial";
+export interface ReportWords {
+  settings: EditorialDefaults;
+  note: {text:string};
+  builtInNote: string;
+  glossary: GlossaryTerm[];
+  updatedAt: number | null;
+}
+export const reportWords = () => call<ReportWords>("GET", "/editorial");
+export const reportWordsSave = (patch: {note?: {text:string} | null; entries?: (Partial<GlossaryTerm> & {term:string; revert?:boolean})[]}) => call<{defaults:ReportWords; failed:{client:string;month:string;message:string}[]}>("POST", "/editorial", {patch});
+
+/** Real headless Chrome PDF. Downloads do not approve or send reports. */
+export async function downloadMonthlyPdf(client: string, month: string, fileName: string) {
+  const response = await fetch(`/api/reports/pdf?client=${encodeURIComponent(client)}&month=${encodeURIComponent(month)}`,{cache:"no-store"});
+  if (!response.ok) throw new Error((await response.json().catch(()=>null))?.message ?? "The PDF could not be prepared.");
+  const blob = await response.blob();
+  if (!blob.type.includes("application/pdf")) throw new Error("The server did not return a PDF.");
+  const url=URL.createObjectURL(blob), a=document.createElement("a");
+  a.href=url; a.download=fileName+".pdf"; document.body.append(a); a.click(); a.remove();
+  window.setTimeout(()=>URL.revokeObjectURL(url),30_000);
+}

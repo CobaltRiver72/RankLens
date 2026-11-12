@@ -1,3 +1,4 @@
+// Historical monthly renderer coverage. Approved v2 output is covered by report_layout_v2_check and report_layout_v2_server_check.
 // Google Analytics in the reports (docs/GA4-PLAN.md F10): the frozen snapshot carries visits and leads when the client has them, the monthly
 // report gets a plain "Visits and leads from Google" section, "Since we started" compares start with now. A client without Analytics, and a
 // snapshot written before Analytics, read exactly as before.
@@ -8,7 +9,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { assemble } from "../src/lib/report/snapshot.ts";
-import { buildReport, renderReportHtml, htmlRuleProblem } from "../src/lib/report/monthly.ts";
+import { buildReport, legacyRenderReportHtml as renderReportHtml, htmlRuleProblem } from "../src/lib/report/monthly.ts";
 import { buildSinceReport, renderSinceHtml, sinceFigures } from "../src/lib/report/since.ts";
 import { buildAnalytics } from "../src/lib/report/analytics.ts";
 
@@ -81,9 +82,12 @@ const input = {
   assert.ok(r.analytics, "the report holds the part");
   assert.equal(r.analytics.visits.now, 900);
   assert.equal(r.analytics.visits.prev, 810);
-  // August has 31 days, September 30: last month is scaled to this month's days (810 * 30/31), as the Search Console part does
-  assert.equal(r.analytics.visits.changePct, 14.8);
-  assert.equal(r.analytics.leads.changePct, 55);
+  // Monthly totals lead; daily-rate comparisons remain separate and explicitly labeled.
+  assert.equal(r.analytics.visits.changePct, 11.1);
+  assert.equal(r.analytics.dailyChange.visits,14.8);
+  assert.equal(r.analytics.leads.changePct, 50);
+  assert.equal(r.analytics.dailyChange.leads,55);
+  assert.equal(r.analytics.comparisonBasis,"monthly totals");
   const page = renderReportHtml(r);
   assert.match(page, /<h2>Visits and leads from Google<\/h2>/);
   assert.match(page, /Visits from Google/);
@@ -93,7 +97,7 @@ const input = {
   assert.ok(r.headline.some((h) => /45 leads from Google in September 2026 \(30 the month before\)/.test(h)));
   assert.equal(htmlRuleProblem(page), null, "the page breaks no hard rule");
   assert.ok(!/session|key event|engaged/i.test(page.replace(/<style[\s\S]*?<\/style>/g, "")), "plain words: no GA4 jargon on the page");
-  ok("the monthly report gets visits and leads from Google, plainly worded, with the change per day");
+  ok("the monthly report gets visits and leads from Google, plainly worded, with separate total and daily-rate changes");
 
   // no previous month: nothing to compare with, no invented change
   const first = buildReport({ ...input, analytics: { month: ga4(), previous: null } });
@@ -105,8 +109,9 @@ const input = {
   assert.ok(!/<div class="kl">Leads<\/div>/.test(renderReportHtml(noLeads)));
   // approximate days are said
   assert.match(renderReportHtml(buildReport({ ...input, analytics: { month: ga4({ approxDays: 2 }), previous: null } })), /approximate/);
-  // a month with no visits has no section
-  assert.equal(buildAnalytics({ month: ga4({ visits: 0 }), previous: null }), null);
+  // A measured zero is retained and differs from unavailable Analytics.
+  assert.equal(buildAnalytics({ month: ga4({ visits: 0 }), previous: null }).visits.now,0);
+  assert.equal(buildAnalytics(null),null);
   // a connected client whose month Analytics cannot cover: said under "About these numbers", no section
   const gap = buildReport({ ...input, analyticsNote: "Google Analytics starts on 2026-09-10, after 2026-09-01." });
   assert.equal(gap.analytics, undefined);
@@ -138,7 +143,7 @@ const input = {
   const rep2 = buildSinceReport({ client, startedOn: "2026-02-01", baselineId: 1, baseline: baseNo, now: nowWith, work: [] });
   assert.ok(!rep2.headline.some((h) => /Visits from Google/.test(h)), "nothing is claimed about a side that has no number");
   const page2 = renderSinceHtml(rep2);
-  assert.match(page2, /At the starting point: TO CONFIRM\. Your website visits data starts on 2026-03-01/);
+  assert.match(page2, /At the starting point: TO CONFIRM\. Your website visits data starts on March 2026/);
   assert.ok(!/was 0/.test(page2));
   assert.ok(rep2.notes.some((n) => /Google Analytics starts on 2026-03-01/.test(n)), "the gap is also in 'About these numbers'");
 

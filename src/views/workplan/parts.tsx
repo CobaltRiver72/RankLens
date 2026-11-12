@@ -51,12 +51,12 @@ export function StatusControl({ item, onChange, readOnly, late }: { item: Pick<W
 }
 
 /** The day when one is set, else the month. Red when the item is late. A right-aligned column: both lines align with the header. */
-export function DueCell({ item, late }: { item: Pick<WorkItem, "dueOn" | "plannedFor" | "status" | "doneOn">; late?: boolean }) {
+export function DueCell({ item, late }: { item: Pick<WorkItem, "dueOn" | "plannedFor" | "status" | "doneOn" | "doneMonth">; late?: boolean }) {
   const month = item.plannedFor ? monthLabel(item.plannedFor) : "No month";
-  if (item.status === "done" && item.doneOn) {
+  if (item.status === "done" && (item.doneOn || item.doneMonth)) {
     return (
       <div className="min-w-0 leading-tight">
-        <div className="truncate text-sm tabular-nums text-good">Done {fmtDate(item.doneOn)}</div>
+        <div className="truncate text-sm tabular-nums text-good">Done {item.doneOn ? fmtDate(item.doneOn) : monthLabel(item.doneMonth!)}</div>
         <div className="truncate text-[11px] text-muted-foreground">{month}</div>
       </div>
     );

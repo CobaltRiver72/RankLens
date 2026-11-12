@@ -36,6 +36,8 @@ export interface SectionSelection {
   items?: Record<string, ItemChoice>;
   size?: "small" | "medium" | "large";
   text?: { intro?: string };
+  /** Evidence-backed publication URL to approved logo key, or "none". */
+  logos?: Record<string,string | null>;
 }
 export type Selection = Partial<Record<SectionId, SectionSelection>>;
 
@@ -59,7 +61,7 @@ export const SUPPORTS: Partial<Record<SectionId, readonly SelField[]>> = {
   honest: [],
   didItWork: ["limit", "text"],
   issues: ["text"],
-  pr: ["text"],
+  pr: ["include", "exclude", "pin", "limit", "logos", "text"],
   authority: ["text"],
   goals: [],
   next: ["limit", "text"],
@@ -102,7 +104,7 @@ export function normaliseSection(id: string, raw: unknown): SectionSelection | n
         break;
       case "limit": {
         const n = Number(v);
-        if (!Number.isInteger(n) || n < 1 || n > 60) throw new Error(`${id} limit is a whole number from 1 to 60.`);
+        if (!Number.isSafeInteger(n) || n < (id === "pr" ? 0 : 1) || (id !== "pr" && n > 60)) throw new Error(id === "pr" ? "pr limit is a positive whole number, or 0 for unlimited." : `${id} limit is a whole number from 1 to 60.`);
         out[k] = n;
         break;
       }
@@ -131,6 +133,10 @@ export function normaliseSection(id: string, raw: unknown): SectionSelection | n
           out[k] = cmp;
         }
         break;
+      }
+      case "logos": {
+        if(id!=="pr" || !v || typeof v!=="object" || Array.isArray(v))throw new Error("pr logos is { publication URL: logo key | null }.");
+        const logos:Record<string,string|null>={};for(const [url,name] of Object.entries(v)){if(typeof name!=="string" && name!==null)throw new Error("Each logo is a library key or null.");logos[url]=name as string|null;}out[k]=logos;break;
       }
       case "items": {
         if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(`${id} items is { keyword: { before, after } }.`);
@@ -194,7 +200,7 @@ export function patchSelection(base: Selection, patch: Partial<Record<SectionId,
     const cur = { ...(out[id] ?? {}) } as Record<string, unknown>;
     for (const [k, v] of Object.entries(p) as [string, unknown][]) {
       if (v === null) delete cur[k];
-      else if ((k === "items" || k === "text") && v && typeof v === "object") {
+      else if ((k === "items" || k === "text" || k === "logos") && v && typeof v === "object") {
         const merged = { ...((cur[k] as Record<string, unknown>) ?? {}) };
         for (const [ik, iv] of Object.entries(v as Record<string, unknown>)) {
           if (iv === null) delete merged[ik];

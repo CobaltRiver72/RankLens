@@ -25,6 +25,7 @@ import { readSerp, mapPackWord } from "../src/lib/rank/serpRead.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
 import { runScope, withDfsContext } from "./dfsClient.mjs";
 import { canonical } from "./paidConfirm.mjs";
+import { cityNameLabel } from "../src/lib/serp/point.ts";
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
@@ -193,7 +194,7 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
       itemTypes: r.itemTypes ?? [],
       depth: job.depth,
       ...proofRow(r.proof),
-      ...(entry.from ? { checkedFrom: entry.from } : {}),
+      ...(entry.from ? { checkedFrom: fromOfEntry(entry, r.proof?.sent) } : {}),
       ...(taskId ? { taskId } : {}),
       ...(r.error ? { error: String(r.error) } : {}),
       // A check a person started in the app is theirs: it must not wear Claude's badge.
@@ -202,10 +203,11 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
     try {
       // The market store reads where a check was run from out of `askedLocation.from`; a flat `askedLocation` (the proof) would hide `checkedFrom`, so
       // a pin check was stored as "city center" and the next scheduled pass reported a false change of origin.
-      store.addCheck(entry.from ? { ...row, askedLocation: { ...(row.askedLocation ?? {}), from: entry.from } } : row, job.source === "person" ? "manual" : "claude");
+      store.addCheck(entry.from ? { ...row, askedLocation: { ...(row.askedLocation ?? {}), from: row.checkedFrom } } : row, job.source === "person" ? "manual" : "claude", job.stoppedReason ? { suspect: job.stoppedReason } : {});
     } catch (e) {
       log.warn?.(`[serp-jobs] a check could not be stored in the market store: ${e?.message || e}`);
     }
+    if (job.stoppedReason) row.suspect = job.stoppedReason;
     if (taskId) store.finishListTask?.(taskId);
     entry.checkId = row.id;
     entry.answeredAt = checkedAt;
@@ -224,10 +226,21 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
   }
 
   // ---- running a job ----------------------------------------------------------------------------------------------
+  /** A ZIP entry is asked by the ZIP's location; the location list turns it into its code, or back into the city (zipFallback) when it has no such ZIP. */
+  const placeOf = (entry) =>
+    entry.coordinate
+      ? { locationCoordinate: entry.coordinate }
+      : entry.zip
+        ? { locationName: entry.zip.locationName, zip: entry.zip.zip, zipFallback: entry.locationCode != null ? { locationCode: entry.locationCode, locationName: entry.location } : { locationName: entry.location } }
+        : entry.locationCode != null
+          ? { locationCode: entry.locationCode }
+          : { locationName: entry.location };
+  /** The "checked from" note an entry is stored with: a ZIP check the list could not place was asked by the city, and says so. */
+  const fromOfEntry = (entry, sent) => (entry.from?.kind === "zip" && sent?.placeFallback ? { kind: "city-name", label: cityNameLabel(entry.location), fellBackFrom: "zip" } : entry.from);
   const requestOf = (entry) => ({
     id: String(entry.n),
     keyword: entry.keyword,
-    ...(entry.coordinate ? { locationCoordinate: entry.coordinate } : entry.locationCode != null ? { locationCode: entry.locationCode } : { locationName: entry.location }),
+    ...placeOf(entry),
     device: entry.device,
     depth: entry.depth ?? undefined,
   });
@@ -236,6 +249,7 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
   const askOf = (job, e) => ({ keyword: e.keyword, locationName: e.location, locationScope: e.scope, ...(e.locationCode != null ? { locationCode: e.locationCode } : {}), device: e.device, depth: job.depth, ...(e.from ? { from: e.from } : {}), item: requestOf(e) });
 
   async function runJob(job) {
+    if (job.stoppedReason) return;
     // Batches of up to BATCH keywords per device (each item carries its own place), all posted at once: Google's standard queue answers every
     // task in minutes, and a slow batch must not hold the next one back.
     const byDevice = new Map();
@@ -253,6 +267,7 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
   }
 
   async function runChunk(job, chunk) {
+    if (job.stoppedReason) return;
     const req = chunk.map((e) => ({ ...requestOf(e), depth: job.depth }));
     const byId = new Map(chunk.map((e) => [String(e.n), e]));
     const postedAt = now();
@@ -301,6 +316,7 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
   }
 
   function finish(job) {
+    if (job.stoppedReason) { save(); return; }
     const open = job.entries.filter((e) => e.status === "posted" || e.status === "queued" || e.status === "posting");
     job.status = open.length ? "waiting" : "done";
     if (!open.length) job.finishedAt = now();
@@ -318,7 +334,7 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
     const depth = Math.max(10, Math.min(100, Math.round(Number(spec.depth) / 10) * 10 || 20));
     const entries = Array.isArray(spec.entries) ? spec.entries.slice(0, 2000) : [];
     const buying = entries.filter((e) => !e.reuse).length;
-    const entriesHash = crypto.createHash("sha256").update(canonical(entries.map((e) => [e.keyword, e.location ?? "", e.device ?? "", e.coordinate ?? "", e.scope ?? "", e.locationCode ?? null, !!e.reuse]))).digest("base64url");
+    const entriesHash = crypto.createHash("sha256").update(canonical(entries.map((e) => [e.keyword, e.location ?? "", e.device ?? "", e.coordinate ?? "", e.zip?.zip ?? "", e.scope ?? "", e.locationCode ?? null, !!e.reuse]))).digest("base64url");
     return { costUsd: +(buying * serpCheckCost(depth)).toFixed(6), buying, params: { client: String(spec.client || ""), kind, depth, entries: entriesHash } };
   }
 
@@ -343,7 +359,7 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
     const waiting = state.jobs.find((j) => j.client === client && j.status === "waiting" && j.kind === kind && j.depth >= depth && wanted.some((w) => openKeys(j).has(w)));
     if (waiting) return { job: waiting, already: true };
     const entries = (Array.isArray(spec.entries) ? spec.entries : []).slice(0, 2000).map((e, n) => {
-      const base = { n, keyword: String(e.keyword), location: String(e.location ?? ""), scope: e.scope === "state" || e.scope === "national" ? e.scope : "local", ...(e.locationCode != null ? { locationCode: e.locationCode } : {}), device: e.device === "mobile" ? "mobile" : "desktop", ...(e.coordinate ? { coordinate: String(e.coordinate) } : {}), ...(e.from ? { from: e.from } : {}) };
+      const base = { n, keyword: String(e.keyword), location: String(e.location ?? ""), scope: e.scope === "state" || e.scope === "national" ? e.scope : "local", ...(e.locationCode != null ? { locationCode: e.locationCode } : {}), device: e.device === "mobile" ? "mobile" : "desktop", ...(e.coordinate ? { coordinate: String(e.coordinate) } : {}), ...(e.zip?.zip && e.zip?.locationName ? { zip: { zip: String(e.zip.zip), locationName: String(e.zip.locationName) } } : {}), ...(e.from ? { from: e.from } : {}) };
       return e.reuse ? { ...base, status: "reused", result: e.reuse.result, checkId: e.reuse.checkId, answeredAt: e.reuse.checkedAt } : { ...base, status: "queued" };
     });
     const buying = entries.filter((e) => e.status === "queued");
@@ -427,7 +443,7 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
           ...(c.usedLocation ? { usedLocation: c.usedLocation } : {}),
           ...(c.seDomain ? { seDomain: c.seDomain } : {}),
           ...(c.resultsCount != null ? { resultsCount: c.resultsCount } : {}),
-          ...(e.from ? { checkedFrom: e.from } : {}),
+          ...(e.from ? { checkedFrom: fromOfEntry(e, asked) } : {}),
           ...(c.taskId ? { taskId: c.taskId } : {}),
           ...(c.error ? { error: c.error } : {}),
           ...(job.source === "person" ? {} : { createdBy: actor }),
@@ -596,6 +612,17 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
     list(client) {
       load();
       return state.jobs.filter((j) => !client || j.client === client);
+    },
+    setAside(id, reason) {
+      load();
+      const j = jobOf(id);
+      if (!j) return null;
+      j.stoppedReason = String(reason).slice(0, 500);
+      j.status = "stopped";
+      j.stoppedAt = now();
+      for (const e of j.entries) if (e.status === "queued") e.status = "cancelled";
+      save();
+      return j;
     },
     /** The job that is running or waiting for this client and kind, if any. */
     active(client, kind) {

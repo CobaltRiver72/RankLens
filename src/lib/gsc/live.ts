@@ -1,3 +1,4 @@
+import { identityClassifier, IDENTITY_VERSION } from "../identity/classifier.ts";
 // ---------------------------------------------------------------------------
 // Search Console data read LIVE from the server's lifetime store, by date range.
 //
@@ -28,7 +29,7 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, type QueryRow, type PageRow, type DateRow, type QueryPageRow, type DeviceRow, type CountryRow } from "@/lib/db";
 import { rulesFor } from "@/lib/rules";
-import { makeBrandMatcher, enrichQuery } from "@/lib/engine/enrich";
+import { enrichQuery } from "@/lib/engine/enrich";
 import { gscToday } from "./range";
 import { SETTLED_LAG_DAYS } from "./coverage";
 
@@ -335,13 +336,14 @@ const enrichedFor = new WeakMap<object, { fingerprint: string; out: QueryRow[] }
 async function enrich(projectId: string, rows: QueryRow[]): Promise<QueryRow[]> {
   const project = await db.project.get(projectId);
   const rules = rulesFor(project);
-  const fingerprint = JSON.stringify([rules.brandTerms, rules.cities, rules.services]);
+  const fingerprint = JSON.stringify([IDENTITY_VERSION,project?.aiAliases,project?.identityExclusions,project?.identityNonBrand,rules.brandTerms, rules.cities, rules.services]);
   const kept = enrichedFor.get(rows);
   if (kept && kept.fingerprint === fingerprint) return kept.out;
-  const isBranded = makeBrandMatcher(rules.brandTerms);
+  const classify=identityClassifier({...project,brandTerms:rules.brandTerms});
+  const isBranded=(q:string)=>classify(q)==="brand";
   const out = rows.map((r) => {
     const e = enrichQuery(r.query, isBranded(r.query), { cities: rules.cities, services: rules.services });
-    return { ...r, branded: e.branded, intent: e.intent, geo: e.geo, modifier: e.modifier };
+    return { ...r, brandClass:classify(r.query), branded: e.branded, intent: e.intent, geo: e.geo, modifier: e.modifier };
   });
   enrichedFor.set(rows, { fingerprint, out });
   return out;

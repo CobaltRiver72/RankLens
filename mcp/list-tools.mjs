@@ -23,7 +23,7 @@ const WRITE = new Set([
   "set_domain_flag", "undo_domain_flag", "set_link_verdict", "upsert_vendor", "choose_competitor",
   "import_competitor_backlinks", "run_site_inventory", "reguess_page_kinds", "set_page_kind", "confirm_page_kinds", "trace_redirects", "queue_citation", "set_citation_status", "unqueue_citation", "queue_link_action", "update_queue_item",
   "create_pr_release", "update_pr_release", "approve_pr_release", "add_syndication_urls",
-  "set_home_point", "set_keyword_check_from", "set_gbp_tracking", "grid_scan", "import_grid_scan", "set_grid_scan_aside", "set_grid_schedule", "set_area_shops", "set_keyword_volumes", "keyword_difficulty",
+  "set_home_point", "set_keyword_check_from", "set_check_location", "set_gbp_tracking", "grid_scan", "import_grid_scan", "set_grid_scan_aside", "set_grid_schedule", "set_area_shops", "set_keyword_volumes", "keyword_difficulty",
   "set_local_finder", "save_serp_screenshot", "set_report_screenshots",
   "add_cost", "update_cost", "set_comparison_price", "set_platforms", "set_platform_costs",
   // MCP session A (docs/MCP-PARITY-PLAN.md §1-§5, §10, §11, §13)
@@ -31,12 +31,12 @@ const WRITE = new Set([
   "gsc_sync_now", "gsc_track",
   "run_due_checks", "gbp_read_now", "area_pull_now", "take_screenshot_set", "placement_recheck", "evidence_run_now", "linkmap_job", "linkmap_scan_now", "linkmap_verify_redirects",
   "upsert_service", "seed_profiles", "upsert_profile", "update_intake_answer", "carry_intake_answer",
-  "set_report_headline", "revert_report_headline", "build_all_reports", "ai_tick",
+  "review_check_locations", "set_report_headline", "revert_report_headline", "build_all_reports", "ai_tick",
   "update_annotation", "screenshot_of_check", "upload_file", "recover_lost_checks",
-  "set_report_brand", "set_report_preferences", "edit_report_draft", "set_report_goals", "save_report_template", "apply_report_template",
+  "update_request", "set_report_defaults", "set_report_glossary", "set_report_brand", "set_report_preferences", "edit_report_draft", "set_report_goals", "save_report_template", "apply_report_template",
 ]);
 const EXISTING = new Set([
-  "list_projects", "list_snapshots", "search_keywords", "top_opportunities", "pages_for_keyword", "keywords_for_page",
+  "list_projects", "list_requests", "list_snapshots", "search_keywords", "top_opportunities", "pages_for_keyword", "keywords_for_page",
   "keywords_by_city", "game_plan", "summary", "list_backlinks", "backlink_gaps", "anchor_report", "refdomain_summary",
   "work_log", "work_plan", "campaign_status", "gsc_history", "top_pages", "refresh_data",
 ]);

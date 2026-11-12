@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {registerClientPackageTools} from './tools/clientPackages.mjs';
 // RankLens MCP server — reads a project's data from the hosted RankLens (or
 // exported files), and, against the hosted vault, WRITES the records Claude
 // manages: work items, issues, the Game Plan, playbooks, annotations, tracked
@@ -41,6 +42,8 @@ import { registerChangeLogTool } from "./tools/changeLog.mjs";
 import { registerPlacementReportTools } from "./tools/placementReport.mjs";
 import { registerWorkResultsTools } from "./tools/workResults.mjs";
 import { registerWorkPlanDraftTools } from "./tools/workPlanDraft.mjs";
+import { registerGbpPerformanceTools } from "./tools/gbpPerformance.mjs";
+import { registerReportPolicyTools } from "./tools/reportPolicy.mjs";
 import { registerClientReportTools } from "./tools/clientReport.mjs";
 import { registerReportSnapshotTools } from "./tools/reportSnapshots.mjs";
 import { registerReportBrandTools } from "./tools/reportBrand.mjs";
@@ -92,6 +95,7 @@ import { registerCostTools } from "./tools/costs.mjs";
 import { registerMarketTools } from "./tools/market.mjs";
 import { registerGa4ChannelTools } from "./tools/ga4Channels.mjs";
 import { registerTrackingHealthCheckTools } from "./tools/trackingHealthCheck.mjs";
+import { registerRequestTools } from "./tools/requests.mjs";
 import { DOMAIN_FILTER_SHAPE, LINK_FILTER_SHAPE, filterDomains, filterLinks, indexationOf, registerBacklinkTriageTools, sortDomains, sortLinks, usedFilters } from "./tools/backlinkTriage.mjs";
 
 const DATA_DIR = process.argv[2] || process.env.RANKLENS_DATA_DIR;
@@ -1158,6 +1162,8 @@ registerPlacementReportTools(server);
 registerWorkResultsTools(server);
 registerWorkPlanDraftTools(server);
 registerClientReportTools(server);
+registerGbpPerformanceTools(server);
+registerReportPolicyTools(server);
 registerReportSnapshotTools(server);
 registerReportBrandTools(server);
 registerCompetitorTools(server);
@@ -1190,6 +1196,7 @@ registerCostTools(server);
 registerMarketTools(server);
 registerGa4ChannelTools(server);
 registerTrackingHealthCheckTools(server);
+registerRequestTools(server);
 registerSiteTools(server);
 registerActivityTools(server);
 registerPrTools(server);
@@ -1210,6 +1217,7 @@ registerServicesTools(server);
 registerReportAdminTools(server);
 registerReportCustomTools(server);
 registerReportTemplateTools(server);
+registerClientPackageTools(server);
 registerSmallGapTools(server);
 registerRecoverChecksTools(server);
 

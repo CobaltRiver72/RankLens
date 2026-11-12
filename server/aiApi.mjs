@@ -1,3 +1,4 @@
+import {firstAiLook} from './reportFirstLook.mjs';
 // ---------------------------------------------------------------------------
 // /api/ai/*: the AI Visibility screen's reads and its "run now" (signed-in only; docs/LOCAL-AND-AI-PLAN.md, Phase AI).
 //
@@ -79,6 +80,13 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
   };
   /** The rows every number is made of: the last four months, brand checks left out. */
   const rowsOf = (p) => counted(p, store.rows(p.id, { from: now() - SOURCE_WINDOW }));
+  // Only the monthly report needs missing-answer evidence. Other AI metrics continue to read
+  // completed answers alone, so a failed, empty or pending attempt never widens their denominator.
+  const reportRowsOf = (p) => {
+    const rows = rowsOf(p);
+    const attempts = counted(p, store.questionAttempts?.(p.id, { from: now() - SOURCE_WINDOW, to: now() }) ?? []);
+    return [...new Map([...attempts, ...rows].map((r) => [r.id, r])).values()];
+  };
 
   /** The newest discovery pull as the screens and LinkMap read it: counts per platform, the questions, the topic domains. */
   function discoveryOut(d) {
@@ -329,16 +337,20 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
         const [y, m] = month.split("-").map(Number);
         const endOf = (yy, mm) => Math.min(Date.UTC(yy, mm, 1) - 1, now());
         const base = { project: p, tracked: trackedOf(tables, p.id), aiStore: store, marketStore, names: competitorNames ? competitorNames(p.id) : null };
-        const cur = keywordBoardFor({ ...base, at: endOf(y, m) });
-        const before = keywordBoardFor({ ...base, at: Date.UTC(y, m - 1, 1) - 1 });
+        const cur = keywordBoardFor({ ...base, at: endOf(y, m), since: Date.UTC(y, m - 1, 1) });
+        const before = keywordBoardFor({ ...base, at: Date.UTC(y, m - 1, 1) - 1, since: Date.UTC(y, m - 2, 1) });
         const part = buildAiKeywordsPart(cur.board, before.board, { month, clientKey: cur.client?.key });
         return sendJson(res, 200, { ok: true, on: keywordsOn(p.aiTracking), part: part ? guardPayload(part).payload : null }), true;
+      }
+      if(req.method==='GET' && path==='/api/ai/first-look'){
+        const {p}=await load(client);
+        return sendJson(res,200,{ok:true,basis:'first-readable-day-v1',readings:firstAiLook(counted(p,store.rows(p.id,{from:0,to:now()})))}),true;
       }
       if (req.method === "GET" && path === "/api/ai/report") {
         const { p } = await load(client);
         const month = url.searchParams.get("month") ?? "";
         if (!/^\d{4}-\d{2}$/.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
-        const part = aiReportPart(rowsOf(p), (p.aiPrompts ?? []).map((x) => ({ id: x.id, text: x.text })), { month, clientDomain: projectDomain(p) ?? null });
+        const part = aiReportPart(reportRowsOf(p), (p.aiPrompts ?? []).map((x) => ({ id: x.id, text: x.text })), { month, clientDomain: projectDomain(p) ?? null });
         return sendJson(res, 200, { ok: true, part: part ? guardPayload(part).payload : null }), true;
       }
       // The AI part of a frozen snapshot (baseline, monthly summary, "now"): the round that stands for the day, brand checks left out, and a few answers' own words.

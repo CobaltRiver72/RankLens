@@ -1,0 +1,400 @@
+// ---------------------------------------------------------------------------
+// What the Slack bot's AI can do (docs/SLACK-BOT.md): a SMALL set of tools, almost all of them READS, run inside this server.
+//
+//   Reads   the same functions the MCP's read tools run (list_tracked_keywords, positions_table, grid_results, cost_report, ...), reached
+//           through the in-process transport (mcp/vaultSource.mjs setTransport), never an HTTP call to our own address (Hostinger refuses it).
+//           They are looked up BY NAME in a fixed table (BOT_TOOLS): a name that is not in it is refused, so no write tool of the MCP, and no
+//           paid one, can be reached from Slack whatever the AI asks for.
+//   Writes  exactly one: log_request, which only adds a row to the Requests inbox (slackStore.mjs). It changes nothing about any client.
+//
+// No tool spends money, connects Google, approves or sends a report, or deletes anything. The Slack user who asked (their name and Slack id)
+// comes from Slack's event, never from the AI's arguments.
+// ---------------------------------------------------------------------------
+
+/** How much of one tool's answer the AI is shown. */
+const MAX_RESULT_CHARS = 14000;
+
+// ---- clients, named loosely --------------------------------------------------------------------------------------------------------
+const hostOf = (d) => String(d ?? "").toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/[/?#].*$/, "");
+const squash = (v) => hostOf(v).replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * Which client does a person mean? By id, name, domain (without www), a number or a nickname, loosely: case does not matter, a word's start is
+ * enough ("407", "sunset", "nvs"), and so is a piece of the name or domain ("407sunset"). The first tier that matches anything decides:
+ * exact, then the start of a word, then anywhere in the name or domain. One match → that client; two or more → the list to ask about.
+ * @returns {{ matches: {id:string,name:string,domain?:string|null}[], how: "exact"|"prefix"|"contains"|null }}
+ */
+export function matchClients(query, clients) {
+  const raw = String(query ?? "").trim();
+  const q = squash(raw);
+  if (!q) return { matches: [], how: null };
+  const byId = clients.filter((c) => c.id === raw);
+  if (byId.length === 1) return { matches: byId, how: "exact" };
+  const qc = q.replace(/ /g, "");
+  const tokens = q.split(" ");
+  const rows = clients.map((c) => ({ c, name: squash(c.name), host: squash(c.domain) }));
+  const tiers = [
+    ["exact", (r) => r.name === q || r.host === q || (!!r.c.domain && hostOf(r.c.domain) === hostOf(raw))],
+    ["prefix", (r) => tokens.every((t) => `${r.name} ${r.host}`.split(" ").some((w) => w.startsWith(t)))],
+    ["contains", (r) => tokens.every((t) => r.name.includes(t) || r.host.includes(t)) || r.name.replace(/ /g, "").includes(qc) || r.host.replace(/ /g, "").includes(qc)],
+  ];
+  for (const [how, test] of tiers) {
+    const hit = rows.filter(test).map((r) => r.c);
+    if (hit.length) return { matches: hit, how };
+  }
+  return { matches: [], how: null };
+}
+
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/** Today and the months around it in Pacific time: what "this month" and "last month" mean right now. */
+export function monthContext(nowMs = Date.now()) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(nowMs)).map((p) => [p.type, p.value]));
+  const y = Number(parts.year);
+  const m = Number(parts.month);
+  const ym = (yy, mm) => `${yy}-${String(mm).padStart(2, "0")}`;
+  const lastY = m === 1 ? y - 1 : y;
+  const lastM = m === 1 ? 12 : m - 1;
+  const lastEnd = new Date(Date.UTC(y, m - 1, 0)).getUTCDate();
+  return {
+    today: `${parts.year}-${parts.month}-${parts.day}`,
+    thisMonth: ym(y, m),
+    thisMonthName: `${MONTH_NAMES[m - 1]} ${y}`,
+    thisMonthStart: `${ym(y, m)}-01`,
+    lastMonth: ym(lastY, lastM),
+    lastMonthName: `${MONTH_NAMES[lastM - 1]} ${lastY}`,
+    lastMonthStart: `${ym(lastY, lastM)}-01`,
+    lastMonthEnd: `${ym(lastY, lastM)}-${String(lastEnd).padStart(2, "0")}`,
+  };
+}
+/** "2026-10" → "October 2026". */
+export const monthName = (ym) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(ym ?? "") ? `${MONTH_NAMES[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}` : String(ym ?? ""));
+
+const PROJECT_PROP = { type: "string", description: "The client, however the person named it: a name, a number or nickname (\"407\"), a domain or an id. A loose name that fits one client is enough: do not ask the person to confirm it." };
+const MONTH_PROP = { type: "string", description: "yyyy-mm" };
+
+/**
+ * The fixed table. `mcp` names the MCP read tool whose handler runs (null: a custom function below). `pick` lists the arguments passed on;
+ * nothing else gets through.
+ */
+export const BOT_TOOLS = [
+  { name: "list_clients", mcp: null, description: "Every client RankLens tracks: name, domain, id. Start here when someone names a client loosely.", parameters: { type: "object", properties: {}, additionalProperties: false }, pick: [] },
+  {
+    name: "all_clients_snapshot",
+    mcp: "fleet_overview",
+    description: "Every client on one page: Search Console clicks, impressions and position for the last 28 days against the 28 before, open issues, open and overdue work, last activity.",
+    parameters: { type: "object", properties: { sort: { type: "string", enum: ["attention", "clicks", "change", "name"] } }, additionalProperties: false },
+    pick: ["sort"],
+  },
+  {
+    name: "client_info",
+    mcp: "get_project",
+    description: "What RankLens holds about one client: business facts, owner, services terms, cities, competitors, and what is still missing.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP }, required: ["project"], additionalProperties: false },
+    pick: ["project"],
+  },
+  {
+    name: "onboarding_status",
+    mcp: "onboarding_status",
+    description: "Where a client's setup is: which of the setup items are done, missing or waiting for first data, and whether tracking is ready.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP }, required: ["project"], additionalProperties: false },
+    pick: ["project"],
+  },
+  {
+    name: "tracked_keywords",
+    mcp: "list_tracked_keywords",
+    description: "A client's tracked keywords with their latest positions (Google on a computer and on a phone, the map position, the change over 7 days). summary: true gives only counts: use it first for a big client.",
+    parameters: {
+      type: "object",
+      properties: { project: PROJECT_PROP, state: { type: "string", enum: ["tracking", "filed", "retired", "all"], description: "Default tracking." }, summary: { type: "boolean" } },
+      required: ["project"],
+      additionalProperties: false,
+    },
+    pick: ["project", "state", "summary"],
+  },
+  {
+    name: "rank_positions",
+    mcp: "positions_table",
+    description: "A table of keyword by device (computer and phone) from the newest stored Google checks: position, ranking page, map pack, date. Never runs a check.",
+    parameters: {
+      type: "object",
+      properties: { project: PROJECT_PROP, keywords: { type: "array", items: { type: "string" }, description: "Default: every tracked keyword." }, devices: { type: "string", enum: ["desktop", "mobile", "both"], description: "desktop = computer, mobile = phone. Default both." } },
+      required: ["project"],
+      additionalProperties: false,
+    },
+    pick: ["project", "keywords", "devices"],
+  },
+  {
+    name: "map_grid",
+    mcp: "grid_results",
+    description: "The newest finished map grid scan for one keyword: average rank, share of top 3, share found, the change since the scan before, and who owns the map. Never starts a scan.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP, keyword: { type: "string" }, date: { type: "string", description: "yyyy-mm-dd: the scan on or before this day." } }, required: ["project", "keyword"], additionalProperties: false },
+    pick: ["project", "keyword", "date"],
+  },
+  {
+    name: "rank_changes",
+    mcp: "rank_movers",
+    fixed: { scope: "tracked", limit: 15 },
+    description:
+      "Search Console position gains and losses of the tracked keywords between two periods. For \"this month so far against last month\": start = the first day of this month, end = yesterday, compareStart and compareEnd = the first and last day of last month (the dates are in your instructions). Leave all dates out for the last 28 days against the 28 before.",
+    parameters: {
+      type: "object",
+      properties: { project: PROJECT_PROP, start: { type: "string", description: "yyyy-mm-dd" }, end: { type: "string", description: "yyyy-mm-dd" }, compareStart: { type: "string", description: "yyyy-mm-dd" }, compareEnd: { type: "string", description: "yyyy-mm-dd" } },
+      required: ["project"],
+      additionalProperties: false,
+    },
+    pick: ["project", "start", "end", "compareStart", "compareEnd"],
+  },
+  {
+    name: "monthly_report",
+    mcp: null,
+    description:
+      "A client's monthly report. With no month it gives the last FULL month's report AND says which month that is and which month is the current one (so far): tell the person that, and for \"this month\" also give the current month to date from tracked_keywords / rank_positions / rank_changes. With a month, that month. Shows whether it is a draft or approved, its headline, and its link when approved. Never builds, approves or sends one.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP, month: MONTH_PROP }, required: ["project"], additionalProperties: false },
+    pick: ["project", "month"],
+  },
+  {
+    name: "costs_this_month",
+    mcp: "cost_report",
+    description: "What RankLens cost in a month (default this month): the total, by category, vendor and client. Internal numbers.",
+    parameters: { type: "object", properties: { month: MONTH_PROP }, additionalProperties: false },
+    pick: ["month"],
+  },
+  {
+    name: "tracking_health",
+    mcp: "tracking_health_check",
+    description: "Is tracking working: keywords with no recent result, checks that keep failing, a scheduler gone quiet. Leave project out for every client that has a problem.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP }, additionalProperties: false },
+    pick: ["project"],
+  },
+  {
+    name: "my_requests",
+    mcp: null,
+    description: "The Requests logged for Kalraj from Slack, with their status (new, accepted, done, declined). Use it when someone asks what happened to a request.",
+    parameters: { type: "object", properties: { status: { type: "string", enum: ["new", "accepted", "done", "declined"] }, mine: { type: "boolean", description: "Only the ones the person asking made." } }, additionalProperties: false },
+    pick: ["status", "mine"],
+  },
+  {
+    name: "log_request",
+    mcp: null,
+    description:
+      "Use this when someone asks for something to be CHANGED or DONE (add a keyword, build a report, run a scan, fix something, any action). It does not do it: it logs a Request for Kalraj in RankLens and returns its number. Never use it for a question you can answer from the reads.",
+    parameters: {
+      type: "object",
+      properties: {
+        summary: { type: "string", description: "One plain line saying what is being asked." },
+        client: { type: "string", description: "The client it is about, if any (name or domain)." },
+        for_person: { type: "string", description: "Only if the person named someone else to do it; otherwise leave out (it goes to Kalraj)." },
+      },
+      required: ["summary"],
+      additionalProperties: false,
+    },
+    pick: ["summary", "client", "for_person"],
+  },
+];
+
+/** The MCP read tools the bot may reach. Anything else is refused. Kept as its own list so a test can hold it to "reads only". */
+export const ALLOWED_MCP_READS = new Set(BOT_TOOLS.filter((t) => t.mcp).map((t) => t.mcp));
+
+/** The tool list in the shape OpenAI's Chat Completions takes. */
+export const openaiToolList = () => BOT_TOOLS.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
+
+const clip = (s, n = 300) => String(s ?? "").slice(0, n);
+
+/** Only the declared arguments, strings capped; a wrong-typed one is dropped (the tool's own check says what is missing). */
+function picked(def, args) {
+  const out = {};
+  for (const k of def.pick) {
+    const v = args?.[k];
+    if (v === undefined || v === null) continue;
+    const t = def.parameters.properties[k];
+    if (t.type === "string" && typeof v === "string") out[k] = clip(v);
+    else if (t.type === "boolean" && typeof v === "boolean") out[k] = v;
+    else if (t.type === "array" && Array.isArray(v)) out[k] = v.filter((x) => typeof x === "string").slice(0, 100).map((x) => clip(x));
+  }
+  return out;
+}
+
+/** What the MCP's tool modules register, collected by name instead of served: { name → handler }. */
+export async function captureMcpReads() {
+  const handlers = new Map();
+  const fake = {
+    registerTool: (name, _config, handler) => void handlers.set(name, handler),
+    tool: (name, ...rest) => void handlers.set(name, rest[rest.length - 1]),
+  };
+  const mods = [
+    ["rank.mjs", "registerRankTools"],
+    ["onboarding.mjs", "registerOnboardingTools"],
+    ["onboardingReads.mjs", "registerOnboardingReadTools"],
+    ["clients.mjs", "registerClientTools"],
+    ["grid.mjs", "registerGridTools"],
+    ["costs.mjs", "registerCostTools"],
+    ["site.mjs", "registerSiteTools"],
+    ["trackingHealthCheck.mjs", "registerTrackingHealthCheckTools"],
+  ];
+  for (const [file, fn] of mods) (await import(`../mcp/tools/${file}`))[fn](fake);
+  // Keep only what the bot may reach: the write tools registered beside them are dropped here, not just left unlisted.
+  return new Map([...handlers].filter(([name]) => ALLOWED_MCP_READS.has(name)));
+}
+
+/** A tool handler's { content: [{ text }] } as one string. */
+function textOf(res) {
+  const t = (res?.content ?? []).map((c) => c?.text ?? "").join("\n");
+  return { text: t, isError: !!res?.isError };
+}
+
+const lastMonthOf = (now) => {
+  const d = new Date(now());
+  const m = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1));
+  return `${m.getUTCFullYear()}-${String(m.getUTCMonth() + 1).padStart(2, "0")}`;
+};
+
+/**
+ * @param {object} o
+ * @param {Map<string, Function>|(() => Promise<Map<string, Function>>)} o.handlers  MCP read handlers by name (captureMcpReads)
+ * @param {ReturnType<import("./slackStore.mjs").openSlackStore>["store"]} o.store
+ * @param {() => Promise<{id:string,name:string,domain?:string|null}[]>} o.listClients
+ * @param {(client: string, month: string) => Promise<object>} o.readReport  the stored report row of a client and month (the app's own route)
+ * @param {string} [o.baseUrl]
+ */
+export function createSlackTools({ handlers, store, listClients, readReport, baseUrl = "", now = Date.now }) {
+  let loaded = null;
+  // The client list, kept half a minute: a question can name a client several times.
+  let clientsAt = 0;
+  let clientsList = [];
+  const clients = async () => {
+    if (now() - clientsAt > 30_000 || !clientsList.length) {
+      clientsList = await listClients();
+      clientsAt = now();
+    }
+    return clientsList;
+  };
+  /**
+   * One client from whatever the person called it. Exactly one match → it, with no question to the person; two or more → the list to ask about;
+   * none → the names there are. Returns { client } or { answer } (a tool result to hand back as it is).
+   */
+  async function oneClient(query) {
+    const list = await clients();
+    const { matches } = matchClients(query, list);
+    if (matches.length === 1) return { client: matches[0] };
+    if (matches.length > 1) {
+      return { answer: { text: JSON.stringify({ ambiguous: true, query: clip(query, 80), matches: matches.slice(0, 12).map((c) => ({ name: c.name, domain: c.domain ?? null })), instruction: "Several clients fit. Ask the person which one, listing exactly these." }), isError: false, wrote: false } };
+    }
+    return { answer: { text: JSON.stringify({ error: `No client matches "${clip(query, 80)}".`, clients: list.slice(0, 60).map((c) => c.name) }), isError: true, wrote: false } };
+  }
+  const mcp = async () => (typeof handlers === "function" ? (loaded ??= await handlers()) : handlers);
+
+  /** @param {{ fromName: string, fromSlackId: string, channel?: string, threadTs?: string, messageTs?: string, text: string }} ctx the Slack message being answered */
+  async function run(name, rawArgs, ctx) {
+    const def = BOT_TOOLS.find((t) => t.name === name);
+    if (!def) return { text: JSON.stringify({ error: `There is no tool called ${clip(name, 60)}. I can only read data and log requests.` }), isError: true, wrote: false };
+    const args = picked(def, rawArgs && typeof rawArgs === "object" ? rawArgs : {});
+    try {
+      // A client named loosely ("407", "nvs") is looked up here, so the tool gets its exact id and the person is not asked to confirm it.
+      if (def.parameters.properties.project && args.project && !(def.name === "tracking_health" && args.project.trim().toLowerCase() === "all")) {
+        const r = await oneClient(args.project);
+        if (r.answer) return r.answer;
+        args.project = r.client.id;
+      }
+      if (def.mcp) {
+        if (!ALLOWED_MCP_READS.has(def.mcp)) throw new Error("not a read tool");
+        const h = (await mcp()).get(def.mcp);
+        if (!h) return { text: JSON.stringify({ error: "That read is not available on this server right now." }), isError: true, wrote: false };
+        const args2 = { ...def.fixed, ...(def.name === "tracked_keywords" ? { positions: !args.summary } : {}), ...args };
+        const r = textOf(await h(args2));
+        return { text: cap(r.text), isError: r.isError, wrote: false };
+      }
+      if (name === "list_clients") return { text: cap(JSON.stringify({ clients: await listClients() })), isError: false, wrote: false };
+      if (name === "monthly_report") {
+        // args.project is already the exact client (resolved above).
+        const c = (await clients()).find((x) => x.id === args.project);
+        const mc = monthContext(now());
+        const asked = /^\d{4}-(0[1-9]|1[0-2])$/.test(args.month ?? "") ? args.month : null;
+        const one = async (month) => {
+          const r = await readReport(c.id, month);
+          if (!r) return { month, monthName: monthName(month), stored: false, note: "No report has been built for this month yet." };
+          const approved = r.status === "approved";
+          return {
+            month,
+            monthName: monthName(month),
+            stored: true,
+            status: r.status,
+            builtAt: r.builtAt ? new Date(r.builtAt).toISOString() : null,
+            approvedAt: r.approvedAt ? new Date(r.approvedAt).toISOString() : null,
+            headline: (r.report?.headline ?? []).slice(0, 6),
+            link: approved && r.share?.path ? `${baseUrl}${r.share.path}` : null,
+            note: approved ? "Approved by Kalraj. The link is the client's private page." : "A DRAFT: not approved and not sent. Kalraj reviews and approves it in RankLens.",
+          };
+        };
+        const inRankLens = `${baseUrl}/?client=${encodeURIComponent(c.id)}&screen=reports`;
+        // A month was asked for: that month, and nothing else.
+        if (asked) return { text: cap(JSON.stringify({ client: c.name, asked: monthName(asked), report: await one(asked), inRankLens })), isError: false, wrote: false };
+        // No month ("this month", "the report"): the last full month's report, said to be that month, and the month running now.
+        const last = await one(mc.lastMonth);
+        const current = await one(mc.thisMonth);
+        return {
+          text: cap(
+            JSON.stringify({
+              client: c.name,
+              today: mc.today,
+              lastFullMonth: { ...last, label: `${mc.lastMonthName} is the last full month` },
+              currentMonthSoFar: { month: mc.thisMonth, monthName: mc.thisMonthName, report: current, note: `${mc.thisMonthName} is still running, so it has no finished report. For the month to date use tracked_keywords or rank_positions (latest positions, computer and phone) and rank_changes (start ${mc.thisMonthStart}, end yesterday, compareStart ${mc.lastMonthStart}, compareEnd ${mc.lastMonthEnd}).` },
+              inRankLens,
+              howToAnswer: `Say which month the report covers ("${mc.lastMonthName} is the last full month: ..."), then give ${mc.thisMonthName} so far from the live data. Never present ${mc.lastMonthName} as this month.`,
+            }),
+          ),
+          isError: false,
+          wrote: false,
+        };
+      }
+      if (name === "my_requests") {
+        const r = store.listRequests({ status: args.status, from: args.mine ? ctx.fromSlackId : undefined, limit: 15 });
+        return {
+          text: JSON.stringify({ total: r.total, requests: r.requests.map((x) => ({ id: x.id, from: x.from.name, for: x.for, client: x.client?.name ?? null, summary: x.summary, status: x.status, note: x.note, asked: new Date(x.createdAt).toISOString().slice(0, 10) })) }),
+          isError: false,
+          wrote: false,
+        };
+      }
+      if (name === "log_request") {
+        const summary = clip(args.summary, 300).trim();
+        if (!summary) return { text: JSON.stringify({ error: "Say in one line what is being asked." }), isError: true, wrote: false };
+        let client = null;
+        if (args.client) {
+          const r = await oneClient(args.client);
+          if (r.client) client = r.client;
+          else if (!r.answer.isError) return r.answer; // several fit: ask which, nothing is logged yet
+        }
+        // The default is the owner. A name the person gave counts only when it is on the team list.
+        const owner = store.ownerName();
+        const named = args.for_person ? store.team().find((m) => m.name.toLowerCase() === args.for_person.trim().toLowerCase()) : null;
+        const { request, created } = store.addRequest({
+          fromName: ctx.fromName,
+          fromSlackId: ctx.fromSlackId,
+          forName: named?.name ?? owner,
+          clientId: client?.id,
+          clientName: client?.name ?? (args.client ? clip(args.client, 120) : null),
+          what: ctx.text,
+          summary,
+          channel: ctx.channel,
+          threadTs: ctx.threadTs,
+          messageTs: ctx.messageTs,
+        });
+        return {
+          text: JSON.stringify({ ok: true, requestId: request.id, alreadyLogged: !created, reply: `Logged for ${request.for} (#${request.id})`, note: "Nothing has been done. Tell the person it is logged; do not say it is done." }),
+          isError: false,
+          wrote: true,
+          requestId: request.id,
+        };
+      }
+      return { text: JSON.stringify({ error: "not available" }), isError: true, wrote: false };
+    } catch (e) {
+      return { text: JSON.stringify({ error: String(e?.message || e).slice(0, 500) }), isError: true, wrote: false };
+    }
+  }
+
+  return { run, definitions: openaiToolList() };
+}
+
+function cap(text) {
+  const t = String(text ?? "");
+  return t.length <= MAX_RESULT_CHARS ? t : `${t.slice(0, MAX_RESULT_CHARS)}\n…(cut: ${t.length - MAX_RESULT_CHARS} more characters; ask for a narrower read: one client, one keyword, summary: true)`;
+}

@@ -2,11 +2,13 @@
 // it with the plain client lines, "Did it work?" at 28 / 56 / 90 days, market changes, and a headline of the 3–5 biggest changes.
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/report_r2_check.ts
 import assert from "node:assert/strict";
-import { buildRankings, type RankCheck } from "../src/lib/report/rankings";
+import { buildRankings as buildRankingsForDevice, type RankCheck } from "../src/lib/report/rankings";
 import { buildDidItWork, buildWorkGroups, defaultLine, groupOf, pickForResults } from "../src/lib/report/workGroups";
-import { buildReport, renderReportHtml, type ReportInput } from "../src/lib/report/monthly";
+import { buildReport, legacyRenderReportHtml as renderReportHtml, type ReportInput } from "../src/lib/report/monthly";
 import { withoutBrandFurniture } from "../src/lib/report/brand/skin";
 
+// Historical desktop-renderer fixture. The phone default and v2 layout have dedicated modern regressions.
+const buildRankings=(...args:Parameters<typeof buildRankingsForDevice>)=>buildRankingsForDevice(args[0],args[1],args[2],args[3],{...args[4],selection:{devices:["desktop"],...args[4]?.selection}});
 const ok = (m: string) => console.log(`  ✓ ${m}`);
 const DAY = 86_400_000;
 const at = (d: string) => Date.parse(`${d}T10:00:00Z`);
@@ -117,7 +119,7 @@ const ID = { domain: "shop.example", cids: ["c-you"], names: ["The Shop"] };
     market: [{ keyword: "ceramic coating near me", day: "2026-10-12", text: "Google now shows more directories for \"ceramic coating near me\"." }, { keyword: "x", day: "2026-10-13", text: "Shop<b></b>Positioner changed it." }],
   }));
   assert.ok(r.headline.length <= 5 && r.headline.length >= 3, "3–5 lines");
-  assert.match(r.headline[0], /reached the top 3 on Google: ceramic coating naples/, "the biggest win leads");
+  assert.match(r.headline[0], /reached the top 3 on Google \(computer\): ceramic coating naples/, "the biggest win leads");
   assert.ok(r.headline.some((h) => /reached the top 3 on the Google map/.test(h)));
   assert.ok(r.headline.some((h) => /3 pieces of work finished: 1 page clean-up, 1 page improvement, 1 press item\./.test(h)));
   assert.equal(r.market[1].text, "Google's results for \"x\" changed.", "a market line that names the agency is replaced");

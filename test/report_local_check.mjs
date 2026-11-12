@@ -1,9 +1,10 @@
+// Historical monthly renderer coverage. Approved v2 output is covered by report_layout_v2_check and report_layout_v2_server_check.
 // The local sections of the client report (docs/LOCAL-AND-AI-PLAN.md, phase R): the map grid, the Business Profile comparison and
 // pictures of Google's results. Pure data in, report out: nothing invented, a section with no data left out, every number dated, the agency's
 // name never added. No server, no paid call.
 // Run: node test/report_local_check.mjs
 import assert from "node:assert/strict";
-import { buildReport, renderReportHtml } from "../src/lib/report/monthly.ts";
+import { buildReport, legacyRenderReportHtml as renderReportHtml } from "../src/lib/report/monthly.ts";
 import { withoutBrandFurniture } from "../src/lib/report/brand/skin.ts";
 import { buildLocalSections, fromGbpApi, fromGridApi, readLocalInput, renderLocalHtml } from "../src/lib/report/local.ts";
 

@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import {openReportStore} from '../server/reportStore.mjs';
+import {createReportService} from '../server/reportService.mjs';
+import {buildReport} from '../src/lib/report/monthly.ts';
+import {normalisePrefs} from '../src/lib/report/custom.ts';
+import {resolvePackage} from '../src/lib/packages/model.ts';
+const p={id:'c',name:'Client',createdAt:1,reportingClassification:{status:'seo'}};
+const state={packages:[{id:'l1',name:'Level 1',scope:'maps-only',serviceCap:1,allowances:{gbpPostsPerWeek:1},technicalUnit:null,monthlyLinkBudget:null,linkHardCap:null,reportType:'full',reportSections:null}],assignments:{c:[{at:1,after:{packageId:'l1',startDate:'2026-11-11'}}]}};
+const peek=(id,name,month)=>resolvePackage(state,id,name,month);
+const packages={peek,get:async(id,month)=>peek(id,'Client',month)};
+const work=[{id:'s',projectId:'c',kind:'technical',title:'Fix website speed',status:'planned',plannedFor:'2026-11'}, {id:'g',projectId:'c',kind:'gmb-post',title:'Share listing posts',status:'planned',plannedFor:'2026-11'}];
+const {store}=await openReportStore(':memory:');
+try {
+ const svc=createReportService({store,packages,vault:{read:async()=>({tables:{project:[p],workItem:work,servicePage:[],trackedKeyword:[]}})},available:async()=>({rankings:[],grid:[]}),buildFor:async()=>buildReport({client:p,month:'2026-10',today:'2026-11-12',gsc:null,work,links:[],prReleases:[],syndication:[],issues:[]}),now:()=>Date.parse('2026-11-12T12:00:00Z'),sendJson(){},log:{warn(){}}});
+ store.custom.savePrefs({client:'c',prefs:normalisePrefs({content:{comingFromChatgpt:{hidden:true,auto:false},'unrelated/removed':{hidden:true,auto:false}}}),by:'owner',now:1});
+ const built=await svc.build({clientId:'c',month:'2026-10'});
+ assert.equal(built.report.clientPackage.state,'not-started');
+ assert.equal(built.report.nextClientPackage.state,'set');
+ assert.equal(built.report.nextClientPackage.effective.scope,'maps-only');
+ assert.doesNotMatch(built.html,/Fix website speed/);
+ assert.ok(built.html.includes('Google Business Profile post'));
+ assert.deepEqual(store.custom.prefs('c').prefs.content.comingFromChatgpt,{hidden:true,auto:false});
+ assert.ok(!built.report.readiness.exceptions.some(e=>e.message.includes('comingFromChatgpt')));
+ const layout=await svc.layoutRead({clientId:'c',month:'2026-10'});
+ assert.ok(!layout.warnings.some(w=>w.includes('comingFromChatgpt')));
+ assert.ok(layout.warnings.some(w=>w.includes('unrelated/removed')));
+ assert.doesNotMatch(JSON.stringify(layout.cards.effective.priorities),/website speed/i);
+ assert.match(JSON.stringify(layout.cards.effective.priorities),/Google Business Profile post/i);
+} finally {store.close();}
+console.log('report_package_service_check: October scope stays unset and November maps-only priorities reach build and editor');

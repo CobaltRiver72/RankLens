@@ -18,6 +18,7 @@ export interface GroupWork {
   subjectKind?: string;
   subjectValue?: string;
   doneOn?: string;
+  doneMonth?: string;
   observed?: string;
   clientLine?: string;
   doneBy?: string;
@@ -36,7 +37,7 @@ export const WORK_GROUPS: { key: string; label: string; side: WorkSide; kinds: s
   { key: "pages", side: "site", label: "Pages cleaned up", kinds: ["redirect", "canonical", "indexing", "sitemap"] },
   { key: "improvements", side: "site", label: "Page improvements", kinds: ["copy", "headings", "title-meta", "schema", "schema-sameas", "images", "faq", "new-page", "service-page", "location-page", "blog", "entity", "homepage-fixes", "nap", "socials", "speed"] },
   { key: "internal", side: "site", label: "Internal links", kinds: ["internal-links"] },
-  { key: "links", side: "off", label: "Links and articles", kinds: ["outreach", "citation", "guest-post", "link-purchase", "force-index", "citations-campaign"] },
+  { key: "links", side: "off", label: "Links and articles", kinds: ["outreach", "citation", "guest-post", "link-purchase", "force-index", "citations-campaign", "cloud-links"] },
   { key: "press", side: "off", label: "Press", kinds: ["pr"] },
   { key: "gbp", side: "off", label: "Google Business Profile", kinds: ["gmb-categories", "gmb-services", "gmb-post", "gmb-photos", "gmb-reviews", "gmb-hours"] },
 ];
@@ -47,12 +48,14 @@ export const groupOf = (kind: string): { key: string; label: string; side: WorkS
 export interface WorkLine {
   /** The work item's id, so the owner can edit the line it came from. */
   id: string;
+  kind?: string;
   line: string;
   doneOn: string;
   /** "Title: old → new" kept with the item: from the proof, or the owner's own note. */
   beforeAfter?: string;
   /** Marked done because RankLens (or LinkMap) saw it, not because someone ticked it. */
   proven: boolean;
+  proof?: GroupWork["proof"];
 }
 export interface WorkGroup {
   key: string;
@@ -73,13 +76,13 @@ export function buildWorkGroups(done: readonly GroupWork[]): WorkGroup[] {
     .map((g) => ({
       ...g,
       items: done
-        .filter((w) => groupOf(w.kind).key === g.key && w.doneOn)
-        .sort((a, b) => (a.doneOn as string).localeCompare(b.doneOn as string))
+        .filter((w) => groupOf(w.kind).key === g.key && (w.doneOn || w.doneMonth))
+        .sort((a, b) => (a.doneOn || a.doneMonth || "").localeCompare(b.doneOn || b.doneMonth || ""))
         .map((w): WorkLine => {
           // A redirect or a placed link keeps page addresses in its proof: the client line already says it in words, so the addresses are left off the page.
           const wordsOnly = w.proof?.source === "redirect" || w.proof?.source === "placement";
           const ba = !wordsOnly && (w.proof?.before || w.proof?.after) ? `${w.proof?.before ? `${w.proof.before} → ` : ""}${w.proof?.after ?? ""}` : "";
-          return { id: w.id, line: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), doneOn: w.doneOn as string, ...(ba ? { beforeAfter: ba } : {}), proven: w.doneBy === "evidence" };
+          return { id: w.id, kind: w.kind, line: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), doneOn: (w.doneOn || w.doneMonth) as string, ...(ba ? { beforeAfter: ba } : {}), proven: w.doneBy === "evidence", ...(w.proof?{proof:w.proof}:{}) };
         }),
     }))
     .filter((g) => g.items.length);

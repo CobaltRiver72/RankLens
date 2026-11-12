@@ -75,7 +75,7 @@ const lp = (id: string, o: Record<string, unknown> = {}) => ({ id, projectId: "c
       work: [cat, photos, svc, post],
       gbp: {
         replies: [],
-        events: [ev("e1", "gbp_category", "2026-10-01", { added: ["Paint protection"] }), ev("e2", "gbp_photos", "2026-10-02", { from: 12, to: 31 }), ev("e3", "gbp_post", "2026-10-01", {}), ev("e4", "gbp_category", "2026-10-01", { added: ["Rival's"] }, false)],
+        events: [ev("e1", "gbp_category", "2026-10-01", { added: ["Paint protection"], agencyOwned:true, actor:"recorded operator",actionId:"g1" }), ev("e2", "gbp_photos", "2026-10-02", { from: 12, to: 31 }), ev("e3", "gbp_post", "2026-10-01", {}), ev("e4", "gbp_category", "2026-10-01", { added: ["Rival's"] }, false)],
       },
     }),
   );
@@ -88,7 +88,7 @@ const lp = (id: string, o: Record<string, unknown> = {}) => ({ id, projectId: "c
   assert.equal(by("g2")?.status, "planned", "a photo count going up is not proof of done");
   assert.equal(by("g2")?.doneBy, undefined);
   assert.equal(by("g2")?.clientLine, undefined, "no client line is claimed");
-  assert.match(by("g2")?.notes ?? "", /^RankLens saw on 2026-10-02: s e2 It can't tell who made that change/);
+  assert.match(by("g2")?.notes ?? "", /^RankLens saw on 2026-10-02: s e2 It cannot establish agency ownership/);
   const again = reconcileEvidence(base({ work: apply([cat, photos, svc, post], r.puts), gbp: { replies: [], events: [ev("e2", "gbp_photos", "2026-10-02", { from: 12, to: 31 })] } }));
   assert.equal(again.puts.find((p) => p.id === "g2"), undefined, "the note is added once");
   const hoursItem = item("g5", "gmb-hours", { createdAt: Date.parse("2026-09-20T00:00:00Z"), notes: "owner's own note" });
@@ -101,18 +101,10 @@ const lp = (id: string, o: Record<string, unknown> = {}) => ({ id, projectId: "c
   assert.equal(by("g4"), undefined, "an event from before the item was made is not its proof");
   // a competitor's change (you: false) is nobody's evidence
   assert.equal(reconcileEvidence(base({ work: [cat], gbp: { replies: [], events: [ev("e9", "gbp_category", "2026-10-01", { added: ["x"] }, false)] } })).puts.length, 0);
-  // owner replies: one item a month, updated as the count grows, only recent months
+  // Public owner replies do not establish agency ownership. They require explicit recorded completion evidence.
   const rep = (day: string) => Date.parse(`${day}T09:00:00Z`);
-  const a = reconcileEvidence(base({ gbp: { events: [], replies: [rep("2026-10-01"), rep("2026-10-03"), rep("2026-08-02"), rep("2026-03-01")] } }));
-  assert.deepEqual(a.puts.map((p) => p.dedupeKey).sort(), ["ev:replies:2026-08", "ev:replies:2026-10"], "March is too old");
-  const oct = a.puts.find((p) => p.dedupeKey === "ev:replies:2026-10")!;
-  assert.equal(oct.clientLine, "Replied to 2 customer reviews on Google in October.");
-  assert.equal(oct.doneOn, "2026-10-03");
-  const b = reconcileEvidence(base({ work: apply([], a.puts), gbp: { events: [], replies: [rep("2026-10-01"), rep("2026-10-03"), rep("2026-10-06"), rep("2026-08-02")] } }));
-  assert.equal(b.puts.length, 1, "only October changed");
-  assert.equal(b.puts[0].clientLine, "Replied to 3 customer reviews on Google in October.");
-  assert.equal(reconcileEvidence(base({ work: apply(apply([], a.puts), b.puts), gbp: { events: [], replies: [rep("2026-10-01"), rep("2026-10-03"), rep("2026-10-06"), rep("2026-08-02")] } })).puts.length, 0, "idempotent");
-  ok("GBP: a category change or post is done on the day the change log saw it (before → after kept); a competitor's change, an older event or an untracked kind is nothing; replies are one item a month, updated as they grow");
+  assert.equal(reconcileEvidence(base({gbp:{events:[],replies:[rep("2026-10-01"),rep("2026-10-03")]}})).puts.length,0);
+  ok("GBP: a recorded agency category action has dated proof; public changes remain observations; public owner replies do not become agency work");
 }
 
 // --- a redirect RankLens tested --------------------------------------------------------------------------------------
@@ -159,7 +151,7 @@ const lp = (id: string, o: Record<string, unknown> = {}) => ({ id, projectId: "c
 {
   const gbp = { replies: [Date.parse("2026-10-01T00:00:00Z")], events: [] };
   const r = reconcileEvidence(base({ linkPlan: [lp("l1", { status: "verified", liveAt: "2026-10-03" })], gbp, work: [item("x", "pr")] }));
-  assert.ok(r.puts.length >= 2);
+  assert.ok(r.puts.length >= 1);
   for (const p of r.puts) {
     if (p.status === "done") assert.ok(p.doneBy === "evidence" && p.proof && p.proof.at === p.doneOn, `${p.id} has its proof and its day`);
   }

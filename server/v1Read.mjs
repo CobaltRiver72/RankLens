@@ -1,3 +1,5 @@
+import { PUBLICATION_STATE_VERSION, publicationStateOfRow, publicationStatusLabel } from "../src/lib/pr/syndicationRows.ts";
+import { eligibleLatest } from "./eligibleLatest.mjs";
 // ---------------------------------------------------------------------------
 // The read API (docs/LINKMAP-API-CONTRACT.md §3 and §7): everything LinkMap needs to read, scope `read`.
 //
@@ -245,6 +247,8 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
         domain: projectDomain(p) ?? null,
         ...(p.gscProperty ? { gscProperty: p.gscProperty } : {}),
         ...(p.homePoint ? { homePoint: homePointOut(p.homePoint) } : {}),
+        // Where the client's own-city and "near me" Google checks are made from (a field added 2026-11-03; absent = the city name).
+        checkLocation: { mode: p.checkLocation?.mode ?? "city", nearMe: p.checkLocation?.nearMe ?? "pin", ...(p.checkLocation?.zip ? { zip: p.checkLocation.zip } : {}) },
         schedules: {
           rank: p.rankSchedule?.cadence ?? "off",
           maps: !!p.mapsSchedule?.on,
@@ -299,8 +303,8 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
     const p = await projectOf(params[0]);
     const t = await tablesOf(["trackedKeyword"]);
     const own = projectDomain(p);
-    const org = store ? store.latest(p.id, { items: 100 }) : [];
-    const maps = store ? store.latest(p.id, { items: 100, kind: "maps" }) : [];
+    const org = store ? eligibleLatest(store, p, (await tablesOf(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === p.id), { items: 100 }) : [];
+    const maps = store ? eligibleLatest(store, p, (await tablesOf(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === p.id), { items: 100, kind: "maps" }) : [];
     const pick = (list, q) => list.filter((c) => c.keyword === rosterKey(q)).sort((a, b) => b.checkedAt - a.checkedAt)[0] ?? null;
     const rows = forClient(t.trackedKeyword, p)
       .filter((k) => k.status === "active")
@@ -474,11 +478,11 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
           facts: r.factCheck ? { result: r.factCheck.result, checkedAt: iso(r.factCheck.checkedAt), items: r.factCheck.facts.map((f) => ({ fact: f.fact, pass: f.pass, evidenceUrl: f.evidenceUrl ?? null })) } : null,
           syndication: synd
             .filter((s) => s.prReleaseId === r.id)
-            .map((s) => ({ url: s.url, domain: s.domain, statusCode: s.statusCode ?? null, linkPresent: s.linkPresent ?? null, rel: s.rel ?? null, anchor: s.anchor ?? null, target: s.target ?? null, verifiable: s.verifiable ?? null, networkGroup: s.networkGroup ?? null, indexed: s.indexed?.status ?? null, lostAt: iso(s.lostAt) })),
+            .map((s) => ({ url: s.url, domain: s.domain, publicationState: publicationStateOfRow(s).state, checkerState: publicationStateOfRow(s).checkerState, publicationLabel: publicationStatusLabel(publicationStateOfRow(s)), controlStatusCode: s.controlTest?.statusCode ?? null, lastReadableStatusCode: s.statusCode ?? null, liveReason: publicationStateOfRow(s).liveReason ?? null, statusCode: s.lastCheckerAttempt ? s.lastCheckerAttempt.statusCode : s.statusCode ?? null, linkPresent: s.linkPresent ?? null, rel: s.rel ?? null, anchor: s.anchor ?? null, target: s.target ?? null, verifiable: s.verifiable ?? null, networkGroup: s.networkGroup ?? null, indexed: s.indexed?.status ?? null, lostAt: iso(s.lostAt) })),
         };
       });
     const pg = pageOf(rows, url);
-    sendJson(res, 200, { ...envelope(p), items: pg.items, nextCursor: pg.nextCursor });
+    sendJson(res, 200, { ...envelope(p), publicationStateVersion: PUBLICATION_STATE_VERSION, items: pg.items, nextCursor: pg.nextCursor });
   });
 
   // --- /serp -------------------------------------------------------------------------------------
@@ -648,8 +652,8 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
   route(/^\/api\/v1\/clients\/([^/]+)\/competitors$/, async ({ res, params }) => {
     const p = await projectOf(params[0]);
     if (!store) throw fail(503, "market-store-unavailable", "The market store isn't available on this server.");
-    const org = store.latest(p.id, { items: 100 });
-    const maps = store.latest(p.id, { items: 100, kind: "maps" });
+    const org = eligibleLatest(store, p, (await tablesOf(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === p.id), { items: 100 });
+    const maps = eligibleLatest(store, p, (await tablesOf(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === p.id), { items: 100, kind: "maps" });
     const view = buildCompetitorView({ organic: org, maps, ownDomain: projectDomain(p), ownNames: [p.name] });
     const linkByDomain = new Map(store.competitorSummaries(p.id).map((s) => [s.competitor, s]));
     const shape = (r) => {

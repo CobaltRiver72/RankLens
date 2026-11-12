@@ -99,6 +99,27 @@ function organicItems(task) {
 }
 
 /**
+ * The spot and radius Google was really given, read out of DataForSEO's `check_url` (its `uule` carries a point and a radius in metres), or null
+ * (a check_url that names a place instead, or none). This is the one place DataForSEO shows where it ran a coordinate or a city check:
+ * the `location_code` it echoes on a coordinate task is the country (2840).
+ */
+export function uulePoint(checkUrl) {
+  try {
+    const raw = new URL(String(checkUrl)).searchParams.get("uule");
+    const m = raw && /^[a-z]\+(.+)$/i.exec(raw.replace(/ /g, "+"));
+    if (!m) return null;
+    const text = Buffer.from(m[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+    const lat = /latitude_e7:\s*(-?\d+)/.exec(text);
+    const lng = /longitude_e7:\s*(-?\d+)/.exec(text);
+    const rad = /radius:\s*(\d+)/.exec(text);
+    if (!lat || !lng) return null;
+    return { lat: Number(lat[1]) / 1e7, lng: Number(lng[1]) / 1e7, ...(rad ? { radiusM: Number(rad[1]) } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * What a task says about how it was run (the proof, kept with every check): where DataForSEO says it ran it, the
  * Google URL with the same settings to open and compare, how many results Google reported, and what was asked, as
  * the task `data` echoes it. Read defensively: every field may be missing (a sandbox answer, an old task).
@@ -120,6 +141,8 @@ export function taskProof(task) {
     locationCode: typeof r0.location_code === "number" ? r0.location_code : undefined,
     languageCode: typeof r0.language_code === "string" ? r0.language_code : undefined,
     seDomain: typeof r0.se_domain === "string" ? r0.se_domain : undefined,
+    // The spot and radius Google was given (from check_url): what the check really ran from.
+    point: typeof r0.check_url === "string" ? (uulePoint(r0.check_url) ?? undefined) : undefined,
   });
   return clean({
     checkUrl: typeof r0.check_url === "string" ? r0.check_url : undefined,
@@ -610,6 +633,9 @@ function askedOf(item, payload) {
     ...(payload.location_code != null ? { locationCode: payload.location_code } : {}),
     ...(payload.location_name ? { locationName: payload.location_name } : {}),
     ...(payload.search_places === false ? { searchPlaces: false } : {}),
+    // A ZIP check: which ZIP, the name it was sent by when the list gave a code, and whether the list lacked it and the city was asked instead.
+    ...(item.zip ? { zip: String(item.zip), ...(!payload.location_name && item.locationName ? { locationName: item.locationName } : {}) } : {}),
+    ...(item.placeFallback ? { placeFallback: true } : {}),
   };
 }
 

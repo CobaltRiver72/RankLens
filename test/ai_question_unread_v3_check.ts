@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {aiReportPart} from '../src/lib/ai/report.ts';
+import {buildReport,renderReportHtml} from '../src/lib/report/monthly.ts';
+const at=Date.parse('2026-10-30T12:00:00Z');
+const attempts=['error','unread','no-answer','queued','posted'].map((status,i)=>({id:String(i),promptId:'p',promptText:'Who fits truck accessories?',promptKind:'best',platform:'chatgpt' as const,sample:i,at,cycleAt:at,kind:'cycle' as const,status,mentioned:false,cited:false,citedUrls:[],rank:null,competitors:[],sources:[]}));
+const ai=aiReportPart(attempts,[{id:'p',text:'Who fits truck accessories?'}],{month:'2026-10'})!;
+assert.equal(ai.runs,0);assert.equal(ai.unread,5);assert.equal(ai.platforms.length,0);assert.equal(ai.unavailableCounts?.['no-answer'],1);
+const report=buildReport({client:{id:'c',name:'Client'},month:'2026-10',today:'2026-11-06',gsc:null,work:[],links:[],prReleases:[],syndication:[],issues:[],ai});
+assert.equal(report.ai?.unread,5);
+const html=renderReportHtml(report).replace(/<[^>]+>/g,' ');
+assert.match(html,/Stored attempts without a readable answer: 5/);assert.doesNotMatch(html,/0 of 0|named Client in 0/);
+console.log('Question AI all-unread month: actual attempt statuses visible, no fabricated mention denominator or zero-result claim PASS');

@@ -1,3 +1,5 @@
+import {usePackageLinkBudget} from '@/lib/packages/client';
+import {PackageBudgetMessage} from '@/views/client/Package';
 // ---------------------------------------------------------------------------
 // The Plan a link form: one form, used by Link Plan (its Plan a link button) and by the Link Marketplace (Plan a link on a vendor, which
 // starts it on that vendor's domain and price). It adds a planned link for one client and month: nothing is ordered and nothing is spent.
@@ -101,6 +103,7 @@ export function PlanLinkForm({
   const tracking = useTrackingLock(projectId);
   const optionLabel = pre?.options.find((o) => o.key === priceKey)?.label;
   const priceNum = price ? Number(price) : undefined;
+  const packageCheck=usePackageLinkBudget(projectId,month,{id:'__new-package-preview__',projectId,month,status:'planned',price:priceNum,currency});
 
   const body = (
     <>
@@ -170,7 +173,7 @@ export function PlanLinkForm({
         <Field label="Currency" help="A 3-letter code, like USD.">
           <Input value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
         </Field>
-        <BudgetLine projectId={projectId} month={month} price={priceNum} currency={currency} />
+        {packageCheck.budget?.monthlyBudget==null&&<BudgetLine projectId={projectId} month={month} price={priceNum} currency={currency} />}<PackageBudgetMessage check={packageCheck}/>
       </div>
       {err && <Note tone="bad">{err}</Note>}
       <TrackingBanner projectId={projectId} what="A link can't be planned until then." />
@@ -180,7 +183,7 @@ export function PlanLinkForm({
           Cancel
         </Button>
         <Button
-          disabled={saving || tracking.locked || !target.trim() || !/^[A-Z]{3}$/.test(currency)}
+          disabled={saving || tracking.locked || packageCheck.pending || !!packageCheck.error || !!packageCheck.budget?.hardBlocked || !target.trim() || !/^[A-Z]{3}$/.test(currency)}
           onClick={async () => {
             setSaving(true);
             setErr(null);

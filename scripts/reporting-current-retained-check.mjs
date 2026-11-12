@@ -1,0 +1,33 @@
+// Current owner repair is a second fixture; never replace the earlier automatic regression evidence.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import {editsOf} from '../src/lib/report/custom.ts';
+const dir=path.resolve(process.argv[2]||'client-data/reporting-v3-preview/current-407-retained');
+const current=JSON.parse(await fs.readFile('/private/tmp/ranklens-reporting-v3/current-407-capture.json','utf8'));
+const reference=JSON.parse(await fs.readFile('/Users/kalrajvirk/Claude/Projects/SEO-Main/Clients/407 Sunset Customs/audits/2026-11-06-report-content-update.json','utf8'));
+const file=path.join(dir,'407-Sunset-Customs-2026-10-retained.json');
+const after=JSON.parse(await fs.readFile(file,'utf8'));
+const html=await fs.readFile(file.replace(/\.json$/,'.html'),'utf8');
+const project=current.tables.project.find(p=>p.name==='407 Sunset Customs');
+const original=current.tables.workItem.filter(w=>w.projectId===project.id);
+const checks=[];function check(id,label,fn){try{fn();checks.push({id,label,pass:true});}catch(e){checks.push({id,label,pass:false,error:e.message});}}
+check('C01','Fresh capture is build24 draft',()=>{assert.equal(current.row.builds,24);assert.equal(current.row.status,'draft');});
+check('C02','Captured effective edits match final SEO-Main handoff',()=>assert.deepEqual(editsOf(current.layout.draftEdits),editsOf(reference.finalDraftEdits)));
+check('C03','Every effective draft edit is preserved verbatim',()=>assert.deepEqual(editsOf(after.layout.draftEdits),editsOf(reference.finalDraftEdits)));
+check('C04','Temporary block text, ids, order and on/off state preserved',()=>assert.deepEqual(after.layout.draftEdits.blocks,editsOf(reference.finalDraftEdits).blocks));
+check('C05','Valid GSC/lead glossary overrides preserved',()=>assert.deepEqual(after.layout.draftEdits.glossary,reference.finalDraftEdits.glossary));
+check('C06','Client categories and identity remain unchanged',()=>assert.deepEqual(after.projectRecord.business,project.business));
+check('C07','Every preexisting work record remains byte-for-byte unchanged',()=>{for(const w of original)assert.deepEqual(after.workRecords.find(x=>x.id===w.id),w);});
+const suffixes=['gbp-details','weekly-gbp-posts','tint-law-faq'];
+check('C08','All three November owner tasks are reused as the next priorities',()=>{const expected=suffixes.map(s=>original.find(w=>w.dedupeKey?.endsWith(s)));assert.ok(expected.every(Boolean));assert.deepEqual(new Set(after.report.next.items.slice(0,3).map(w=>w.id)),new Set(expected.map(w=>w.id)));});
+check('C09','No duplicate tint-page, listing or posting task created',()=>{const added=after.workRecords.filter(w=>!original.some(o=>o.id===w.id));assert.equal(added.filter(w=>['gmb-post','gmb-services','gmb-categories','faq','copy','service-page'].includes(w.kind)&&['planned','doing'].includes(w.status)).length,0);});
+check('C10','November20 due date preserved without changing status',()=>{const before=original.find(w=>w.dedupeKey?.endsWith('tint-law-faq')),task=after.workRecords.find(w=>w.id===before.id);assert.equal(task.dueOn,'2026-11-20');assert.equal(task.status,'planned');});
+check('C11','Collected profiles and baseline review render with actual October dates',()=>{assert.ok(html.includes('existing business profile links'));assert.ok(html.includes('starting results'));assert.ok(html.includes('Oct 28, 2026'));assert.ok(html.includes('Oct 31, 2026'));});
+check('C12','No suppressed pre-start review reply enters eligible completed work',()=>assert.ok(!after.report.workGroups.flatMap(g=>g.items).some(w=>w.id.includes('replies|2026-10'))));
+check('C13','November3 submission and missing native actions remain explicit',()=>{assert.ok(html.includes('Nov 3, 2026')||html.includes('November 3'));assert.ok(/call-button|call clicks/i.test(html));assert.ok(/not available|unavailable|not connected|could not be read/i.test(html));});
+check('C14','Native keyword counts stay12/54 with18readable searches',()=>{assert.deepEqual(after.report.aiKeywords.named,{hits:12,of:54});assert.equal(after.report.aiKeywords.coverage.readableSearches,18);});
+check('C15','Actual October Copilot no-answer attempts stay visible outside denominators',()=>assert.equal(after.report.aiKeywords.unavailableCounts.noAnswer,18));
+check('C16','Native keyword source dates and platform samples are retained',()=>{assert.ok(after.report.aiKeywords.rows.some(r=>r.platforms?.length));for(const r of after.report.aiKeywords.rows)for(const platform of r.platforms??[]){assert.ok(platform.firstAt<=platform.lastAt);assert.ok(platform.lastAt<Date.parse('2026-11-01T00:00:00Z'));}});
+const result={localOnly:true,readOnlyRemote:true,currentSourceBuild:24,checks,pass:checks.filter(c=>c.pass).length,fail:checks.filter(c=>!c.pass).length,artifact:file};
+await fs.writeFile(path.join(dir,'current-retained-assertions.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));if(result.fail)process.exitCode=1;

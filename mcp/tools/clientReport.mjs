@@ -1,3 +1,10 @@
+const firstLookSoft=async f=>{try{return await f();}catch{return null;}};
+import {seoReport} from '../../src/lib/report/sharedUpdates.ts';
+import { analyticsSourceState } from "../../src/lib/report/health.ts";
+import { buildSetupInventory } from "../../src/lib/report/setup.ts";
+import { identityClassifier, IDENTITY_VERSION } from "../../src/lib/identity/classifier.ts";
+import { reportSources, reportMetricAllowed } from "../../src/lib/report/sources.ts";
+import { settingsOf, reportDevices } from "../../src/lib/report/settings.ts";
 // The monthly client report (roadmap §3.6; src/lib/report/monthly.ts, docs/REPORTS-PLAN.md).
 // The SERVER builds every client's report by itself on the 4th of each month, as a DRAFT the owner reviews and approves
 // (server/reportService.mjs). These tools read what is stored; they no longer compose anything, and they never approve:
@@ -12,24 +19,22 @@ import path from "node:path";
 import { z } from "zod";
 import { authedFetch } from "../vaultSource.mjs";
 import { isoDay } from "../../src/lib/placement/results.ts";
-import { measurable } from "../../src/lib/work/results.ts";
 import { gatherReport } from "../../src/lib/report/gather.ts";
 import { buildAuthorityPart } from "../../src/lib/report/authority.ts";
-import { pickForResults } from "../../src/lib/report/workGroups.ts";
 import { readLocalInput } from "../../src/lib/report/local.ts";
 import { withTiers } from "../../src/lib/report/rankings.ts";
-import { buildGbpPart } from "../../src/lib/report/gbpPart.ts";
+import { buildGbpPart, profileTaggingInstruction } from "../../src/lib/report/gbpPart.ts";
 import { buildMarketShare } from "../../src/lib/report/marketShare.ts";
 import { gbpxRead } from "./gbpExtras.mjs";
 import { kpiResults } from "./reportKpi.mjs";
 import { fileLink } from "../filesSource.mjs";
+import { inlineReportImage } from "../reportImage.mjs";
 import { market } from "./competitors.mjs";
-import { buildReport, isReportableWork, prevMonth } from "../../src/lib/report/monthly.ts";
+import { buildReport, prevMonth } from "../../src/lib/report/monthly.ts";
 import { withoutAssets } from "../../src/lib/report/brand/skin.ts";
 import { usableRange } from "../../src/lib/gsc/coverage.ts";
 import { gsc, gscClientForProject, makeEnricher, excluderFor, excludedQueriesFor, summaryWithoutExcluded } from "../gscSource.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, resolveProjects } from "../toolkit.mjs";
-import { computeWorkResults } from "./workResults.mjs";
 import { issueAfterForMonth, readIssueEvents } from "./issues.mjs";
 import { startedDay } from "../../src/lib/report/startDate.ts";
 
@@ -37,9 +42,7 @@ const MONTH = z.string().regex(/^\d{4}-\d{2}$/, "yyyy-mm").refine((s) => Number(
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "client";
 const lastMonth = () => prevMonth(isoDay(Date.now()).slice(0, 7));
 /** Most finished items given an early "did it work?" read per report (each is a series read). */
-const RESULTS_CAP = 10;
 
-const MAX_INLINE_PICTURE = 2 * 1024 * 1024;
 
 /**
  * The map grid, Business Profile, AI answers and Google pictures the server holds for one client (whichever exist). The pictures are
@@ -61,15 +64,9 @@ async function localFor(p, month, tracked = [], selection = null) {
   local.shots = (
     await Promise.all(
       (local.shots ?? []).slice(0, 6).map(async (s) => {
-        try {
-          const res = await fetch((await fileLink(s.sha256)).url);
-          const type = res.headers.get("content-type") || "image/png";
-          const bytes = Buffer.from(await res.arrayBuffer());
-          if (!res.ok || !/^image\//.test(type) || bytes.length > MAX_INLINE_PICTURE) return null;
-          return { ...s, dataUri: `data:${type};base64,${bytes.toString("base64")}` };
-        } catch {
-          return null;
-        }
+        const image=await inlineReportImage(s,{linkFor:fileLink});
+        if(image.reason)(local.notes??=[]).push(`Google result picture for "${s.keyword}": ${image.reason} The stored search measurements are retained.`);
+        return image.shot;
       }),
     )
   ).filter(Boolean);
@@ -102,19 +99,31 @@ async function gbpFor(p, month, enc = encodeURIComponent) {
   }
   const cid = race?.you?.cid;
   const history = cid ? (await soft(() => market(`gbp/history?client=${id}&cid=${enc(cid)}`)))?.snapshots ?? null : null;
-  return buildGbpPart({ race, posts, checklist, spam, profile, history }, month);
+  const performance = await soft(async()=>{const res=await authedFetch(`/api/reports/gbp-performance?client=${id}&month=${enc(month)}`);const body=await res.json();return res.ok&&body.ok?body.part:null;}) ?? {version:"2026-11-06-gbp-performance-v1",month,period:{start:`${month}-01`,end:new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).toISOString().slice(0,10)},state:"unread",reason:"Native profile performance could not be read. An authorized Google account/location mapping, business.manage permission and Google Business Profile API approval are required for API activation; a dated native export can be imported instead.",metrics:{},discovery:[]};
+  const instruction=profileTaggingInstruction(p);
+  const attribution={state:profile?.connected ? profile.taggedVisitsSeen ? "measured" : "not-checked-in-period" : p.ga4?.propertyId ? "unread" : "disconnected",reason:profile?.connected ? profile.taggedVisitsSeen ? "Website sessions and recorded lead events attributed to the profile link." : "No tagged profile sessions were observed. This does not prove there was no profile traffic." : p.ga4?.propertyId ? "Analytics is configured, but profile-link attribution could not be read for this period." : "Google Analytics is not connected for profile-link attribution.",linkToUse:instruction.url,period:profile?.range,timeZone:profile?.timeZone,leadEvents:profile?.leadEvents};
+  return buildGbpPart({ race, posts, checklist, spam, profile, history, performance, attribution }, month);
 }
 
 /** One client's report from the tables already read. */
 export async function reportFor(p, { month, today, preparedBy, tables, withResults, share = null, hidden = [], selection = {}, kpis = [], shareAt = null }) {
-  const gscClient = await gscClientForProject(p.id);
+  let reportSettings = p.reportSettings;
+  if (!reportSettings) {
+    const body = await soft(async () => (await authedFetch(`/api/reports/settings?client=${encodeURIComponent(p.id)}`)).json());
+    reportSettings = body?.settings;
+  }
+  const settings = settingsOf({ settings: reportSettings });
+  const sources = settings.sources;
+  selection = { ...selection, rankings: { ...selection.rankings, devices: reportDevices(settings) } };
+  hidden = [...new Set([...hidden, "authority", ...(!sources.ranks ? ["rankings", "marketChanges", "googleShots"] : []), ...(!sources.searchConsole ? ["search"] : []), ...(!sources.mapGrid ? ["mapGrid"] : []), ...(!sources.businessProfile ? ["gbp", "gbpTable"] : []), ...(!sources.aiAnswers ? ["ai"] : []), ...(!sources.analytics ? ["analytics"] : [])])];
+  const gscClient = sources.searchConsole ? await gscClientForProject(p.id) : null;
   let readers = null;
   let gscNote;
   // Numbers only inside the stored, synced, settled history (lib/gsc/coverage.ts).
   const range = usableRange(gscClient, today);
   if (gscClient) {
     const ex = excluderFor(gscClient);
-    const enrich = await makeEnricher(gscClient);
+    const classify = identityClassifier({...p,brandTerms:p.brandTerms??gscClient.rules?.brandTerms});
     readers = {
       // Excluded pages leave the totals too (audit #11), not only the lists.
       summary: async (s, e) => (await summaryWithoutExcluded(gscClient, s, e)).summary ?? {},
@@ -122,30 +131,23 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
       queries: async (s, e) => {
         // A keyword whose every ranking page is excluded is hidden, as in the app (lib/gsc/clientSearchData.ts).
         const hidden = await excludedQueriesFor(gscClient, s, e);
-        return ((await gsc.queries(gscClient, s, e, { limit: 1000 })).rows || []).filter((r) => !hidden.has(r.query)).map((r) => ({ query: r.query, clicks: r.clicks, impressions: r.impressions, position: r.position, branded: !!enrich(r).branded }));
+        return ((await gsc.queries(gscClient, s, e, { limit: 1000 })).rows || []).filter((r) => !hidden.has(r.query)).map((r) => ({ query: r.query, clicks: r.clicks, impressions: r.impressions, position: r.position, branded: classify(r.query)==="brand", brandClass:classify(r.query) }));
       },
     };
   } else {
     gscNote = "This client isn't connected to Search Console (the user connects it on Imports), so the report has no traffic numbers.";
   }
-  // "Did it work?" for the month's finished items: a few, read once each.
+  // The monthly report's rank outcomes use the same device as its rankings and market share.
   let workNotes;
-  if (gscClient && withResults && range.ok) {
-    const all = (tables.workItem || []).filter((w) => w.projectId === p.id);
-    const monthEnd = `${month}-${String(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate()).padStart(2, "0")}`;
-    const picked = pickForResults(all, monthEnd, month, RESULTS_CAP, (w) => measurable(w).ok && isReportableWork(w));
-    if (picked.length) {
-      const { raw } = await computeWorkResults({ client: gscClient, picked, tables, all, today });
-      workNotes = Object.fromEntries(raw.map((r) => [r.itemId, { verdict: r.verdict, note: r.note }]));
-    }
-  }
   const local = await localFor(p, month, tables.trackedKeyword || [], selection.mapGrid ?? null);
   // The tracked keywords at the start of the month against the end, and notable changes in Google's results (the market store; nothing when it isn't there).
-  let rankings = null;
+  let rankings = null, firstLook = null;
   let marketChanges = [];
   try {
     const d = await market(`report-data?client=${encodeURIComponent(p.id)}&month=${encodeURIComponent(month)}${selection.rankings ? `&sel=${encodeURIComponent(JSON.stringify(selection.rankings))}` : ""}`);
     rankings = d?.rankings ?? null;
+    if(sources.ranks && seoReport(p))firstLook=d?.firstLook??null;
+    workNotes = sources.ranks && withResults ? d?.workRankNotes ?? undefined : undefined;
     marketChanges = d?.market ?? [];
   } catch {
     /* no market store: no rankings section */
@@ -203,7 +205,9 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   // Visits and leads from Google (Google Analytics): the month and the month before, only for a client that has it connected.
   let analytics;
   let analyticsNote;
-  if (p.ga4?.propertyId) {
+  let analyticsSnapshot=null;
+  let analyticsError;
+  if (sources.analytics && p.ga4?.propertyId) {
     const read = async (m) => {
       const res = await authedFetch(`/api/ga4/screens/snapshot?client=${encodeURIComponent(p.id)}&kind=month&month=${encodeURIComponent(m)}`);
       const body = await res.json().catch(() => null);
@@ -212,6 +216,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
     };
     try {
       const cur = await read(month);
+      analyticsSnapshot=cur;
       if (cur.connected && cur.ga4) {
         // The month before: when Analytics does not cover it the report simply has nothing to compare with.
         const prev = await read(prevMonth(month)).catch(() => null);
@@ -219,11 +224,25 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
       } else if (cur.connected) analyticsNote = (cur.gaps ?? [])[0] ?? "Google Analytics has no visits stored for the month.";
     } catch (e) {
       analyticsNote = `Google Analytics could not be read (${String(e?.message || e).slice(0, 120)}).`;
+      analyticsError=analyticsNote;
     }
   }
   // Your share of the market: the stored snapshots of the month and the month before, handed in by the server (nothing is read or spent here).
   const marketShare = share ? buildMarketShare(share.now, share.before) : null;
-  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, marketShare, hidden, readers, gscNote, tables: { ...tables, issueEvents }, workNotes, range, ai, local, rankings, authority, market: marketChanges, issueAfter, analytics, analyticsNote, gbp, aiKeywords });
+  const dataStates={analytics:analyticsSourceState(analyticsSnapshot,{enabled:sources.analytics,configured:!!p.ga4?.propertyId,error:analyticsError})};
+  if(!analytics&&sources.analytics)analyticsNote=dataStates.analytics.reason;
+  const gatherInput=reportSources({ client: { id: p.id, name: p.name, domain: p.domain || undefined, cities:p.cities??[], knownQueryAreas:(tables.project??[]).flatMap(x=>x.cities??[]) }, month, today, preparedBy, marketShare, hidden, readers, gscNote, tables: { ...tables, issueEvents }, workNotes, range, ai, local, rankings, authority, market: marketChanges, issueAfter, analytics, analyticsNote, gbp, aiKeywords }, settings);
+  let input;
+  try{input=await gatherReport(gatherInput);}catch(e){
+    // A source read failure must not discard the client's other stored evidence.
+    const reason=`Google Search Console could not be read (${String(e?.message||e).slice(0,160)}).`;
+    input=await gatherReport({...gatherInput,readers:null,gscNote:reason});
+    dataStates.search={state:'unread',reason};
+  }
+  if(!dataStates.search)dataStates.search=!sources.searchConsole?{state:'not-applicable',reason:'Search Console is excluded by this client\'s saved report source settings.'}:input.gsc?{state:'measured',reason:`${input.gsc.period.start} to ${input.gsc.period.end}; Pacific source calendar days; all recorded devices.`}:!gscClient?{state:'disconnected',reason:input.gscNote??gscNote??'No authorized Search Console property is connected for this client.'}:{state:'insufficient-sample',reason:input.gscNote??gscNote??'Stored Search Console days do not cover the requested reporting period.'};
+  dataStates.ai=!sources.aiAnswers?{state:"not-applicable",reason:"AI question answers are excluded by saved source settings."}:ai?.runs?{state:"measured",reason:"Stored readable question answers; unread attempts are counted separately."}:ai?.unread?{state:"unread",reason:`${ai.unread} stored attempts have no readable answer in this month; none enters the mention or citation denominator.`}:{state:"not-checked-in-period",reason:"No stored question answer or attempt in this month."};
+  dataStates.gbpPerformance=!sources.businessProfile?{state:'not-applicable',reason:'Business Profile is excluded by this client\'s saved report source settings.'}:{state:gbp?.performance?.state??'unread',reason:gbp?.performance?.reason??(gbp?.performance?`${gbp.performance.period.start} to ${gbp.performance.period.end}; ${gbp.performance.timeZone??'source time zone not recorded'}`:'No native profile performance source was available.')};
+  dataStates.gbpAttribution=!sources.businessProfile?{state:'not-applicable',reason:'Business Profile is excluded by this client\'s saved report source settings.'}:{state:gbp?.visitsStatus?.state??'disconnected',reason:gbp?.visitsStatus?.reason??'Profile-link website attribution is unavailable; this does not establish zero profile traffic.'};
   // For the person reviewing the report: why a part is not in it (never printed in the page).
   const tracked = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status !== "retired").length;
   const gaps = [];
@@ -237,9 +256,16 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   if (!readers) gaps.push("Search Console is not connected for this client: no traffic numbers.");
   // Why a choice of the report was not drawn (for the reviewer, never printed).
   for (const n of local.notes ?? []) gaps.push(n);
-  const report = buildReport({ ...input, gaps, ...(startDay ? { startedOn: startDay } : {}) });
+  const report = buildReport({ ...input, dataStates, gaps, ...(startDay ? { startedOn: startDay } : {}) });
+  report.client.seo=seoReport(p);
+  if(firstLook){
+    if(sources.aiAnswers){const aiFirst=await firstLookSoft(async()=>{const res=await authedFetch(`/api/ai/first-look?client=${encodeURIComponent(p.id)}`);const body=await res.json();if(!res.ok||!body.ok)throw Error('First AI results unavailable');return body.readings??[];});firstLook.ai=(aiFirst??[]).filter(a=>new Date(a.at).toLocaleDateString('en-CA',{timeZone:'America/Los_Angeles'}).slice(0,7)>month);}
+    if(firstLook.ai.length)firstLook.firstAt=Math.min(firstLook.firstAt,...firstLook.ai.map(a=>a.at));
+    report.firstLook=firstLook;
+  }
+  report.setup=buildSetupInventory(p,tables,report,local);
   // The chart blocks: each metric read from what is stored for the two months (free).
-  if (kpis.length) report.kpis = await kpiResults(kpis, month, { p, shareAt, gscSummary: readers ? (s, e) => readers.summary(s, e).catch(() => null) : null });
+  if (kpis.length) report.kpis = await kpiResults(kpis.filter((k) => reportMetricAllowed(k.metric, settings)), month, { p, shareAt, gscSummary: readers ? (s, e) => readers.summary(s, e).catch(() => null) : null });
   return report;
 }
 
@@ -258,8 +284,7 @@ export function registerClientReportTools(server) {
     "client_report",
     {
       title: "A client's stored monthly report",
-      description:
-        "Read-only. The monthly report RankLens built for a client and month (it builds every client's by itself on the 4th as a draft): its status (draft = waiting for the owner's review, approved = locked), the headline, the report as data (Search Console traffic, Rankings (each tracked search on a computer, a phone and the Google map, a month ago and at the start of the work, with the biggest moves), the Business Profile against the top 3 (`gbp`: reviews, replies, posts, photos, checklist, visits from the profile, fake listings, rating over time), AI answers for the main searches (`aiKeywords`) and who the AI tools name, `marketShare` (\"Your share of the market\": per market the five places the client's reading, the change since last month or \"first month\", who leads each; places not measured are left out; `hidden` lists parts the owner took out of the page; `goals`: last month's goals against where the client landed and next month's goals; `custom`: the client's preferences and this draft's edits as laid on the page, with report_layout and the edit tools to change them), work completed in plain lines, did it work at 28 / 56 / 90 days, links and press, AI visibility, changes in Google's results, next month, notes on the numbers) and, with includeHtml, the printable page. Nothing is composed here: if none has been built for that month it says so (build a draft with build_client_report). Drafts are the owner's to review: do not describe a draft as final, and never send a report anywhere. Approving is the owner's click, never yours.",
+      description: "Read-only. Read a client's stored monthly draft or approved report, real data and optional HTML. Drafts use approved monthly layout v2: cover, CEO note, Part 1 overview/work/wins/honest cards/priorities, Part 2 details, final-text glossary, closing. Phone ranks and Google map badges share one table. Missing sections retain honest empty states; check-origin locations and new-review counts are not printed. Sent/published releases and live/verified links only, never sample rows. report_layout discovers all copy IDs and auto/effective wins, drops and priorities. Existing data, edits, settings, selections and owner headline are preserved. PDF downloads use headless Chrome on Letter paper. Never approve or send; only Kalraj can do that.",
       inputSchema: {
         project: PROJECT,
         month: MONTH.optional().describe("The report month (default: last month)."),
@@ -279,15 +304,15 @@ export function registerClientReportTools(server) {
     "client_reports",
     {
       title: "Every client's stored report for a month",
-      description:
-        "Read-only (apart from writing files, if you ask). One line per active client for the month: whether its report is not built yet, a draft waiting for review, or approved, with the headline of the ones built. With `outDir`, the stored pages are written as self-contained HTML files (`<client>-<yyyy-mm>[-draft].html`) to that LOCAL folder (absolute path; created if needed; existing files with the same name are replaced). Nothing is composed or sent.",
+      description: "Read-only apart from requested local exports. List active clients' monthly report states and headlines. With outDir, export self-contained stored pages as HTML by default. Optional formats:[html,pdf] exports both; pdf uses headless Chrome, Letter size, embedded fonts and approved print rules. Output rows retain file for HTML and add pdf for PDF. Draft exports use approved layout v2 with honest empty states and real sent/live publication data. No paid checks, approval, sending or email.",
       inputSchema: {
         month: MONTH.optional().describe("The report month (default: last month)."),
         projects: z.array(PROJECT).optional().describe("Only these clients (default: every client)."),
-        outDir: z.string().max(1000).optional().describe("An absolute local folder to write the HTML files into."),
+        outDir: z.string().max(1000).optional().describe("An absolute local folder for exported reports."),
+        formats:z.array(z.enum(["html","pdf"])).min(1).max(2).optional().describe("With outDir: html (default), pdf, or both. PDF uses headless Chrome, Letter size, exact print colors. Nothing is approved or sent."),
       },
     },
-    guarded(async ({ month, projects, outDir }) => {
+    guarded(async ({ month, projects, outDir, formats = ["html"] }) => {
       if (outDir && !path.isAbsolute(outDir)) throw new Error("outDir must be an absolute path.");
       const m = month ?? lastMonth();
       if (outDir) {
@@ -296,7 +321,9 @@ export function registerClientReportTools(server) {
         if (forbidden.length) throw new Error(`outDir can't be ${forbidden[0]}: pick a folder for the reports.`);
       }
       const want = projects?.length ? new Set((await resolveProjects(projects)).map((p) => p.id)) : null;
-      const list = (await api("GET", `?month=${q(m)}`)).reports.filter((r) => !want || want.has(r.client));
+      const fleet = await api("GET", `?month=${q(m)}`);
+      const list = fleet.reports.filter((r) => !want || want.has(r.client));
+      const excluded = (fleet.excluded ?? []).filter(r => !want || want.has(r.client)).map(r => ({project:{id:r.client,name:r.name}, status:r.status, reason:r.eligibility?.reason}));
       if (outDir) await fs.mkdir(outDir, { recursive: true });
       const nameCounts = new Map();
       for (const r of list) nameCounts.set(slug(r.name), (nameCounts.get(slug(r.name)) ?? 0) + 1);
@@ -307,16 +334,24 @@ export function registerClientReportTools(server) {
           continue;
         }
         const full = (await api("GET", `/one?client=${q(r.client)}&month=${q(m)}`)).report;
-        let file;
+        let file, pdf;
         if (outDir && full) {
           const sameName = (nameCounts.get(slug(r.name)) ?? 0) > 1;
           file = path.join(outDir, `${slug(r.name)}${sameName ? `-${slug(r.client)}` : ""}-${m}${full.status === "draft" ? "-draft" : ""}.html`);
-          await fs.writeFile(file, full.html, "utf8");
+          if (formats.includes("html")) await fs.writeFile(file, full.html, "utf8");
+          if (formats.includes("pdf")) {
+            const response=await authedFetch(`/api/reports/pdf?client=${q(r.client)}&month=${q(m)}`);
+            if (!response.ok) throw new Error(`PDF export failed: HTTP ${response.status}. ${(await response.json().catch(()=>({}))).message??""}`);
+            const bytes=Buffer.from(await response.arrayBuffer());
+            if(bytes.subarray(0,5).toString()!=="%PDF-")throw new Error("PDF export did not return a PDF.");
+            pdf=file.replace(/\.html$/,".pdf");await fs.writeFile(pdf,bytes);
+          }
+          if(!formats.includes("html"))file=undefined;
         }
-        rows.push({ project: { id: r.client, name: r.name }, ...(full ? stateOf(full) : { status: r.status }), headline: full?.report?.headline ?? [], ...(file ? { file } : {}) });
+        rows.push({ project: { id: r.client, name: r.name }, ...(full ? stateOf(full) : { status: r.status }), headline: full?.report?.headline ?? [], ...(file ? { file } : {}), ...(pdf ? {pdf} : {}) });
       }
       const count = (s) => rows.filter((r) => r.status === s).length;
-      return json({ month: m, clients: rows.length, notBuilt: count("none"), drafts: count("draft"), approved: count("approved"), written: outDir ? rows.filter((r) => r.file).length : 0, outDir: outDir ?? null, reports: rows, next: "Drafts are for the owner to review and approve in the Reports screen. Nothing was sent." });
+      return json({ month: m, clients: rows.length, notBuilt: count("none"), drafts: count("draft"), approved: count("approved"), written: outDir ? rows.filter((r) => r.file || r.pdf).length : 0, outDir: outDir ?? null, reports: rows, excluded, next: "Drafts are for the owner to review and approve in the Reports screen. Nothing was sent." });
     }),
   );
 
@@ -324,8 +359,7 @@ export function registerClientReportTools(server) {
     "build_client_report",
     {
       title: "Build a client's draft report now",
-      description:
-        "Builds (or rebuilds) a client's monthly report as a DRAFT, from today's numbers (it also brings the Work Log up to date with what RankLens can prove first). The server does this by itself on the 4th of each month; use this only when asked for one now. The owner's own headline edits stay on a rebuild. Refused for a report the owner has approved (approved reports are locked). Costs nothing. It does NOT approve or send anything: approving is the owner's click in the Reports screen. dryRun says what it would do.",
+      description: "Build or rebuild one monthly DRAFT using stored inputs and current saved work evidence, without paid scans, AI runs or volume pulls. Uses approved v2 layout; retains owner headline, card overrides, copy edits, notes, blocks, KPI blocks, order, hidden sections and selections. Empty sections say why. The server also builds monthly drafts on the 4th. Refuses approved reports. Does not approve, send or email; approval stays Kalraj's click.",
       inputSchema: {
         project: PROJECT,
         month: MONTH.optional().describe("The report month (default: last month)."),
@@ -338,7 +372,7 @@ export function registerClientReportTools(server) {
       const m = month ?? lastMonth();
       const { report: cur } = await api("GET", `/one?client=${q(p.id)}&month=${q(m)}`);
       if (cur?.status === "approved") throw new Error("That report is approved and locked: an approved report stays exactly as it was.");
-      if (dryRun) return json({ project: projectRef(p), month: m, dryRun: true, wouldDo: cur ? "rebuild the draft (the owner's headline edits stay)" : "build a new draft", note: "Nothing was built." });
+      if (dryRun) { const preview = await api("POST", `/build?client=${q(p.id)}&month=${q(m)}`, {dryRun:true}); return json({ project: projectRef(p), ...preview, note: "Nothing was built." }); }
       const { report: r } = await api("POST", `/build?client=${q(p.id)}&month=${q(m)}`, { preparedBy });
       return json({ project: projectRef(p), month: m, ...stateOf(r), headline: r.report?.headline ?? [], note: "A DRAFT. The owner reviews and approves it in the Reports screen; nothing was sent." });
     }),

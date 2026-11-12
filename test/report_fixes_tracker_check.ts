@@ -1,0 +1,25 @@
+import assert from "node:assert/strict";
+import { buildRankings } from "../src/lib/report/rankings.ts";
+import { renderRankingsHtml } from "../src/lib/report/rankingsHtml.ts";
+const c={keyword:"ppf kissimmee",device:"mobile",location:"Kissimmee,Florida,United States",checkedFrom:{label:"Shop pin"},checkedAt:Date.parse("2026-11-03"),items:[{type:"organic",domain:"shop.test",rankGroup:3}]};
+const r=buildRankings([c],[],{domain:"shop.test"},"2026-11")!;
+const html=renderRankingsHtml(r,"November 2026");
+assert.match(html,/DataForSEO rank tracker/);
+assert.match(html,/Device: Phone/);
+assert.doesNotMatch(html,/Checked from|Shop pin|Kissimmee,Florida|for searches made around|city or point/i);
+assert.equal(r.keywords[0].checkedFrom,"Shop pin","Stored check origin remains available for accuracy checks.");
+assert.match(html,/ppf kissimmee/);
+assert.match(html,/checked 3 Nov/);
+assert.ok(html.indexOf("DataForSEO rank tracker") < html.indexOf("<thead>"));
+assert.doesNotMatch(renderRankingsHtml(buildRankings([{...c,checkedFrom:undefined}],[],{domain:"shop.test"},"2026-11")!,"November"),/Checked from|Kissimmee,Florida|city or point/i);
+// Removing an origin must not repurpose its old copy id for a date line.
+const {reportCopy}=await import("../src/lib/report/content.ts");
+const {withId}=await import("../src/lib/report/custom.ts");
+r.datesShown=true;
+const marked=withId("rankings","where",renderRankingsHtml(r,"November 2026")).html;
+const date=reportCopy(marked).items.find(i=>i.kind==="text" && i.id.includes("/div.sub.2/") && i.auto.includes("no earlier check"));
+assert.ok(date,"The date retains its pre-removal copy id.");
+const originId=date.id.replace("/div.sub.2/","/div.sub/");
+assert.doesNotMatch(reportCopy(marked,{}, {[originId]:{text:"Checked from an old saved origin."}}).html,/old saved origin/);
+assert.match(reportCopy(marked,{}, {[date.id]:{text:"Dates for this search."}}).html,/Dates for this search/);
+console.log("report fixes: no client-facing check origins; keywords, phone label, dates, stored evidence and existing date-edit ids preserved");

@@ -1,5 +1,5 @@
 // Making a monthly report fit one client (docs/REPORTS-PLAN.md, "Customising a report"; src/lib/report/custom.ts, goals.ts; server/reportService.mjs).
-//   report_layout           READ.  The sections of a client's report with their ids (what can be moved, hidden or annotated), the client's preferences, the draft's
+//   report_layout           READ.  The fixed note (source agency/client/draft), final-text glossary, and sections of a client's report with their ids (what can be moved, hidden or annotated), the client's preferences, the draft's
 //                                  edits and blocks, the goals, a suggestion for next month's goals, a text outline and (optionally) the rendered page.
 //   set_report_preferences  WRITE. The client's preferences for EVERY month: the order of sections, which are hidden, the client's requirements as notes, the pictures.
 //   edit_report_draft       WRITE. One DRAFT: its order, sections hidden or shown again, a note under a section, custom text blocks placed after a section.
@@ -20,8 +20,17 @@ const lastMonth = () => {
   return d.toISOString().slice(0, 7);
 };
 async function api(method, pathAndQuery, body) {
-  const res = await authedFetch(`/api/reports${pathAndQuery}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  if (method === "POST" && pathAndQuery.startsWith("/edits?")) body = { ...body, includeLayout: false };
+  const editWrite = method === "POST" && pathAndQuery.startsWith("/edits?") && !body?.dryRun;
+  let res;
+  try {
+    res = await authedFetch(`/api/reports${pathAndQuery}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined }, editWrite ? {waitOn429:false, retryAuth:false} : undefined);
+  } catch (e) {
+    if (editWrite) throw new Error("The draft edit response was lost; it may have been saved. Read report_layout before trying again, especially before adding a block. " + String(e?.message || e));
+    throw e;
+  }
   const out = await res.json().catch(() => null);
+  if (editWrite && (res.status >= 500 || (res.ok && (!out || !out.before || !out.after)))) throw new Error("The draft edit response is uncertain; it may have been saved. Read report_layout before trying again, especially before adding a block.");
   if (!res.ok || out?.ok === false) {
     const e = new Error(out?.message || `Reports: HTTP ${res.status}${out?.code ? ` (${out.code})` : ""}`);
     e.code = out?.code;
@@ -30,12 +39,16 @@ async function api(method, pathAndQuery, body) {
   return out;
 }
 
+const WINS = z.array(z.object({number:z.string().min(1).max(80),title:z.string().min(1).max(400),sentence:z.string().min(1).max(400)})).max(3).nullable().optional().describe("Up to three green win cards. Measured numbers only. null reverts to auto.");
+const DROPS = z.array(z.object({title:z.string().min(1).max(400),why:z.string().min(1).max(400),whatWeDo:z.string().min(1).max(400)})).max(100).nullable().optional().describe("Amber cards: title, why, whatWeDo. Explain every visible drop; do not invent causes. null reverts to auto.");
+const PRIORITIES = z.array(z.object({text:z.string().min(1).max(400),date:z.string().min(1).max(80)})).length(3).nullable().optional().describe("Three priorities with date pills. Dates must be agreed, never invented. null reverts to auto.");
 const SECTION = z.string().min(1).max(40).describe("A section id from report_layout (for example marketShare, rankings, ai, links, next).");
 const SELECTION = z
   .record(SECTION, z.record(z.string(), z.unknown()).nullable())
   .describe(
-    "Choices per section: { sectionId: { include?, exclude?, pin?, limit?, devices?, compare?, items?, size?, text? } }. include/exclude/pin: lists of the section's items (keywords, platform names, work item ids, link keys); limit: how many; devices: [desktop|mobile] (rankings); compare: { vs: previous-month|start|year-ago } or { before: yyyy-mm-dd, after: yyyy-mm-dd } (rankings); items: PER ITEM choices keyed by keyword: { before, after } as days for rankings (days a check was made) or as scan ids for mapGrid (the same grid size, spacing and source, or it is refused); size: small|medium|large (mapGrid pictures); text: { intro: \"your own words\" } replaces the built intro, { intro: null } puts it back. A field set to null is cleared; a section set to null is cleared. report_layout lists every section's choices and what is available.",
+    "Choices per section: { sectionId: { include?, exclude?, pin?, limit?, devices?, compare?, items?, size?, text? } }. include/exclude/pin: lists of the section's items (keywords, platform names, work item ids, link keys); limit: how many; devices: [desktop|mobile] (rankings); compare: { vs: previous-month|start|year-ago } or { before: yyyy-mm-dd, after: yyyy-mm-dd } (rankings); items: PER ITEM choices keyed by keyword: { before, after } as days for rankings (days a check was made) or as scan ids for mapGrid (the same grid size, spacing and source, or it is refused); size: small|medium|large (mapGrid pictures); text: { intro: \"your own words\" } replaces the built intro, { intro: null } puts it back. A field set to null is cleared; a section set to null is cleared. For pr, all eligible saved placements across campaigns are shown by default; include chooses only listed release IDs or publication URLs, exclude hides IDs or URLs, pin orders URLs/release IDs, limit optionally sets a maximum, and logos maps eligible URLs to report_layout logoOptions or the value none. Set include and exclude to empty lists and limit to 0 to show all even over client defaults; clearing selection.pr inherits those defaults. report_layout lists eligible publications and their actual campaign months. report_layout lists every section's choices and what is available.",
   );
+const CONTENT = z.record(z.string().max(800), z.object({text:z.string().max(6000).optional(), hidden:z.boolean().optional(), auto:z.boolean().optional()}).nullable()).describe("Per-item copy: { editableId: {text?, hidden?} | null }. Use report_layout editable ids. Text supports **bold** and numbered lines. hidden hides a line, sub-part, stat, row or whole column. auto:true reverts to auto even over a client default; null removes this draft override and uses the client default. Labels, captions, honest lines, closing and competitor names all use this. Measured numbers cannot be invented.");
 const KPIS = z
   .array(
     z.object({
@@ -53,12 +66,13 @@ const KPIS = z
 const TARGET = z.object({ target: z.number().min(0).max(100).describe("0 to 100"), note: z.string().max(140).optional().describe("One line, plain words.") });
 
 export function registerReportCustomTools(server) {
+  server.registerTool("report_publication_library", {title:"Read saved publisher library",description:"Read-only fleet inventory of saved publisher domains, host-matched bundled logo options and plain-name fallbacks. An outlet in the library does not establish publication; use report_layout for a client's eligible evidence.",inputSchema:{}},guarded(async()=>json(await api("GET","/publication-library"))));
+
   server.registerTool(
     "report_layout",
     {
       title: "How a client's monthly report is laid out",
-      description:
-        "Read-only. For a client's monthly report (default: last month): every SECTION with its id, heading, group, position, whether it is shown and why not (hidden by the client's preferences or by an edit on this draft), whether it is pinned (the honest part can be moved, never hidden) and any note under it; the custom BLOCKS (title, text, which section each follows, on or off); the client's PREFERENCES that apply every month (order, hidden, requirements, pictures); a text OUTLINE of the page in order; the GOALS (set for this month, set for next month, what the page shows, a SUGGESTION for next month's goals built from where the client stands now: a proposal only, nothing is set), whether the goals can still change, and warnings (a hidden part the headline still mentions). `selections` lists EVERY section's data choices: what it supports, the client's default, this draft's choices, the effective choice and what is AVAILABLE to pick from (the stored checks with their days and positions, the map grid scans with date, size and source, the AI platforms, the work items, links and pictures). includeHtml adds the rendered page. Use it before set_report_preferences, edit_report_draft or set_report_goals so you name real ids. Without a built report it still gives the client's preferences and the ids a draft can use.",
+      description: "Read-only. Discover the approved v2 monthly section order, all editable copy IDs, hidden sections, notes, blocks, selections, settings and number-strip choices. cards lists automatic, effective and draft wins/drops/priorities. Opening note and final-text glossary have dedicated controls. Every sentence, label, table column/cell, caption, legend, source and competitor name can be edited, hidden or reverted with content. Each card field accepts null to revert to automatic. No approval, sending, paid checks or email.",
       inputSchema: { project: PROJECT, month: MONTH.optional().describe("The report month (default: last month)."), includeHtml: z.boolean().optional().describe("Include the rendered page (default false)."), },
     },
     guarded(async ({ project, month, includeHtml = false }) => {
@@ -83,21 +97,24 @@ export function registerReportCustomTools(server) {
     "set_report_preferences",
     {
       title: "Set a client's report preferences (every month)",
-      description:
-        "Write (dryRun: true first, show the owner). Preferences for ONE client that apply to every monthly report built for it: `order` (section ids that go first, in this order; the rest follow in the usual order), `hidden` (section ids left out of every report: never the honest part), `requirements` (the client's requirements as short notes for whoever builds the report, for example \"always lead with AI\" or \"no link numbers\"; never printed), `charts` ({ donut, bars }: which pictures \"Your share of the market\" draws). A field you leave out keeps what it was; a field you give REPLACES it (give the whole list). Nothing is deleted: the version replaced is kept. Drafts of this client are redrawn with the new preferences; an approved report is never touched. Use report_layout first for the section ids. Hiding a section leaves the headline untouched: edit it with set_report_headline if it still mentions the part. Nothing is sent; approving stays the owner's.",
+      description: "Set a client's reusable report preferences: order, hidden sections, requirements (internal notes), charts, selection, settings, note, generic content and numberStrip. Existing calls remain compatible. Drafts redraw; approved reports stay locked; prior values remain in history. content edits/hides/reverts all copy IDs from report_layout, with the same plain-words and measured-number checks. numberStrip defaults to clicks, leads, visibility and AI; unavailable reviews stay suppressed. Monthly wins/drops/priorities belong to edit_report_draft. Null copy inherits; auto:true reverts to auto. No approval, sending, paid runs or email.",
       inputSchema: {
         project: PROJECT,
+        content: CONTENT.optional(),
+        note: z.union([z.object({text:z.string().min(1).max(2000)}), z.object({off:z.literal(true)})]).nullable().optional().describe("Opening CEO note for this client; off:true hides it; null reverts to the shared agency default. Pinned before the short version."),
+        numberStrip: z.array(z.enum(["visibility","clicks","page1","reviews","ai","leads","links","impressions","work"])).max(4).optional().describe("The measured numbers to show in the top strip, in order. Empty hides it. Unavailable or suppressed review numbers stay out."),
         order: z.array(SECTION).max(30).optional().describe("Section ids to lead with, in order."),
         hidden: z.array(SECTION).max(30).optional().describe("Section ids to leave out every month."),
         requirements: z.array(z.string().min(1).max(200)).max(12).optional().describe("The client's requirements, one short note each."),
+        settings: z.record(z.string(), z.unknown()).optional().describe("Client report settings: device mobile|desktop|both, sources, markets core|all|pick, marketIds, profiles."),
         charts: z.object({ donut: z.boolean().optional(), bars: z.boolean().optional() }).optional(),
         selection: SELECTION.optional().describe("The client's DEFAULT choices for every report (include, exclude, pin, limit, devices, compare.vs, size, text). Dates and scans for one keyword belong to a draft, not here."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, order, hidden, requirements, charts, selection, dryRun }) => {
+    guarded(async ({ project, order, hidden, requirements, charts, selection, settings, content, numberStrip, note, dryRun }) => {
       const p = await resolveProject(project);
-      const prefs = Object.fromEntries(Object.entries({ order, hidden, requirements, charts, selection }).filter(([, v]) => v !== undefined));
+      const prefs = Object.fromEntries(Object.entries({ order, hidden, requirements, charts, selection, settings, content, numberStrip, note }).filter(([, v]) => v !== undefined));
       if (!Object.keys(prefs).length) throw new Error("Nothing to set: give order, hidden, requirements, charts or selection.");
       const r = await api("POST", `/prefs?client=${q(p.id)}`, { prefs, by: "claude", dryRun: !!dryRun });
       const same = JSON.stringify(r.before) === JSON.stringify(r.after);
@@ -112,17 +129,24 @@ export function registerReportCustomTools(server) {
     "edit_report_draft",
     {
       title: "Edit one draft report: order, hide, notes, custom blocks",
-      description:
-        "Write (dryRun: true first, show the owner). Changes ONE client's DRAFT monthly report (default month: last month): `order` (this draft's own section order, or null to go back to the client's), `hide` / `show` (section ids; hiding is not deleting, and the honest part can't be hidden), `blocks` (custom text blocks: a title and a short paragraph placed after a section id or after \"short\", the short version; give an `id` to edit one or switch it off with on: false; nothing is ever deleted), `notes` ({ sectionId: \"one short note\" } printed under that section; null switches it off). Every title and text is checked against the report's plain-words rules (no agency name, no \"disavow\", no long dash, none of the jargon a shop owner would not know) and refused with the reason if it fails: write it the way you would say it to the shop owner. REFUSED on a report that is approved or not built. It never approves and sends nothing. Use report_layout first for the section ids and to see the result.",
+      description: "Edit ONE built monthly DRAFT; use dryRun to preview. Existing order/hide/show/blocks/notes/selection/kpis/content/numberStrip/resyncNumbers/note/glossary calls still work. New wins:[{number,title,sentence}] (up to 3), drops:[{title,why,whatWeDo}], priorities:[{text,date}] (exactly 3). Each new field accepts null to revert to auto. Cards use measured report numbers, known causes only and agreed dates. Plain words, short card sentences, no agency name, long dash, jargon, invented numbers or promised results. content uses report_layout.editable IDs: null inherits, auto:true restores automatic copy. Edits retain history and survive rebuilds; approved reports are locked. Opening note precedes Part 1; final-text glossary precedes closing. Never approves, sends or emails.",
       inputSchema: {
         project: PROJECT,
         month: MONTH.optional().describe("The report month (default: last month)."),
+        wins: WINS,
+        drops: DROPS,
+        priorities: PRIORITIES,
+        content: CONTENT.optional(),
+        note: z.object({text:z.string().min(1).max(2000)}).nullable().optional().describe("This draft opening note. null reverts to the client or agency. Plain paragraphs and a **bold title**; always before the short version."),
+        glossary: z.record(z.string().max(100), z.union([z.string().min(1).max(600), z.null(), z.literal(false)])).optional().describe("{ term: definition | null | false }: override a definition for this draft, revert to shared, or hide. Terms from report_layout.glossary. Final visible words choose entries automatically; glossary is before the closing panel."),
+        numberStrip: z.array(z.enum(["visibility","clicks","page1","reviews","ai","leads","links","impressions","work"])).max(4).nullable().optional().describe("Numbers to show, in order; null uses the client default."),
+        resyncNumbers: z.boolean().optional().describe("Refresh recognized ranking, traffic and AI counts in edited headline lines from the current sections, preserving the rest of the wording."),
         order: z.array(SECTION).max(30).nullable().optional().describe("This draft's section order (the listed ones first), or null for the client's usual order."),
         hide: z.array(SECTION).max(30).optional(),
         show: z.array(SECTION).max(30).optional().describe("Show again a section the client's preferences or an earlier edit hid."),
         blocks: z
-          .array(z.object({ id: z.string().max(20).optional().describe("Omit for a new block; give it to edit or switch off one."), title: z.string().min(1).max(80).optional(), text: z.string().min(1).max(600).optional(), after: z.string().max(40).optional().describe("A section id or \"short\"."), on: z.boolean().optional().describe("false switches the block off (it is kept).") }))
-          .max(6)
+          .array(z.object({ id: z.string().max(20).optional().describe("Omit for a new block; give it to edit or switch off one."), title: z.string().min(1).max(80).optional(), text: z.string().min(1).max(6000).optional(), after: z.string().max(40).optional().describe("A section id or \"short\"."), on: z.boolean().optional().describe("false switches the block off (it is kept).") }))
+          .max(40)
           .optional(),
         notes: z.record(z.string().max(40), z.string().max(300).nullable()).optional().describe("{ sectionId: note }; null switches a note off."),
         selection: SELECTION.optional().describe("This draft's choices (laid over the client's defaults): which keywords, platforms or items a section shows, per-item before and after days or scan ids, the section's comparison, picture size, and your own intro text. A date must be a day a check exists for; a map grid before and after must be the same grid. Changing what is read rebuilds the draft."),
@@ -130,18 +154,37 @@ export function registerReportCustomTools(server) {
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, month, order, hide, show, blocks, notes, selection, kpis, dryRun }) => {
+    guarded(async ({ project, month, order, hide, show, blocks, notes, selection, kpis, content, numberStrip, resyncNumbers, note, glossary, wins, drops, priorities, dryRun }) => {
       const p = await resolveProject(project);
       const m = month ?? lastMonth();
-      const patch = Object.fromEntries(Object.entries({ order, hide, show, blocks, notes, selection, kpis }).filter(([, v]) => v !== undefined));
+      const patch = Object.fromEntries(Object.entries({ order, hide, show, blocks, notes, selection, kpis, content, numberStrip, resyncNumbers, note, glossary, wins, drops, priorities }).filter(([, v]) => v !== undefined));
       if (!Object.keys(patch).length) throw new Error("Nothing to edit: give order, hide, show, blocks, notes, selection or kpis.");
       const r = await api("POST", `/edits?client=${q(p.id)}&month=${q(m)}`, { patch, by: "claude", dryRun: !!dryRun });
-      const changes = ["order", "hide", "show", "blocks", "notes", "selection", "kpis"].filter((k) => JSON.stringify(r.before[k]) !== JSON.stringify(r.after[k])).map((k) => ({ field: k, before: r.before[k], after: r.after[k] }));
-      if (!changes.length) return json({ project: projectRef(p), month: m, ...writeReport("Nothing to change: the draft already has this.", { dryRun: !!dryRun, wrote: false, changes: [] }) });
-      if (dryRun) return json({ project: projectRef(p), month: m, ...writeReport(`Would change the ${m} draft (${changes.map((c) => c.field).join(", ")}). It stays a draft: the owner reviews and approves it.`, { dryRun: true, wrote: false, changes }) });
-      return json({ project: projectRef(p), month: m, ...writeReport(`The ${m} draft is changed (${changes.map((c) => c.field).join(", ")}). It is still a draft: the owner reviews and approves it; nothing was sent.`, { dryRun: false, wrote: true, changes }), outline: r.layout?.outline, blocks: r.layout?.blocks, warnings: r.layout?.warnings });
+      const changes = ["order", "hide", "show", "blocks", "notes", "selection", "kpis", "content", "numberStrip", "note", "glossary", "wins", "drops", "priorities"].filter((k) => JSON.stringify(r.before[k]) !== JSON.stringify(r.after[k])).map((k) => ({ field: k, before: r.before[k], after: r.after[k] }));
+      if (resyncNumbers && JSON.stringify(r.headlineBefore) !== JSON.stringify(r.headlineAfter)) changes.push({field:"headline",before:r.headlineBefore,after:r.headlineAfter});
+      const warningsLoaded = r.warningsLoaded ?? !!r.layout;
+      const warnings = [...(r.layout?.warnings ?? []), ...(r.warning ? [r.warning] : []), ...(r.layoutWarning ? [r.layoutWarning] : []), ...(!warningsLoaded && !r.layoutWarning ? ["Detailed report warnings were not loaded. Read report_layout for review."] : [])];
+      if (!changes.length && !r.saved) return json({ project: projectRef(p), month: m, ...writeReport("Nothing to change: the draft already has this.", { dryRun: !!dryRun, wrote: false, changes: [] }), blocks: r.after?.blocks ?? [], warningsLoaded, warnings });
+      if (dryRun) return json({ project: projectRef(p), month: m, blocks: r.after?.blocks ?? [], warningsLoaded, warnings, ...writeReport(`Would change the ${m} draft (${changes.map((c) => c.field).join(", ")}). It stays a draft: the owner reviews and approves it.`, { dryRun: true, wrote: false, changes }) });
+      return json({ project: projectRef(p), month: m, ...writeReport(`The ${m} draft edits were saved${changes.length ? ` (${changes.map((c) => c.field).join(", ")})` : ""}. It is still a draft: the owner reviews and approves it; nothing was sent.`, { dryRun: false, wrote: true, changes }), outline: r.layout?.outline, blocks: r.after?.blocks ?? [], warningsLoaded, warnings });
     }),
   );
+
+  server.registerTool("report_defaults", {
+    title:"Read shared report words",
+    description:"Read the agency-wide opening CEO note, its built-in text and the shared glossary terms/forms/definitions. Used by every monthly client report unless overridden. Nothing is bought, approved or sent.",
+    inputSchema:{},
+  }, guarded(async () => json(await api("GET", "/editorial"))));
+  server.registerTool("set_report_defaults", {
+    title:"Edit the shared opening report note",
+    description:"Write (dryRun true first). Agency-wide default opening note, stored once for all clients. note:{text} replaces it; note:null reverts to the verbatim CEO note. Maximum 2000 characters, plain paragraphs, optional **bold title**. Same report plain-words checks. Redraws drafts; approved reports remain locked. Does not approve or send.",
+    inputSchema:{note:z.object({text:z.string().min(1).max(2000)}).nullable(), dryRun:DRY_RUN},
+  }, guarded(async ({note,dryRun}) => json(await api("POST", "/editorial", {patch:{note}, by:"claude", dryRun:!!dryRun}))));
+  server.registerTool("set_report_glossary", {
+    title:"Edit shared report glossary words",
+    description:"Write (dryRun true first). Add/edit shared agency glossary entries by term, optional forms, definition and off. Existing fields left out stay as saved. off:true switches off; off:false restores. revert:true restores a seed term's exact starter definition/forms, or switches an added term off. Previous versions remain in history. Definitions use the report plain-words check. Reports include only terms in final visible text, ordered by first occurrence; hidden sections never contribute. Redraws drafts, never approved reports. Nothing is bought, approved or sent.",
+    inputSchema:{entries:z.array(z.object({term:z.string().min(1).max(100), forms:z.array(z.string().min(1).max(100)).max(30).optional(), definition:z.string().min(1).max(600).optional(), off:z.boolean().optional(), revert:z.boolean().optional()})).min(1).max(100), dryRun:DRY_RUN},
+  }, guarded(async ({entries,dryRun}) => json(await api("POST", "/editorial", {patch:{entries}, by:"claude", dryRun:!!dryRun}))));
 
   server.registerTool(
     "set_report_goals",

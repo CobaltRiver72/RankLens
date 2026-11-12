@@ -82,9 +82,9 @@ for (const code of [403, 429, 500, null]) {
   const control = cls(code);
   assert.ok(["blocked", "error", "unreachable"].includes(control.verdict));
   const j = judgeSyndication({ statusCode: 200, linkPresent: true, control });
-  assert.equal(j.state, "live-unverified", `a link on a host whose control test came back ${control.verdict} is not fully live`);
+  assert.equal(j.state, code === 429 ? "live" : "live-unverified", `a rate-limited control is inconclusive, while other unavailable controls retain the previous caution`);
   assert.equal(j.statusTrusted, false);
-  assert.equal(judgeSyndication({ statusCode: 200, linkPresent: false, control }).state, "suspect-soft-404");
+  assert.equal(judgeSyndication({ statusCode: 200, linkPresent: false, control }).state, code === 429 ? "control-inconclusive" : "suspect-soft-404");
 }
 assert.equal(judgeSyndication({ statusCode: 200, linkPresent: false, control: honest }).state, "link-missing");
 assert.equal(judgeSyndication({ statusCode: 200, linkPresent: false, control: soft }).state, "suspect-soft-404", "a 200 without the link, on a host that 200s everything, is not a live page");

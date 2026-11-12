@@ -9,6 +9,7 @@
 
 import { esc as brandEsc } from "./brand/parts.ts";
 import { TO_CONFIRM } from "./brand/plain.ts";
+import { suppressNewReviews } from "./reviewQuality.ts";
 import { pictureFromDetail, renderGridPictures, scanOfDetail, type GridDetailIn, type ReportGridPicture } from "./gridPicture.ts";
 import { gridMismatch, normKey, type SectionSelection } from "./selection.ts";
 
@@ -25,6 +26,7 @@ export interface ReportGridScan {
   previousId?: string;
   /** "manual", "schedule", "claude", or an import tool ("brightlocal"). */
   source?: string;
+  depth?:number; center?:{lat:number;lng:number};
 }
 
 /** The profile comparison (src/lib/gbp/client.ts GbpCompareResponse, the parts a report reads). */
@@ -82,7 +84,7 @@ export interface LocalGbpRow extends ReportGbpRow {
   categoryCount: number;
 }
 export interface LocalSections {
-  grid: null | { rows: LocalGridRow[]; note: string; pictures: ReportGridPicture[]; size?: "small" | "medium" | "large" };
+  grid: null | { rows: LocalGridRow[]; note: string; pictures: ReportGridPicture[]; month?: string; size?: "small" | "medium" | "large" };
   gbp: null | { asOf: string; rows: LocalGbpRow[]; hasPaid: boolean; summary: string[] };
   shots: { keyword: string; location: string | null; searchedOn: string; sha256: string; dataUri?: string }[];
 }
@@ -233,7 +235,7 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
   // --- map grid ---
   let grid: LocalSections["grid"] = null;
   const scans = (i.grid ?? []).filter((s) => (s.status === "done" || s.status === "partial") && s.metrics && s.metrics.points > 0 && (s.finishedAt ?? s.startedAt) <= end);
-  if (scans.length) {
+  if (scans.length || i.gridPictures?.some(p=>p.chosen)) {
     const byId = new Map((i.grid ?? []).map((s) => [s.id, s]));
     const newest = new Map<string, ReportGridScan>();
     for (const s of scans) {
@@ -245,7 +247,7 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
       .slice(0, 5)
       .map((s) => {
         const prev = s.previousId ? byId.get(s.previousId) : undefined;
-        const usable = prev && prev.metrics && prev.metrics.points > 0 && (prev.status === "done" || prev.status === "partial") ? prev : undefined;
+        const usable = prev && prev.metrics && prev.metrics.points > 0 && (prev.status === "done" || prev.status === "partial") && (prev.finishedAt??prev.startedAt)<(s.finishedAt??s.startedAt) && prev.size===s.size && prev.spacingMiles===s.spacingMiles && (prev.depth??20)===(s.depth??20) && (prev.source??"own")===(s.source??"own") && JSON.stringify(prev.center??null)===JSON.stringify(s.center??null) ? prev : undefined;
         return {
           keyword: s.keyword,
           scannedOn: day(s.finishedAt ?? s.startedAt),
@@ -261,7 +263,7 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
     // The pictures the caller read (main searches first, at most 4), none of a scan made after the month.
     // (A scan the report's choices name by id is drawn even when it is later than the month's end.)
     const pictures = (i.gridPictures ?? []).filter((p) => p.chosen || p.now.day <= day(end)).slice(0, 8);
-    grid = { rows, pictures, note: "Each scan checks Google Maps from a grid of spots around the shop, so it shows how visible the shop is across the area, not from one address." };
+    grid = { rows, pictures, month, note: "Each scan checks Google Maps from a grid of spots around the shop, so it shows how visible the shop is across the area, not from one address." };
   }
 
   // --- profile ---
@@ -270,7 +272,7 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
   const you = rowsIn.find((r) => r.isYou);
   if (i.gbp && you) {
     const others = rowsIn.filter((r) => !r.isYou).slice(0, 4);
-    const rows: LocalGbpRow[] = [you, ...others].map((r) => ({ ...r, ...(r.rating != null ? { rating: Math.round(r.rating * 10) / 10 } : {}), categoryCount: (r.primaryCategory ? 1 : 0) + r.categories.length }));
+    const rows: LocalGbpRow[] = [you, ...others].map((r) => ({ ...r, ...(suppressNewReviews(month) ? { reviews30: undefined } : {}), ...(r.rating != null ? { rating: Math.round(r.rating * 10) / 10 } : {}), categoryCount: (r.primaryCategory ? 1 : 0) + r.categories.length }));
     const summary: string[] = [];
     if (you.reviews != null && others.some((o) => o.reviews != null)) {
       const more = others.filter((o) => (o.reviews ?? 0) > you.reviews!).length;
@@ -324,7 +326,7 @@ export function renderLocalSections(l: LocalSections): { id: string; group: stri
       group: "rank",
       html: `<section><h2>Visibility on the map</h2><p class="sub">${esc(l.grid.note)}</p><div class="table-wrap"><table><thead><tr><th>Search</th><th class="n">In the top 3</th><th class="n">Before</th><th class="n">Spots where you show</th><th class="n">Average place</th><th>Scanned</th></tr></thead><tbody>${l.grid.rows
         .map((r) => `<tr><td>${esc(r.keyword)}<div class="sub">${esc(r.gridText)}</div></td>${r.shareTop3 == null ? cellOf(null) : `<td class="now n">${r.shareTop3}% of spots</td>`}<td class="was n">${r.shareTop3Before == null ? "No earlier scan" : `${r.shareTop3Before}%`}${r.beforeOn ? `<div class="sub">${esc(r.beforeOn)}</div>` : ""}</td>${cellOf(r.foundAt == null ? null : `${r.foundAt}%`)}${cellOf(r.avgRank)}<td>${esc(r.scannedOn)}</td></tr>`)
-        .join("")}</tbody></table></div>${renderGridPictures(l.grid.pictures ?? [], l.grid.size)}</section>`,
+        .join("")}</tbody></table></div>${renderGridPictures(l.grid.pictures ?? [], l.grid.size, l.grid.month)}</section>`,
     });
   }
   if (l.gbp) {

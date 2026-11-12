@@ -46,8 +46,9 @@ const call = async (name, args) => {
 };
 
 {
-  assert.deepEqual([...tools.keys()].sort(), ["competitor_map", "market_fleet", "market_overview", "market_share", "recommend_competitors"]);
+  assert.deepEqual([...tools.keys()].sort(), ["competitor_map", "market_fleet", "market_overview", "market_share", "recommend_competitors", "review_check_locations"]);
   for (const [name, t] of tools) {
+    if (name === "review_check_locations") { assert.ok(t.def.inputSchema.dryRun); continue; }
     const shape = t.def.inputSchema ?? {};
     assert.ok(!("dryRun" in shape) && !("confirm" in shape), `${name} is read-only: nothing to confirm`);
     assert.match(t.def.description, /Read-only/);

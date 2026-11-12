@@ -77,7 +77,7 @@ export interface Market {
   cells: Record<Place, Cell>;
   /** Who beats the client here, per place (entityId from `competitors`). */
   /** `why` is the short form the page prints: "Google #1", "Map pack #2", "Grid 38% of points", "AI 11 of 16". `rank`, `named` and `of` are the same facts structured. */
-  ahead: { entityId: string; why: string; place: Place; rank?: number | null; named?: number; of?: number }[];
+  ahead: { entityId: string; name?: string; why: string; place: Place; rank?: number | null; named?: number; of?: number }[];
   /** unmeasured: fewer than 2 of the five places are measured (not a verdict); won: at least half of the measured places are wins; close: none wins but one is close; lost: none win or are close. */
   status: "won" | "close" | "lost" | "unmeasured";
 }
@@ -187,6 +187,7 @@ export interface TimelineChange {
 }
 
 export interface MarketOverview {
+  reportSettings?: import("../report/settings.ts").ReportSettings;
   client: { id: string; name: string; domain: string | null };
   /** ISO time the overview was built. */
   asOf: string;

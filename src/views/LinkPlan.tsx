@@ -1,3 +1,5 @@
+import {useClientPackage} from '@/lib/packages/client';
+import {PackageBudgetPanel} from './client/Package';
 // ---------------------------------------------------------------------------
 // Link Plan — the links planned and bought for one client, month by month,
 // against that month's budget (lib/linkplan/model.ts).
@@ -212,7 +214,10 @@ export function LinkPlan() {
   const [orderMsg, setOrderMsg] = React.useState<{ tone: "block" | "warn"; text: string } | null>(null);
 
   const items = useLiveQuery<LinkPlanItem[]>(() => (projectId ? db.linkPlanItem.where("projectId").equals(projectId).toArray() : []), [projectId]);
-  const budget = useLiveQuery(() => (projectId ? db.linkBudget.get(linkBudgetId(projectId, month)) : undefined), [projectId, month]);
+  const legacyBudget = useLiveQuery(() => (projectId ? db.linkBudget.get(linkBudgetId(projectId, month)) : undefined), [projectId, month]);
+
+  const packageInfo=useClientPackage(projectId,month),usesPackage=packageInfo.data?.state==='set';
+  const budget=usesPackage?{...legacyBudget,amount:packageInfo.data!.effective?.monthlyLinkBudget??undefined,currency:'USD',updatedBy:'package'}:legacyBudget;
 
   // Open on a month that has links: this one if it has any, else the nearest
   // upcoming month with some, else the latest past one. Once per client, so
@@ -268,7 +273,7 @@ export function LinkPlan() {
     // Vendor-written links exist, so a missing kit is a warning, not a block.
     const warn = await orderWarning(item, next);
     setOrderMsg(warn ? { tone: "warn", text: warn } : null);
-    void updateLinkPlanItem(item.id, { status: next });
+    try{await updateLinkPlanItem(item.id,{status:next});}catch(e){setOrderMsg({tone:'block',text:e instanceof Error?e.message:String(e)});}
   }, []);
 
   const scores = useItemScores(projectId ?? "");
@@ -394,6 +399,7 @@ export function LinkPlan() {
 
   return (
     <FillView>
+      <PackageBudgetPanel client={projectId} month={month}/>
       <PageHeader
         title="Link Plan"
         subtitle="Links planned and bought for this client, month by month, against the month's budget."
@@ -432,6 +438,7 @@ export function LinkPlan() {
             projectId={projectId}
             month={month}
             amount={budget?.amount}
+            readOnly={usesPackage}
             currency={budgetCurrency}
             committed={totals.committed}
             planned={totals.planned}
@@ -539,6 +546,7 @@ function BudgetCard({
   otherCurrencies,
   byClaude,
   highlight,
+  readOnly=false,
 }: {
   projectId: string;
   month: string;
@@ -549,6 +557,7 @@ function BudgetCard({
   otherCurrencies: string[];
   byClaude: boolean;
   highlight: boolean;
+  readOnly?:boolean;
 }) {
   const [draft, setDraft] = React.useState(amount == null ? "" : String(amount));
   React.useEffect(() => setDraft(amount == null ? "" : String(amount)), [amount, month]);
@@ -558,10 +567,10 @@ function BudgetCard({
   return (
     <Card className={cn("flex flex-wrap items-end gap-4 p-4", highlight && FOCUS_RING)}>
       <div className="flex items-end gap-2">
-        <Field label={`Budget for ${monthLabel(month)} (${currency})`} className="w-56">
-          <Input id="lp-budget" type="number" min={0} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Not set" />
+        <Field label={`Budget for ${monthLabel(month)} (${currency})`} help={readOnly?'From Client → Package. Edit the package or its client override to change it.':undefined} className="w-56">
+          <Input id="lp-budget" type="number" disabled={readOnly} min={0} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Not set" />
         </Field>
-        {dirty && <Button onClick={() => void setLinkBudget(projectId, month, Math.max(0, Number(draft) || 0), currency)}>Save</Button>}
+        {dirty && !readOnly && <Button onClick={() => void setLinkBudget(projectId, month, Math.max(0, Number(draft) || 0), currency)}>Save</Button>}
         {byClaude && <ClaudeBadge row={{ updatedBy: "claude" }} className="pb-2" />}
       </div>
       <div className="min-w-[14rem] flex-1 space-y-1">

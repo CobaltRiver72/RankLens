@@ -186,7 +186,7 @@ export function ScanCompare({ projectId, scans, onOpenTrend }: { projectId: stri
             </div>
           ))}
           <div className="lg:col-span-2">
-            <ColourKey items={[[BAND_COLOR.top3, "1–3"], [BAND_COLOR.top10, "4–10"], [BAND_COLOR.top20, "11–20"], [BAND_COLOR.none, "not in the top 20"]]} />
+            <ColourKey items={[[BAND_COLOR.top3, "1–3"], [BAND_COLOR.top10, "4–10"], [BAND_COLOR.top20, `11–${sa?.depth ?? 20}`], [BAND_COLOR.none, `not in the top ${sa?.depth ?? 20}`]]} />
           </div>
         </div>
       )}
@@ -211,9 +211,9 @@ export function ScanCompare({ projectId, scans, onOpenTrend }: { projectId: stri
       {ready && view === "numbers" && nums && sa && sb && (
         <StatGrid cols={4}>
           <StatCard label="Average rank" value={nums.b.avgRank != null ? String(nums.b.avgRank) : "—"} meta={`was ${nums.a.avgRank ?? "—"} · ${signed(nums.delta?.avgRank)}`} tone={tone(nums.delta?.avgRank, "lower")} title="Where it was found (1 is best). Lower is better." />
-          <StatCard label="Average total rank" value={nums.b.avgTotalRank != null ? String(nums.b.avgTotalRank) : "—"} meta={`was ${nums.a.avgTotalRank ?? "—"} · ${signed(nums.delta?.avgTotalRank)}`} tone={tone(nums.delta?.avgTotalRank, "lower")} title="Not found counts as 21. Lower is better." />
+          <StatCard label="Average total rank" value={nums.b.avgTotalRank != null ? String(nums.b.avgTotalRank) : "—"} meta={`was ${nums.a.avgTotalRank ?? "—"} · ${signed(nums.delta?.avgTotalRank)}`} tone={tone(nums.delta?.avgTotalRank, "lower")} title={`Not found counts as ${(sb.depth ?? 20) + 1}. Lower is better.`} />
           <StatCard label="Share of top 3" value={nums.b.shareTop3 != null ? `${nums.b.shareTop3}%` : "—"} meta={`was ${nums.a.shareTop3 ?? "—"}% · ${signed(nums.delta?.shareTop3, " pts")}`} tone={tone(nums.delta?.shareTop3, "higher")} title="Share of the points ranked 1–3. Higher is better." />
-          <StatCard label="Found at" value={nums.b.foundAt != null ? `${nums.b.foundAt}%` : "—"} meta={`was ${nums.a.foundAt ?? "—"}% · ${signed(nums.delta?.foundAt, " pts")}`} tone={tone(nums.delta?.foundAt, "higher")} title="Share of the points in the top 20. Higher is better." />
+          <StatCard label="Found at" value={nums.b.foundAt != null ? `${nums.b.foundAt}%` : "—"} meta={`was ${nums.a.foundAt ?? "—"}% · ${signed(nums.delta?.foundAt, " pts")}`} tone={tone(nums.delta?.foundAt, "higher")} title={`Share of the points in the top ${sb.depth ?? 20}. Higher is better.`} />
         </StatGrid>
       )}
 

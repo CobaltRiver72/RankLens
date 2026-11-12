@@ -18,6 +18,9 @@ import type { WorkArea, WorkItem, WorkPriority, WorkStatus, WorkSubjectKind } fr
 import type { Playbook, PlaybookStep } from "./playbook.ts";
 
 export interface NewWorkInput extends Provenance {
+  packageId?:string;
+  packageQuantity?:number;
+  packageUnit?:string;
   projectId: string;
   kind: string;
   title?: string;
@@ -41,6 +44,11 @@ export interface NewWorkInput extends Provenance {
   /** The plain line a client reads in their report (src/lib/report/evidence.ts checks it). */
   clientLine?: string;
   check?: import("./types.ts").WorkCheck;
+  owner?: string;
+  planStatus?: WorkItem["planStatus"];
+  targetService?: string;
+  cadence?: string;
+  dueRule?: string;
 }
 
 export interface Clock {
@@ -91,8 +99,14 @@ export function buildWorkItem(input: NewWorkInput, id: string, clock: Clock): Wo
     ...(input.keyword ? { keyword: input.keyword } : {}),
     ...(input.reason ? { reason: input.reason } : {}),
     ...(input.evidenceUrls?.length ? { evidenceUrls: input.evidenceUrls } : {}),
+    ...(input.packageId?{packageId:input.packageId,packageQuantity:input.packageQuantity,packageUnit:input.packageUnit}:{}),
     ...(input.clientLine ? { clientLine: input.clientLine } : {}),
     ...(input.check ? { check: input.check } : {}),
+    ...(input.owner ? {owner:input.owner} : {}),
+    ...(input.planStatus ? {planStatus:input.planStatus} : {}),
+    ...(input.targetService ? {targetService:input.targetService} : {}),
+    ...(input.cadence ? {cadence:input.cadence} : {}),
+    ...(input.dueRule ? {dueRule:input.dueRule} : {}),
     createdBy: input.createdBy,
     updatedBy: input.createdBy,
     evidence: input.evidence?.trim() || undefined,
@@ -123,14 +137,16 @@ export function patchWorkItem(cur: WorkItem, patch: Partial<WorkItem>, clock: Cl
       if (!patch.doneBy) next.doneBy = "owner";
     } else {
       next.doneOn = undefined;
+      next.doneMonth = undefined;
       // Reopened by a person: no longer done by anything.
       next.doneBy = undefined;
       next.proof = undefined;
     }
-  } else if (next.status === "done" && !next.doneOn) {
+  } else if (next.status === "done" && !next.doneOn && !next.doneMonth) {
     // An emptied date on an item that stays done keeps the date it had.
     next.doneOn = cur.doneOn || clock.today;
   }
+  if (next.doneOn) next.doneMonth = undefined;
   return next;
 }
 

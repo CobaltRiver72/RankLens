@@ -182,6 +182,8 @@ function create(db, file) {
         ...(keyword ? { keyword: r.prompt_text } : {}),
         id: r.id,
         promptId: r.prompt_id,
+        promptText: r.prompt_text,
+        promptKind: r.prompt_kind,
         platform: r.platform,
         sample: r.sample,
         at: r.done_at,
@@ -198,6 +200,42 @@ function create(db, file) {
         sentiment: r.sentiment ?? null,
         // Runs of this cycle are still queued or waiting for their answer: the cycle is half read.
         cyclePending: r.kind === "cycle" && r.pending > 0,
+      }));
+
+  // Keep unsuccessful and pending attempts separate from readable answers. Reporting can explain
+  // missing evidence without turning a failed or empty reply into an answer without a mention.
+  const readAttempts = (client, { from = 0, to = Date.now() + 1, platform = null, promptId = null } = {}, keyword = false) =>
+    prep(
+      `SELECT r.* FROM ai_run r
+       WHERE r.client = ? AND r.status IN ('error', 'failed', 'unread', 'no-answer', 'queued', 'posted')
+         AND COALESCE(r.done_at, r.posted_at, r.created_at) BETWEEN ? AND ?
+         AND (? IS NULL OR r.platform = ?) AND (? IS NULL OR r.prompt_id = ?)
+         AND ${keyword ? "r.prompt_kind = 'keyword'" : "COALESCE(r.prompt_kind, '') <> 'keyword'"}
+       ORDER BY COALESCE(r.done_at, r.posted_at, r.created_at), r.id`,
+    )
+      .all(String(client), from, to, platform, platform, promptId, promptId)
+      .map((r) => ({
+        ...(keyword ? { keyword: r.prompt_text } : {}),
+        id: r.id,
+        promptId: r.prompt_id,
+        promptText: r.prompt_text,
+        promptKind: r.prompt_kind,
+        platform: r.platform,
+        sample: r.sample,
+        at: r.done_at ?? r.posted_at ?? r.created_at,
+        cycleAt: r.cycle_at,
+        kind: r.kind,
+        status: r.status,
+        error: r.error,
+        mentioned: false,
+        rank: null,
+        cited: false,
+        citedUrls: [],
+        competitors: [],
+        sources: [],
+        fanOut: [],
+        named: [],
+        sentiment: null,
       }));
 
   return {
@@ -307,6 +345,16 @@ function create(db, file) {
     /** Finished runs of a client's KEYWORDS (each with the `keyword` it was asked), oldest first. */
     keywordRows(client, opts = {}) {
       return readRows(client, opts, true);
+    },
+
+    /** Stored non-readable question attempts for reports; never part of ordinary answer metrics. */
+    questionAttempts(client, opts = {}) {
+      return readAttempts(client, opts, false);
+    },
+
+    /** Stored non-readable keyword attempts for reports and the keyword board, never answer denominators. */
+    keywordAttempts(client, opts = {}) {
+      return readAttempts(client, opts, true);
     },
 
     /** One run with its whole answer (the answer drawer). */

@@ -1,3 +1,4 @@
+import {packageCall} from './clientPackages.mjs';
 // Link Marketplace (vendors) and the link plan (links bought per client per
 // month, against a budget), plus checking that a bought link is really there.
 import { z } from "zod";
@@ -126,6 +127,13 @@ function withLiveAnnotation(ops, item, now, { replace = false } = {}) {
   return a ? [...ops, { op: replace ? "put" : "insert", table: "annotation", row: a }] : ops;
 }
 
+async function budgetedWrite(tables,mutate,{dryRun}){
+ const preview=await writeTables(tables,mutate,{dryRun:true});const change=preview.changes.find(c=>c.table==='linkPlanItem');
+ const packageBudget=await packageCall('/api/client-package/budget',{client:change.after.projectId,month:change.after.month,candidate:change.after});
+ const increased=!change.before||['price','fees','currency','month','projectId'].some(k=>change.before[k]!==change.after[k])||change.after.status==='ordered'&&change.before.status!=='ordered';
+ if(!dryRun&&packageBudget.hardBlocked&&increased)throw Error(packageBudget.warnings.join(' '));
+ return {...(dryRun?preview:await writeTables(tables,mutate,{dryRun:false})),packageBudget};
+}
 export function registerMarketplaceTools(server) {
   server.registerTool(
     "list_vendors",
@@ -257,7 +265,7 @@ export function registerMarketplaceTools(server) {
       // Where the price came from (given, the vendor's price on file, or none), and any warning about the vendor, for the answer.
       let fill = null;
       let vendorWarning = null;
-      const out = await writeTables(
+      const out = await budgetedWrite(
         ["linkPlanItem", "linkVendor", "workItem", "annotation"],
         (t) => {
           const prior = a.dedupeKey && (t.linkPlanItem || []).find((i) => i.projectId === p.id && i.dedupeKey === a.dedupeKey);
@@ -310,6 +318,7 @@ export function registerMarketplaceTools(server) {
         { dryRun },
       );
       const ch = out.changes.find((c) => c.table === "linkPlanItem");
+      const packageBudget=out.packageBudget;
       const offMarket = ch.status !== "exists" && ch.after.vendorDomain && !ch.after.vendorId;
       const fresh = ch.status !== "exists" && fill;
       const notes = [
@@ -320,7 +329,7 @@ export function registerMarketplaceTools(server) {
       return json({
         project: projectRef(p),
         ...writeReport(ch.status === "exists" ? "Already planned (same dedupeKey)." : dryRun ? "Would plan the link." : "Link planned.", out),
-        item: showPlanItem(ch.after),
+        item: showPlanItem(ch.after),packageBudget,
         // Where the price came from: given (by you), marketplace (the vendor's price on file) or none.
         ...(fresh ? { priceFrom: fill.from } : {}),
         ...(notes.length ? { notes } : {}),
@@ -351,7 +360,7 @@ export function registerMarketplaceTools(server) {
     },
     guarded(async ({ id, dryRun, vendor, ...patch }) => {
       const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
-      const out = await writeTables(
+      const out = await budgetedWrite(
         ["linkPlanItem", "linkVendor", "annotation"],
         (t) => {
           const cur = (t.linkPlanItem || []).find((i) => i.id === id);
@@ -368,11 +377,12 @@ export function registerMarketplaceTools(server) {
       );
       // Ordering with no placement kit is allowed (vendor-written links exist) but worth saying (round 7, S3).
       const after = out.changes[0].after;
+      const packageBudget=out.packageBudget;
       const ordering = ["ordered", "live", "verified"].includes(after.status) && !["ordered", "live", "verified", "wrong-target", "lost"].includes(out.changes[0].before?.status);
       const hasKit = ordering ? ((await readTables(["placementKit"])).tables.placementKit || []).some((k) => k.linkPlanItemId === after.id) : true;
       return json({
         ...writeReport(`${dryRun ? "Would set the planned link to" : "Planned link is now"} ${after.status}.`, out),
-        item: showPlanItem(after),
+        item: showPlanItem(after),packageBudget,
         ...(hasKit ? {} : { warnings: ["No placement kit: no author, copy or checks on record for this link."] }),
       });
     }),

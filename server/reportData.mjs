@@ -2,11 +2,15 @@
 // stood on Google and in the map pack at the start of the month against the end (src/lib/report/rankings.ts), and the changes in Google's results
 // that were notable (the page types it shows, a new AI answer box). Read-only; nothing here spends or writes.
 
+import { profileRanks } from "../src/lib/report/profiles.ts";
+import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
+import { eligibleChecks } from "../src/lib/rank/checkEligibility.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { buildRankings, googlePosition, mapPosition } from "../src/lib/report/rankings.ts";
 import { safeLine } from "../src/lib/report/evidence.ts";
 import { startedDay } from "../src/lib/report/startDate.ts";
 import { clientCid } from "../src/lib/client/listingId.ts";
+import { THIN_ANSWER_MIN } from "../src/lib/grid/metrics.ts";
 
 const DAY = 86_400_000;
 const MARKET_KINDS = new Set(["page-type-change", "feature-appear", "feature-gone"]);
@@ -41,7 +45,8 @@ export function clientIdentity(store, project) {
 }
 
 /** `selection` is the rankings section's choices (src/lib/report/selection.ts), or null. */
-export function reportData(store, project, month, selection = null) {
+export function reportData(store, project, month, selection = null, tracked = [], profiles = []) {
+  const activeTracked = tracked.filter(k => k.status === "active" && k.track !== false);
   const [y, m] = month.split("-").map(Number);
   const start = Date.UTC(y, m - 1, 1);
   const end = Date.UTC(y, m, 1) - 1;
@@ -49,7 +54,7 @@ export function reportData(store, project, month, selection = null) {
   // A year-ago comparison reads back a year; a chosen day reads its own day.
   const from = Math.min(start - 12 * DAY, ...days.map((d) => d - DAY), ...(selection?.compare?.vs === "year-ago" ? [end - 380 * DAY] : []));
   const to = Math.max(end, ...days.map((d) => d + 2 * DAY));
-  const read = (kind) => store.checksBetween(project.id, { from, to, kind, items: 100, limit: 8000 });
+  const read = (kind) => eligibleChecks(store.checksBetween(project.id, { from, to, kind, items: 100, limit: 8000 }), project, activeTracked);
   // The checks nearest the day the SEO work began (14 days either side), so each keyword can say where it stood then. Only when a start day is set.
   // Either field: older clients carry only `startedAt` (ms).
   const startedOn = startedDay(project) || null;
@@ -59,10 +64,12 @@ export function reportData(store, project, month, selection = null) {
     const seen = new Set(a.map((c) => `${c.keyword}|${c.location}|${c.device}|${c.checkedAt}`));
     return [...a, ...b.filter((c) => !seen.has(`${c.keyword}|${c.location}|${c.device}|${c.checkedAt}`))];
   };
-  const organic = merge(read("organic"), readStart("organic"));
-  const maps = merge(read("maps"), readStart("maps"));
+  const organic = eligibleChecks(merge(read("organic"), readStart("organic")), project, activeTracked);
+  const maps = eligibleChecks(merge(read("maps"), readStart("maps")), project, activeTracked);
   const id = clientIdentity(store, project);
-  const rankings = buildRankings(organic, maps, id, month, { startedOn, selection });
+  const settings = settingsOf({ settings: project.reportSettings });
+  const rankings = buildRankings(organic, maps, id, month, { startedOn, selection, trackedRoster:activeTracked });
+  if (rankings && settings.profiles) rankings.profiles = profileRanks(organic, profiles, month, selection?.devices ?? reportDevices(settings));
   // Notable changes in Google's results for this client's keywords, in words a client reads (RankLens's own wording of what changed; guarded).
   const market = store
     .events(project.id, { from: start, to: end, limit: 500 })
@@ -77,11 +84,11 @@ export function reportData(store, project, month, selection = null) {
  * What exists to choose from, for the rankings section: every tracked search with the days a check was made (a computer, a phone, the map) and where the client stood each
  * day. Read-only; nothing is bought. The newest `perKeyword` days of each.
  */
-export function reportOptions(store, project, month, { perKeyword = 90, days = 400 } = {}) {
+export function reportOptions(store, project, month, { perKeyword = 90, days = 400, tracked = [] } = {}) {
   const [y, m] = month.split("-").map(Number);
   const end = Date.UTC(y, m, 1) - 1 + 40 * DAY;
   const from = end - days * DAY;
-  const read = (kind) => store.checksBetween(project.id, { from, to: end, kind, items: 100, limit: 20000 });
+  const read = (kind) => eligibleChecks(store.checksBetween(project.id, { from, to: end, kind, items: 100, limit: 20000 }), project, tracked);
   const id = clientIdentity(store, project);
   const domain = id.domain;
   const byKey = new Map();
@@ -99,4 +106,30 @@ export function reportOptions(store, project, month, { perKeyword = 90, days = 4
   return {
     rankings: [...byKey.values()].map((e) => ({ keyword: e.keyword, location: e.location, days: [...e.days.values()].sort((a, b) => (a.day < b.day ? 1 : -1)).slice(0, perKeyword) })).sort((a, b) => a.keyword.localeCompare(b.keyword)),
   };
+}
+
+/** Report picker summaries, without loading business lists or predecessor scans.
+ * Keep eligibility and top-3 maths identical to scanPoints + clientMetrics. */
+export function reportGridOptions(store, client) {
+ const rows=store.db.prepare(`
+   WITH chosen AS (
+     SELECT id, keyword, size, spacing, source, status, started_at, finished_at
+     FROM grid_scan WHERE client = ? AND aside_at IS NULL ORDER BY started_at DESC LIMIT 1000
+   ), counted AS (
+     SELECT c.id, COUNT(p.row) AS points, SUM(CASE WHEN p.rank IS NOT NULL AND p.rank <= 3 THEN 1 ELSE 0 END) AS top3
+     FROM chosen c JOIN grid_point p ON p.scan_id=c.id
+     WHERE COALESCE(p.suspect,'')='' AND CASE
+       WHEN json_valid(COALESCE(NULLIF(p.top,''),'[]')) THEN CASE
+         WHEN json_type(COALESCE(NULLIF(p.top,''),'[]'))='array' THEN (
+           json_array_length(COALESCE(NULLIF(p.top,''),'[]'))=0 OR
+           (SELECT COUNT(*) FROM json_each(COALESCE(NULLIF(p.top,''),'[]')) j
+            WHERE j.type IN ('array','object','true') OR (j.type='text' AND j.value <> '') OR (j.type IN ('integer','real') AND j.value <> 0)) >= ?
+         ) ELSE 0 END
+       ELSE 0 END
+     GROUP BY c.id
+   )
+   SELECT c.*, COALESCE(t.points,0) AS points, COALESCE(t.top3,0) AS top3
+   FROM chosen c LEFT JOIN counted t ON t.id=c.id ORDER BY c.started_at DESC
+ `).all(String(client), THIN_ANSWER_MIN);
+ return rows.map(r=>{const points=r.status==='running'?0:Number(r.points);return {id:r.id,keyword:r.keyword,day:new Date(r.finished_at??r.started_at).toISOString().slice(0,10),size:r.size,spacingMiles:r.spacing,source:r.source??'manual',status:r.status,points,shareTop3:points?Math.round(Number(r.top3)*100/points):null};});
 }

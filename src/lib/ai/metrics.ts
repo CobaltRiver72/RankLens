@@ -1,3 +1,4 @@
+import { normalizeIdentity } from "../identity/classifier.ts";
 // The numbers of the AI Visibility screen, from stored runs (one analysed answer each). Every number says how many runs it is made of
 // ("named in 2 of 3"), so a small sample is never passed off as a rate. docs/LOCAL-AND-AI-PLAN.md, "Metrics".
 //
@@ -9,6 +10,8 @@ import type { PlatformId } from "./platforms.ts";
 export interface RunRow {
   id: string;
   promptId: string;
+  promptText?:string;
+  promptKind?:string;
   platform: PlatformId;
   sample: number;
   /** When the answer was read (ms). */
@@ -186,7 +189,9 @@ export function visibilityTrend(rows: readonly RunRow[], window = 4): { cycleAt:
 export function sourceLeaderboard(rows: readonly RunRow[], clientDomain: string | null): { domain: string; citations: number; promptsCiting: number; clientCited: boolean; example?: string }[] {
   const by = new Map<string, { citations: number; prompts: Set<string>; example?: string }>();
   for (const r of rows) {
+    const seen=new Set<string>();
     for (const s of r.sources) {
+      if(seen.has(s.domain))continue;seen.add(s.domain);
       const e = by.get(s.domain) ?? { citations: 0, prompts: new Set<string>() };
       e.citations++;
       e.prompts.add(r.promptId);
@@ -238,11 +243,13 @@ export function competitorBoard(rows: readonly RunRow[]): { competitors: Competi
     const ahead = [...cells.values()].filter((c) => majority(c.theirs) && !majority(c.ours)).sort((a, b) => a.promptId.localeCompare(b.promptId) || a.platform.localeCompare(b.platform));
     return { key: e.key, name: e.name, mentions: e.mentions, share: e.share, byPlatform, ahead };
   });
-  const tracked = new Set(now.flatMap((r) => r.competitors.map((c) => c.name.toLowerCase())));
+  const tracked = new Set(now.flatMap((r) => r.competitors.map((c) => normalizeIdentity(c.name))));
   const tally = new Map<string, { name: string; count: number }>();
   for (const r of now) {
+    const seen=new Set<string>();
     for (const n of r.named ?? []) {
-      const k = n.name.trim().toLowerCase();
+      const k = normalizeIdentity(n.name);
+      if(seen.has(k))continue;seen.add(k);
       // `who` is set when the answer's entity matched the client or a tracked competitor (by name, alias or domain): not "also named".
       if (!k || n.who || tracked.has(k) || k === "you") continue;
       const e = tally.get(k) ?? { name: n.name.trim(), count: 0 };
@@ -253,11 +260,14 @@ export function competitorBoard(rows: readonly RunRow[]): { competitors: Competi
   return { competitors, alsoNamed: [...tally.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, 15), runs: now.length };
 }
 
+export function citationKey(raw:string):string {
+  try {const u=new URL(raw);u.hash="";u.hostname=u.hostname.toLowerCase().replace(/^www\./,"");u.protocol="https:";for(const k of [...u.searchParams.keys()])if(/^utm_|^(gclid|fbclid)$/i.test(k))u.searchParams.delete(k);u.pathname=u.pathname.replace(/\/$/,"")||"/";return u.toString();}catch{return raw;}
+}
 /** The client's own pages the AIs cited, most cited first (how many runs cited each, and for how many prompts). */
 export function citedPages(rows: readonly RunRow[]): { url: string; citations: number; prompts: number }[] {
   const by = new Map<string, { citations: number; prompts: Set<string> }>();
   for (const r of rows) {
-    for (const u of new Set(r.citedUrls)) {
+    for (const u of new Set(r.citedUrls.map(citationKey))) {
       const e = by.get(u) ?? { citations: 0, prompts: new Set<string>() };
       e.citations++;
       e.prompts.add(r.promptId);

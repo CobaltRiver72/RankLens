@@ -1,0 +1,8 @@
+{
+  "ok": true,
+  "connected": true,
+  "ga4": null,
+  "gaps": [
+    "The stored Google Analytics days end on 2026-11-05, before 2026-11-30, so there are no visit or lead numbers for that period yet."
+  ]
+}

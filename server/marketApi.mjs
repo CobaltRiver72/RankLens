@@ -95,7 +95,11 @@ import { groupByDay } from "../src/lib/serp/changes.ts";
 import { mapsCheckCost } from "../src/lib/serp/depth.ts";
 import { createGeocoder } from "./geocode.mjs";
 import { gbpCompare, gbpGap, keywordsOf } from "./gbpTracker.mjs";
-import { reportData, reportOptions } from "./reportData.mjs";
+import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
+import { eligibleLatest } from "./eligibleLatest.mjs";
+import { reportRankResults } from "./reportRankResults.mjs";
+import {firstRankLook} from './reportFirstLook.mjs';
+import { reportData, reportOptions, reportGridOptions } from "./reportData.mjs";
 import { marketSnapshot, specFromQuery } from "./snapshotData.mjs";
 import { reviewStats } from "../src/lib/gbp/tracking.ts";
 import { gaveUpOf, scanSummary } from "./gridScanner.mjs";
@@ -136,7 +140,7 @@ async function readBody(req) {
   }
 }
 
-export function createMarketApi({ store, scheduler, sendJson, spend = null, paid = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, shots = null, readTables = null, readProject = null, overview = null, pullDeps = {}, competitorSpam = null, serpJobs = null, adaptDepths = null }) {
+export function createMarketApi({ store, scheduler, sendJson, spend = null, paid = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, shots = null, readTables = null, readProject = null, overview = null, pullDeps = {}, competitorSpam = null, serpJobs = null, adaptDepths = null, reportPrefs = () => null }) {
   const days = (url, dflt) => {
     const n = Number(url.searchParams.get("days"));
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : dflt;
@@ -239,7 +243,9 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
       }
       if (req.method === "GET" && p === "/api/market/latest") {
         if (!needClient()) return true;
-        return sendJson(res, 200, { ok: true, checks: store.latest(client, { items: Number(url.searchParams.get("items")) || 30, kind: kindOf(url) }) }), true;
+        const project = readProject ? await readProject(client) : null;
+        const tracked = readTables ? (await readTables(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === client) : [];
+        return sendJson(res, 200, { ok: true, checks: project ? eligibleLatest(store, project, tracked, { items: Number(url.searchParams.get("items")) || 30, kind: kindOf(url) }) : [] }), true;
       }
       if (req.method === "GET" && p === "/api/market/history") {
         if (!needClient()) return true;
@@ -295,7 +301,17 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         } catch {
           return sendJson(res, 400, { ok: false, code: "bad-request", message: "sel is not JSON" }), true;
         }
-        return sendJson(res, 200, { ok: true, ...reportData(store, project, month, selection) }), true;
+        const tables = readTables ? await readTables(["trackedKeyword", "profileEntry", "workItem"]) : {};
+        const tracked = (tables.trackedKeyword ?? []).filter((k) => k.projectId === client);
+        const profiles = (tables.profileEntry ?? []).filter((e) => e.projectId === client);
+        const configured = { ...project, reportSettings: settingsOf(reportPrefs(client)) };
+        const data=reportData(store, configured, month, { ...selection, devices: reportDevices(configured.reportSettings) }, tracked, profiles);
+        const lateOctober=month==='2026-10'&&['Eclipse Auto Pros','Eco Wash Hawaii','Portland Window Tinting ENM'].includes(project.name);
+        return sendJson(res, 200, { ok: true,
+          ...data,
+          firstLook:(!data.rankings||lateOctober)?firstRankLook(store,configured,tracked,month,reportDevices(configured.reportSettings)):null,
+          workRankNotes: reportRankResults(store, configured, tracked, tables.workItem ?? [], month),
+        }), true;
       }
       // What a report can choose from for the rankings section: the days each tracked search was checked, with where the client stood (server/reportData.mjs).
       if (req.method === "GET" && p === "/api/market/report-options") {
@@ -304,7 +320,14 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return sendJson(res, 400, { ok: false, code: "bad-request", message: "month=yyyy-mm is required" }), true;
         const project = readProject ? await readProject(client) : null;
         if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
-        return sendJson(res, 200, { ok: true, ...reportOptions(store, project, month) }), true;
+        return sendJson(res, 200, { ok: true, ...reportOptions(store, project, month, { tracked: readTables ? (await readTables(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === client) : [] }) }), true;
+      }
+      // Report editor choices only: aggregate current scan metrics without predecessor or business reads.
+      if (req.method === "GET" && p === "/api/market/report-grid-options") {
+        if (!needClient()) return true;
+        const project = readProject ? await readProject(client) : null;
+        if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
+        return sendJson(res, 200, { ok: true, grid: reportGridOptions(store, client) }), true;
       }
       // The market part of a frozen snapshot (baseline, monthly summary, "now"): server/snapshotData.mjs, src/lib/report/snapshot.ts.
       if (req.method === "GET" && p === "/api/market/snapshot") {
@@ -566,7 +589,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           const points = placeImportedPoints(g, center);
           const replaces = store.scansOf(client, { keyword: g.keyword, limit: 500 }).some((x) => x.source === g.source && x.startedAt === g.scannedAt);
           const summary = importSummary(g, { client: project.name ?? client, center, replaces });
-          const out = { ok: true, dryRun: q("confirm") !== "1", wrote: false, replaces, summary, warnings: v.warnings, scan: { source: g.source, keyword: g.keyword, scannedOn: g.scannedOn, size: g.size, spacingMiles: g.spacingMiles, center, centerFrom: g.center ? "the tool" : "the client's confirmed pin", points: points.length, missing: g.missing, printedAverageRank: g.averageRank, competitors: g.competitors.length } };
+          const out = { ok: true, dryRun: q("confirm") !== "1", wrote: false, replaces, summary, warnings: v.warnings, scan: { source: g.source, depth: g.depth, keyword: g.keyword, scannedOn: g.scannedOn, size: g.size, spacingMiles: g.spacingMiles, center, centerFrom: g.center ? "the tool" : "the client's confirmed pin", points: points.length, missing: g.missing, printedAverageRank: g.averageRank, competitors: g.competitors.length } };
           if (q("confirm") !== "1") return sendJson(res, 200, out), true;
           const r = store.importGridScan({ client, g, center, points, importedAt: now() });
           return sendJson(res, 200, { ...out, wrote: true, id: r.id, replaced: r.replaced }), true;
@@ -754,6 +777,12 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
       }
       // Google check jobs for Claude's tools (server/serpJobs.mjs): run_serp_check and qualify_keywords. A job runs here in the background, survives a restart,
       // and every answer is stored once. The caller follows GET /api/market/serp-jobs?job=.
+      if (p === "/api/market/check-locations" && req.method === "POST") {
+        const body = await readBody(req);
+        const { reviewCheckLocations } = await import("./checkLocations.mjs");
+        const audit = await reviewCheckLocations({ store, readTables, serpJobs, client: client || null, dryRun: body.dryRun !== false });
+        return sendJson(res, 200, { ok: true, ...audit }), true;
+      }
       if (p === "/api/market/serp-jobs/start" && req.method === "POST") {
         if (!serpJobs) return sendJson(res, 503, { ok: false, code: "serp-jobs-off", message: "Google check jobs aren't available on this server." }), true;
         const body = await readBody(req);

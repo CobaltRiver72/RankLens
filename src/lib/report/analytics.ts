@@ -32,11 +32,12 @@ export interface AnalyticsPart {
   stayed: AnalyticsFigure;
   /** Absent when no events count as leads for this client: leads are then not counted, and the report does not say 0. */
   leads: AnalyticsFigure | null;
-  /** 0–1: leads per visit. */
+  /** Leads per visit; null when leads are unconfigured or this period has no Google visits. */
   leadRate: AnalyticsFigure | null;
   topPages: { page: string; visits: number; leads: number }[];
   /** Some days of the month are approximate (Google folded, sampled or withheld some rows). */
   approx: boolean;
+  timeZone?: string | null; leadEvents?: string[]; comparisonBasis?: string; dailyChange?: {visits:number|null;leads:number|null};
 }
 
 const days = (p: { start: string; end: string }) => Math.round((Date.parse(`${p.end}T00:00:00Z`) - Date.parse(`${p.start}T00:00:00Z`)) / 86_400_000) + 1;
@@ -44,20 +45,20 @@ const pct1 = (frac: number | null) => (frac == null ? null : Math.round(frac * 1
 
 /** The part of the report, or null when the month has no visits to talk about. */
 export function buildAnalytics(a: AnalyticsInput | null | undefined): AnalyticsPart | null {
-  if (!a?.month || !(a.month.google.visits > 0)) return null;
+  if (!a?.month) return null;
   const m = a.month;
-  const p = a.previous && a.previous.google.visits > 0 ? a.previous : null;
+  const p = a.previous && a.previous.timeZone===m.timeZone && JSON.stringify(a.previous.leadEvents)===JSON.stringify(m.leadEvents) ? a.previous : null;
   // Last month's figure scaled to this month's days (31 days against 30 is not a rise), as the Search Console part does.
   const k = p ? days(m.period) / days(p.period) : 1;
   const fig = (now: number, prev: number | null, scale: boolean): AnalyticsFigure => ({ now, prev, changePct: prev == null ? null : pct1(changeRatio(scale ? prev * k : prev, now)) });
   const counted = m.leadEvents.length > 0;
   return {
-    period: m.period,
+    period: m.period, timeZone:m.timeZone, leadEvents:m.leadEvents, comparisonBasis:"monthly totals", dailyChange:{visits:p?pct1(changeRatio(p.google.visits*k,m.google.visits)):null,leads:p&&counted?pct1(changeRatio(p.google.leads*k,m.google.leads)):null},
     previousPeriod: p ? p.period : null,
-    visits: fig(m.google.visits, p?.google.visits ?? null, true),
+    visits: fig(m.google.visits, p?.google.visits ?? null, false),
     stayed: fig(m.google.stayed, p?.google.stayed ?? null, false),
-    leads: counted ? fig(m.google.leads, p && p.leadEvents.length ? p.google.leads : null, true) : null,
-    leadRate: counted ? fig(m.google.leadRate, p && p.leadEvents.length ? p.google.leadRate : null, false) : null,
+    leads: counted ? fig(m.google.leads, p && p.leadEvents.length ? p.google.leads : null, false) : null,
+    leadRate: counted && m.google.visits > 0 ? fig(m.google.leadRate, p && p.leadEvents.length && p.google.visits > 0 ? p.google.leadRate : null, false) : null,
     topPages: counted ? m.topPages.filter((x) => x.leads > 0).slice(0, 5) : [],
     approx: (m.approxDays ?? 0) > 0,
   };

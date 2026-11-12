@@ -50,7 +50,7 @@ const srv = await startThrowawayServer({
 try {
   const seed = {
     project: [P], workItem: [], playbook: [], annotation: [], gamePlanItem: [], issue: [], linkPlanItem: [], linkBudget: [], serpCheck: [], linkAction: [],
-    trackedKeyword: KW.map((q, i) => ({ id: `tk${i}`, projectId: P.id, query: q, status: "active", tier: i === 0 ? "money" : "supporting", createdAt: 1, updatedAt: 1 })),
+    trackedKeyword: KW.map((q, i) => ({ id: `tk${i}`, projectId: P.id, query: q, status: "active", location:"Naples,Florida,United States", tier: i === 0 ? "money" : "supporting", createdAt: 1, updatedAt: 1 })),
     servicePage: [], sitePage: [], reportAgency: [],
   };
   assert.equal((await srv.putVault(seed)).status, 200);
@@ -69,6 +69,7 @@ try {
     assert.ok(!res.isError, `${name}: ${text.slice(0, 600)}`);
     return JSON.parse(text);
   };
+  assert.equal((await srv.app("POST",`/api/reports/prefs?client=${P.id}`,{prefs:{settings:{device:"both"}}})).status,200,"fixture explicitly asks for its two recorded devices");
   await call("build_client_report", { project: P.id, month });
   const rep = await call("client_report", { project: P.id, month, includeHtml: true });
 
@@ -81,22 +82,23 @@ try {
   assert.equal(ceramic.tier, 1, "a money search is a main search");
   assert.equal(rk.keywords.find((k) => k.keyword === "window tint naples").tier, 2);
   assert.equal(rk.summary.phone.tracked, 2);
-  assert.match(rep.html, /On Google, phone/);
+  assert.match(rep.html, /Google \(computer\)/,"v2 labels the recorded Computer source");
+  assert.match(rep.html,/Google \(phone\)/,"Both preference visibly renders the separate Phone source");
 
   // the Business Profile: the client against the top 3, from the stored reviews and posts
   const g = rep.report.gbp;
   assert.ok(g, "the Business Profile part is built from the stores");
   const me = g.businesses.find((x) => x.isYou);
   assert.equal(me.name, "Sections Detailer");
-  assert.equal(me.newReviews, 4, "the client's reviews written in the month");
+  assert.equal(me.newReviews,null,"new-review data stays suppressed while its source repair is unverified");
   assert.deepEqual(me.replies, { answered: 3, of: 5 }, "answered of every stored review (the old one has no reply)");
   const r1 = g.businesses.find((x) => x.name === "Rival One");
-  assert.equal(r1.newReviews, 9);
+  assert.equal(r1.newReviews,null);
   assert.deepEqual(r1.posts?.month, 5, "a rival's posts in the month, from the posts stored for it");
   assert.equal(me.posts, null, "the client's own posts were never read: not a made-up zero");
   assert.deepEqual(g.history.map((h) => h.reviews), [90, 100], "the profile's history, one point per month");
-  assert.match(rep.html, /Your Google Business Profile/);
-  assert.match(rep.html, /Reviews against the top 3 shops/);
+  assert.match(rep.html, /Your Google listing/);
+  assert.match(rep.html, /Business[\s\S]*Rating[\s\S]*Reviews/,"the v2 listing comparison is visibly rendered");
   assert.match(rep.html, /Not available/, "a figure the reads did not give is said, never a zero");
   assert.ok(!rep.html.includes("—"));
   assert.doesNotMatch(rep.html.replace(/<style[\s\S]*?<\/style>/g, ""), /\bcid\b|SERP|\bCTR\b/);

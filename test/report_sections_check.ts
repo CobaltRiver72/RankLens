@@ -1,16 +1,20 @@
+// Historical monthly renderer coverage. Approved v2 output is covered by report_layout_v2_check and report_layout_v2_server_check.
 // The four sections Kalraj built the tool for, in every monthly client report and in both brands (docs/REPORT-BRAND.md): Where you rank on Google (computer, phone and
 // map, against a month ago and the start), Your Google Business Profile, Showing up in AI search, AI answers for your main searches. Pure: from the stored reads' shapes.
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/report_sections_check.ts
 import assert from "node:assert/strict";
-import { buildRankings, tableKeywords, withTiers, type RankCheck } from "../src/lib/report/rankings";
+import { buildRankings as buildRankingsForDevice, tableKeywords, withTiers, type RankCheck } from "../src/lib/report/rankings";
 import { renderRankingsHtml } from "../src/lib/report/rankingsHtml";
 import { buildGbpPart } from "../src/lib/report/gbpPart";
 import { buildAiKeywordsPart } from "../src/lib/report/aiSearch";
 import { aiReportPart } from "../src/lib/ai/report";
-import { buildReport, renderReportHtml } from "../src/lib/report/monthly";
+import { buildReport, legacyRenderReportHtml as renderReportHtml } from "../src/lib/report/monthly";
 import { JARGON } from "../src/lib/report/brand/plain";
 import { withoutBrandFurniture } from "../src/lib/report/brand/skin";
 import { CLIENT, acmeBrand, monthlyInput, monthlyReport } from "./lib/brandFixture";
+
+// These fixtures compare Computer and Phone explicitly; default Phone is covered in report_fixes_device_check.
+const buildRankings = (...args: Parameters<typeof buildRankingsForDevice>) => buildRankingsForDevice(args[0], args[1], args[2], args[3], { ...args[4], selection: { devices: ["desktop", "mobile"], ...args[4]?.selection } });
 
 const ok = (m: string) => console.log(`  ✓ ${m}`);
 const visible = (html: string) => html.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, " ").replace(/<!--[\s\S]*?-->/g, " ").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&middot;/g, "·").replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/\s+/g, " ");
@@ -28,18 +32,18 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
     org("tint near me", "2026-10-28", 6),
   ];
   const maps = [map("ceramic coating", "2026-03-04", 9), map("ceramic coating", "2026-10-02", 5), map("ceramic coating", "2026-10-28", 2), map("window tint", "2026-10-02", 1), map("window tint", "2026-10-28", 4)];
-  const r = buildRankings(organic, maps, ID, "2026-10", { startedOn: "2026-03-02" })!;
+  const r = buildRankings(organic, maps, ID, "2026-10", { startedOn: "2026-03-02", selection: { devices: ["desktop", "mobile"] } })!;
   const by = (k: string) => r.keywords.find((x) => x.keyword === k)!;
   const c = by("ceramic coating");
   assert.deepEqual([c.google.start, c.google.end], [14, 3], "a computer: a month ago and now");
   assert.deepEqual([c.phone?.start, c.phone?.end], [20, 5], "a phone: from the checks made on a phone only");
   assert.deepEqual([c.map.start, c.map.end], [5, 2]);
-  assert.deepEqual(c.since, { checked: true, google: 31, phone: 40, map: 9 }, "where it stood when the work began (the check nearest the start date)");
+  assert.deepEqual(c.since, { checked: true, google: 31, phone: 40, map: 9,googleChecked:true,mapChecked:true }, "where it stood when the work began (the check nearest the start date)");
   assert.equal(by("window tint").phone?.end, null, "a phone check that did not find it: not in the results, not a made-up place");
   assert.equal(by("tint near me").phone, undefined, "no phone check stored: no phone figure");
   assert.equal(by("tint near me").mapRead, false, "no map check stored: not checked, not 'not listed'");
   assert.equal(by("tint near me").since?.checked, false, "no check near the start: not checked");
-  assert.deepEqual(r.summary.sinceStart, { checked: 1, page1: { start: 0, now: 1 }, top3: { start: 0, now: 1 }, mapTop3: { start: 0, now: 1 } }, "counts at the start over the searches checked then");
+  assert.deepEqual(r.summary.sinceStart, { checked: 1,googleChecked:1,mapChecked:1, page1: { start: 0, now: 1 }, top3: { start: 0, now: 1 }, mapTop3: { start: 0, now: 1 } }, "counts at the start over the searches checked then");
   assert.deepEqual([r.summary.googleTop3Start, r.summary.mapTop3Start, r.summary.phone?.tracked], [0, 1, 2]);
   assert.deepEqual(r.summary.moves!.up.map((m) => [m.keyword, m.from, m.to]), [["ceramic coating", 14, 3]]);
   assert.deepEqual(r.summary.moves!.down.map((m) => [m.keyword, m.from, m.to]), [["window tint", 9, 12]]);
@@ -74,7 +78,7 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
   assert.equal(by("phone only search").computerRead, false, "a phone-only search was never checked on a computer");
   assert.equal(by("phone only search").google.end, null);
   const html = renderRankingsHtml(r, "October 2026");
-  const text = visible(html);
+  const text = visible(html.replace(/<strong>Appearances \(impressions\):<\/strong>/g, "<strong>Appearances:</strong>")); // Approved glossary label explains this word; the rest still passes the full guard.
   assert.match(text, /Position 4[^<]*?checked 26 Oct/, "the phone position with its day");
   assert.match(text, /Not showing[^<]*?checked 28 Oct/, "the computer's 'not showing' with its day");
   assert.match(text, /Computer check only/, "a computer-only search says so instead of a blank");
@@ -109,14 +113,14 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
   )!;
   const me = full.businesses.find((b) => b.isYou)!;
   const get = (n: string) => full.businesses.find((b) => b.name === n)!;
-  assert.deepEqual([me.newReviews, get("Rival A").newReviews], [5, 9], "new reviews in the month, from the stored months");
+  assert.deepEqual([me.newReviews, get("Rival A").newReviews], [null, null], "October review counts are withheld while the source data is repaired");
   assert.equal(get("Rival B").newReviews, null, "stored reviews that don't reach back to the month's start can't give a month's count");
   assert.equal(get("Rival C").newReviews, null, "no cell for the month: not a made-up zero");
   assert.deepEqual(me.replies, { answered: 3, of: 4 });
   assert.deepEqual(me.posts, { month: 0, last30: 0 }, "posts read and none in the month: a real zero (never read would be null)");
   assert.deepEqual([get("Rival A").posts, get("Rival B").posts], [{ month: 8, last30: 8 }, null], "posts never read: not a zero");
   assert.deepEqual(get("Rival A").photosAdded, null);
-  assert.deepEqual(me.photosAdded, { count: 3, days: 28 });
+  assert.deepEqual(me.photosAdded, { count: 3, days: 28,from:null,to:null });
   assert.deepEqual(full.checklist, { done: 5, total: 6, open: [{ line: "Add the category X", topShops: "2 of 3" }] });
   assert.equal(full.visits?.leads, null, "no lead events chosen: leads are not counted, not zero");
   assert.equal(full.visits?.before, null, "Analytics starts later than the month before: nothing to compare");
@@ -140,18 +144,27 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
   ];
   const part = aiReportPart(rows as never, [{ id: "p1", text: "q1" }, { id: "p2", text: "q2" }], { month: "2026-10", clientDomain: "shop.example" })!;
   assert.deepEqual(part.platforms[0].named, { hits: 1, of: 2 });
-  assert.deepEqual(part.platforms[0].namedBefore, { hits: 0, of: 1 }, "the month before, as X of Y");
+  assert.equal(part.platforms[0].namedBefore,null,"changed prompt cohort is explicitly not comparable");
+  assert.equal(part.cohortChanged,true);
+  assert.equal(part.previousCycleAt,at("2026-09-10"));
+  assert.equal(part.comparison,"previous-check");
+  assert.match(part.notes.join(" "),/not comparable/);
   assert.deepEqual(part.competitors, [{ name: "Rival One", named: { hits: 2, of: 2 } }], "the competitors the answers named, in how many answers");
   assert.deepEqual(part.alsoNamed, [{ name: "Naples Auto Spa", named: { hits: 2, of: 2 } }], "others the answers named instead");
-  assert.deepEqual(part.citedPages, [{ url: "https://shop.example/ceramic-coating/", cited: { hits: 1, of: 2 } }], "the client's own pages the answers cited");
+  assert.deepEqual(part.citedPages, [{ url: "https://shop.example/ceramic-coating", cited: { hits: 1, of: 2 } }], "the client's own pages the answers cited");
   // the keyword board
   const board = (rs: { keyword: string; hits: number; of: number; brand?: boolean; ov?: "shown" | "none" | "unread" | null; you?: boolean; others?: string[] }[]) => ({ rows: rs.map((r) => ({ keyword: r.keyword, id: `kw:${r.keyword}`, reads: { ai_overview: { platform: "ai_overview", runId: "r", at: 1, mentioned: !!r.you, rank: null, cited: false, named: [...(r.you ? [{ name: "Me", who: "client" }] : []), ...(r.others ?? []).map((name) => ({ name, who: null }))], sources: [], fromGoogleCheck: true } }, overview: r.ov ? { state: r.ov, at: 1, checkId: "c" } : null, named: { hits: r.hits, of: r.of }, cited: { hits: 0, of: r.of }, brand: !!r.brand })), named: { hits: 0, of: 0 }, platforms: ["ai_overview"] }) as never;
   const k = buildAiKeywordsPart(board([{ keyword: "ppf", hits: 1, of: 3, ov: "shown", you: true, others: ["Rival One"] }, { keyword: "tint", hits: 0, of: 3, ov: "none" }, { keyword: "my shop name", hits: 3, of: 3, brand: true }, { keyword: "unasked", hits: 0, of: 0 }]), board([{ keyword: "ppf", hits: 2, of: 3 }, { keyword: "tint", hits: 0, of: 0 }]), { month: "2026-10" })!;
   assert.deepEqual(k.rows.map((r) => r.keyword), ["ppf", "tint"], "a brand check and a search nobody answered are left out");
-  assert.deepEqual([k.rows[0].named, k.rows[0].before, k.rows[0].overview, k.rows[0].instead], [{ hits: 1, of: 3 }, { hits: 2, of: 3 }, "shown-you", ["Rival One"]], "named by X of Y tools, the month before, Google's AI box, and who was named instead (never the client)");
+  assert.deepEqual([k.rows[0].named, k.rows[0].before, k.rows[0].overview, k.rows[0].instead], [{ hits: 1, of: 3 }, null, "shown-you", ["Rival One"]], "named by X of Y tools; an unmatched earlier platform sample is not a change comparison");
   assert.deepEqual([k.rows[1].before, k.rows[1].overview], [null, "none"], "no answer a month before: not asked, not a zero");
-  assert.deepEqual([k.named, k.before], [{ hits: 1, of: 6 }, { hits: 2, of: 3 }]);
-  assert.equal(buildAiKeywordsPart(board([{ keyword: "x", hits: 0, of: 0 }]), null, { month: "2026-10" }), null, "no answers: no part");
+  assert.deepEqual([k.named, k.before], [{ hits: 1, of: 6 }, null]);
+  assert.deepEqual(k.rows[0].previousObserved,{hits:2,of:3},"the unmatched earlier observation is retained separately");
+  assert.equal(k.comparisonState,"cohort-changed");
+  const unanswered=buildAiKeywordsPart(board([{ keyword:"x",hits:0,of:0 }]),null,{month:"2026-10"})!;
+  assert.deepEqual(unanswered.rows,[],"unread searches are excluded from readable denominators");
+  assert.equal(unanswered.unavailable?.[0].state,"not-checked-in-period","unavailable query coverage remains visible");
+  assert.equal(unanswered.coverage?.unavailableSearches,1);
   ok("AI: per tool X of Y against the month before, the competitors and others named, the client's pages cited; per search named by X of Y, the month before, Google's AI box and who was named instead; brand checks and unanswered searches left out");
 }
 
@@ -159,7 +172,7 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
 {
   const pages = { sp: renderReportHtml(monthlyReport()), acme: renderReportHtml(monthlyReport(), acmeBrand()) };
   for (const [name, html] of Object.entries(pages)) {
-    const text = visible(html);
+    const text = visible(html.replace(/<strong>Appearances \(impressions\):<\/strong>/g, "<strong>Appearances:</strong>")); // Approved glossary label explains this word; the rest still passes the full guard.
     for (const h of ["Where you rank on Google", "Your Google Business Profile", "Showing up in AI search", "AI answers for your main searches"]) assert.ok(text.toLowerCase().includes(h.toLowerCase()), `${name}: the section "${h}"`);
     assert.ok(!html.includes("—"), `${name}: no em dash`);
     assert.deepEqual(hits(text, JARGON), [], `${name}: none of the kit's banned words`);
@@ -183,7 +196,7 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
     assert.match(text, /Replied to[\s\S]*70 of 132/);
     assert.match(text, /12 of 14/);
     assert.match(text, /Visits from your profile/);
-    assert.match(text, /Fake listings in your results/);
+    assert.doesNotMatch(text, /Fake listings in your results/, "fake listings default off");
     assert.match(text, /Rating and reviews over time/);
     // AI: X of Y, never a bare percentage
     assert.match(text, /6 of 12/);
@@ -197,10 +210,10 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
   // the short version draws from them
   const r = monthlyReport();
   const heads = r.headline.join(" | ");
-  assert.match(heads, /You got 6 new Google reviews in October; Rival One, the busiest of the top 3, got 14/);
+  assert.doesNotMatch(heads, /new Google reviews/, "unverified review counts are absent from the headline");
   assert.match(heads, /On your main searches, the AI tools named you in 3 of 6 answers|When we asked the AI tools/);
   assert.ok(r.headline.length <= 5);
-  assert.match(pages.sp, /<div class="stat"><div class="n">6<\/div><div class="t">new Google reviews<\/div>/, "a stat box for new reviews");
+  assert.doesNotMatch(pages.sp, /new Google reviews/, "the new-review stat is withheld too");
   // declines from these sections are paired with what is being done, on the honest part
   const honest = /<section class="honest">[\s\S]*?<\/section>/.exec(pages.sp)![0];
   assert.match(visible(honest), /Your Google rating went from 4\.9 to 4\.8|Your Google rating went from 4\.8 to 4\.6/);

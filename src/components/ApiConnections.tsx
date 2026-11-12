@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
 import { ICON } from "@/lib/ui/sizes";
 
-type ProviderId = "dataforseo" | "ahrefs" | "semrush" | "mangools";
+type ProviderId = "dataforseo" | "ahrefs" | "semrush" | "mangools" | "slack" | "openai";
 interface ProviderStatus {
   label: string;
   configured: boolean;
@@ -35,12 +35,19 @@ const FIELDS: Record<ProviderId, { name: string; label: string; secret: boolean;
   ahrefs: [{ name: "key", label: "API key", secret: true, placeholder: "from Ahrefs → Account → API keys" }],
   semrush: [{ name: "key", label: "API key", secret: true, placeholder: "from Semrush → Subscription info → API units" }],
   mangools: [{ name: "key", label: "API token", secret: true, placeholder: "from Mangools → Account → API tokens" }],
+  slack: [
+    { name: "botToken", label: "Bot token", secret: true, placeholder: "xoxb-… (Slack app → OAuth & Permissions)" },
+    { name: "signingSecret", label: "Signing secret", secret: true, placeholder: "Slack app → Basic Information → App Credentials" },
+  ],
+  openai: [{ name: "key", label: "API key", secret: true, placeholder: "sk-… (platform.openai.com → API keys)" }],
 };
 const USE: Record<ProviderId, string> = {
   dataforseo: "Google rank checks, index checks, backlinks",
   ahrefs: "DR / traffic checks, backlinks",
   semrush: "backlinks",
   mangools: "competitor backlinks (the plan's monthly Backlink rows, no dollars)",
+  slack: "the RankLens bot in Slack (Settings → Slack bot has the setup steps)",
+  openai: "the AI that writes the Slack bot's answers (a daily dollar limit applies)",
 };
 
 async function api(method: string, query = "", body?: unknown) {

@@ -1,3 +1,21 @@
+import { reportEligibility, classificationPlan, PARKED_REPORT_CLIENTS } from "./reportEligibility.mjs";
+import { normalizeSyndicationUrl } from "../src/lib/pr/syndication.ts";
+import { OUTLET_LOGOS } from "../src/lib/pr/outletLogos.ts";
+import { publicationCampaigns, selectPublicationHighlights, arrangePublicationHighlights, selectablePublicationPlacement, publisherLogoAssets } from "../src/lib/pr/publicationEvidence.ts";
+import { approvedNames, IDENTITY_VERSION, normalizeIdentity } from "../src/lib/identity/classifier.ts";
+import { relevantProfileOpportunities } from "../src/lib/report/profileOpportunities.ts";
+import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { createReportPolicy, REPORT_POLICY_VERSION, REPORT_RELEASE_ID, REPORT_PRESENTATION_VERSION, MONTHLY_STANDARD } from "./reportPolicy.mjs";
+import { createReportWorkPlan } from "./reportWorkPlan.mjs";
+import { reportReadiness } from "../src/lib/report/health.ts";
+import { buildSetupInventory } from "../src/lib/report/setup.ts";
+import { applySelection } from "../src/lib/report/selectionApply.ts";
+import { phoneReport } from "../src/lib/report/phoneView.ts";
+import { autoCards, resolvedCards } from "../src/lib/report/cards.ts";
+import { priorityGroupCards } from "../src/lib/report/priorityGroups.ts";
+import { resolveEditorial, patchEditorial, glossaryOf, glossaryEntries, CEO_NOTE, termKey } from "../src/lib/report/editorial.ts";
+import { reportMetricAllowed } from "../src/lib/report/sources.ts";
 // Automatic client reports (docs/REPORTS-PLAN.md §3). On the 4th of each month (Search Console has settled) the server builds every active
 // client's report for the month before as a DRAFT and stores it (reportStore.mjs). The owner opens it in the Reports screen, edits the headline or
 // any line, and approves it: that locks it and gives a private share link. A draft can be rebuilt any time; an approved report stays as it was.
@@ -5,8 +23,12 @@
 // NOTHING is ever sent: no email, no message, no upload. A report reaches a client only when a person copies its link or prints it.
 // RANKLENS_REPORTS=0 turns the monthly timer off.
 
+import { reportCopy, clientCopyItems, numbersAllowed, copyText, priorityDescriptionEdits, priorityDescriptionTarget } from "../src/lib/report/content.ts";
+import { syncHeadlineNumbers, headlineNumberWarnings } from "../src/lib/report/headlineNumbers.ts";
 import { lineProblem } from "../src/lib/report/evidence.ts";
-import { renderReportHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections } from "../src/lib/report/monthly.ts";
+import { renderReportHtml, renderReportCatalogHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections, reportStats } from "../src/lib/report/monthly.ts";
+import { groupMarkets } from "../src/lib/market/markets.ts";
+import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
 import { PINNED, SECTION_IDS, applyPatch, editsOf, headingOf, layOut, normalisePrefs, prefsOf, resolveCustom } from "../src/lib/report/custom.ts";
 import { buildGoalsPart, normaliseGoals, suggestGoals } from "../src/lib/report/goals.ts";
 import { draftPatchOf, normaliseTemplate } from "../src/lib/report/template.ts";
@@ -14,6 +36,7 @@ import { SUPPORTS, mergeSelection, normaliseSelection, selectionProblems } from 
 import { buildSinceReport, renderSinceHtml } from "../src/lib/report/since.ts";
 import { buildYearReport, renderYearHtml } from "../src/lib/report/year.ts";
 import { buildPortfolio, portfolioRow, renderPortfolioHtml } from "../src/lib/report/portfolio.ts";
+import { packageReport } from "../src/lib/packages/report.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { SP_BRAND, brandKey, brandLabel, choiceOf, resolveBrand } from "../src/lib/report/brand/brands.ts";
 import { readJsonBody } from "./v1Api.mjs";
@@ -29,7 +52,7 @@ const SHARE_BACKFILL_MONTHS = 6;
 const SHARE_SOFAR_EVERY = 20 * HOUR;
 /** The parts of a report the owner can take out before approving it. */
 const HIDEABLE = new Set(["marketShare"]);
-const TABLES = ["project", "workItem", "linkPlanItem", "prRelease", "syndication", "issue", "annotation", "googleUpdate", "trackedKeyword"];
+const TABLES = ["project", "workItem", "linkPlanItem", "prRelease", "syndication", "issue", "annotation", "googleUpdate", "trackedKeyword", "servicePage", "profileEntry"];
 const bad = (status, code, message) => Object.assign(new Error(message), { status, code });
 const ym = (ms) => new Date(ms).toISOString().slice(0, 7);
 /** The page a report is saved as. It must pass the hard rules (the agency's name, "disavow") whatever text built it; otherwise nothing is saved. */
@@ -54,12 +77,99 @@ function guardedHtml(report, preparedBy, brand = SP_BRAND) {
  *   sendJson: Function, now?: () => number, log?: Console,
  * }} o
  */
-export function createReportService({ store, vault, buildFor, available = null, evidence = null, snapshotFor, patterns = async () => null, costs = null, overviewAt = null, sendJson, now = Date.now, log = console, liveTtlMs = 30_000 }) {
+export function createReportService({ store, vault, buildFor, available = null, evidence = null, snapshotFor, patterns = async () => null, costs = null, overviewAt = null, sendJson, now = Date.now, log = console, liveTtlMs = 30_000, packages = null, workPlan = null, workPlanGate = null, performance = null, readScope = null, zone = () => "America/Los_Angeles" }) {
   let timer = null;
   let baselineTimer = null;
   let summaryTimer = null;
   const state = { lastRunAt: null, last: null, lastError: null };
   const building = new Map();
+  // Ephemeral progress for the existing builder; no second scheduler or persistent job system.
+  const buildJobs = new Map();
+  const jobView = job => ({ id:job.id, client:job.client, month:job.month, state:job.state, startedAt:job.startedAt, finishedAt:job.finishedAt??null, ...(job.error?{error:job.error}:{}), ...(job.builtAt?{builtAt:job.builtAt,builds:job.builds}:{}) });
+  function buildJobStatus(clientId, month, expectedId=null) {
+    const job=buildJobs.get(`${clientId}|${month}`);
+    if(expectedId && job?.id!==expectedId)return {state:'interrupted',id:expectedId,client:clientId,month,message:'This update is no longer tracked after a server restart or a newer request. Check the stored draft before starting another update.'};
+    if(job)return jobView(job);
+    return {state:building.has(`${clientId}|${month}`)?'running':'idle',id:null,client:clientId,month};
+  }
+  async function startBackgroundBuild({clientId,month,preparedBy}) {
+    if(!MONTH_RE.test(month))throw bad(400,'bad-request','month=yyyy-mm is required');
+    if(month>(await ownerDate()).slice(0,7))throw bad(400,'bad-request',"That month hasn't started yet.");
+    await requireEligible(await project(clientId), month);
+    // A cheap metadata read refuses an approved report before any work is queued.
+    if(store.get(clientId,month)?.status==='approved')throw new Locked();
+    const key=`${clientId}|${month}`,current=buildJobs.get(key);
+    if(current?.state==='running')return jobView(current);
+    const job={id:randomUUID(),client:clientId,month,state:'running',startedAt:now()};
+    buildJobs.set(key,job);
+    // Completed entries may be dropped; running promises always retain their progress entry.
+    if(buildJobs.size>200)for(const [oldKey,old]of buildJobs){if(oldKey!==key&&old.state!=='running'){buildJobs.delete(oldKey);if(buildJobs.size<=200)break;}}
+    const promise=building.get(key)??build({clientId,month,preparedBy});
+    void promise.then(report=>{job.state='complete';job.finishedAt=now();job.builtAt=report.builtAt;job.builds=report.builds;},error=>{job.state='failed';job.finishedAt=now();job.error={code:error?.code??'report-build',message:error?.status?String(error.message):'The report update could not finish. The previous saved draft is unchanged.'};log.warn?.(`[reports] background update: ${error?.message??error}`);});
+    return jobView(job);
+  }
+  const policy=store.db ? createReportPolicy({store,now}) : null;
+  workPlan ??= vault.patch ? createReportWorkPlan({vault,now,zone,contextFor:async(p,targetMonth)=>{
+    const reportMonth=prevMonth(targetMonth), months=[...new Set([reportMonth,...store.months().filter(m=>m<=reportMonth)])].sort().reverse();
+    const priorities=months.map(month=>({month,rows:editsFor(p.id,month).priorities??[]})).find(x=>x.rows.some(p=>/\b(add|improve|write|prepare|update|revise|answer|build|continue)\b/i.test(p.text)));
+    return {...(packages?{clientPackage:await packages.get(p.id,targetMonth)}:{}),approvedPriorities:(priorities?.rows??[]).map((priority,i)=>({...priority,id:`${priorities.month}:priority:${i}`,source:'report-draft-priority'}))};
+  }}) : null;
+  async function eligibility(p, month, resolvePackage = null) {
+    const pkg = !packages ? null : resolvePackage ? await resolvePackage(p,month) : packages.resolveKnownProject ? await packages.resolveKnownProject(p,month) : await packages.get(p.id,month);
+    return reportEligibility(p, pkg);
+  }
+  async function requireEligible(p, month) {
+    const e = await eligibility(p, month);
+    if (!e.included) throw bad(409, e.code ?? 'report-excluded', `SEO report excluded: ${e.reason}. Stored reports are unchanged.`);
+  }
+  // A preview token binds the exact action and whole project snapshot; a stale or
+  // restarted preview cannot authorize a write. The vault's version check closes the race.
+  const classificationPreviews = new Map();
+  const snapshotDigest = snap => createHash('sha256').update(JSON.stringify({mtimeMs:snap?.mtimeMs ?? null, projects:snap?.tables?.project ?? []})).digest('hex');
+  function classificationReview(snap, action, token, dryRun) {
+    const digest = snapshotDigest(snap), actionDigest = createHash('sha256').update(JSON.stringify(action)).digest('hex');
+    if (dryRun) {
+      const reviewToken = randomUUID();
+      for (const [key, preview] of classificationPreviews) if (preview.expiresAt <= now()) classificationPreviews.delete(key);
+      classificationPreviews.set(reviewToken,{digest,actionDigest,expiresAt:now()+15*60_000});
+      return reviewToken;
+    }
+    const preview = classificationPreviews.get(token);
+    if (!preview || preview.expiresAt <= now() || preview.digest !== digest || preview.actionDigest !== actionDigest) throw bad(409,'classification-preview-required','Preview these exact classification changes again before applying them.');
+    return token;
+  }
+  async function classificationMigration({dryRun = true, reviewToken} = {}) {
+    const snap = await vault.read(['project']);
+    const plan = classificationPlan(snap?.tables.project ?? []);
+    const token = classificationReview(snap,{kind:'migration',plan},reviewToken,dryRun);
+    if (dryRun) return {dryRun, plan, reviewToken:token};
+    if (!vault.patch) throw bad(503, 'unavailable', 'Classification storage is unavailable.');
+    const changes = plan.filter(x => x.change);
+    const ops = changes.map(x => { const p = snap.tables.project.find(p => p.id === x.id); return {op:'put', table:'project', keyPath:'id', row:{...p, reportingClassification:x.after, reportingClassificationHistory:[...(p.reportingClassificationHistory ?? []), {before:x.before, after:x.after, at:now(), by:'owner-brief-2026-11-11'}]}}; });
+    if (ops.length) { const result = await vault.patch(ops, snap.mtimeMs); if (!result.ok) throw bad(result.status === 412 ? 409 : result.status, 'classification-conflict', 'Projects changed; preview the classification migration again.'); }
+    classificationPreviews.delete(token);
+    return {dryRun, plan, applied:changes.length};
+  }
+  async function setClassification({clientId, status, reason, dryRun = true, reviewToken}) {
+    if (!['seo','excluded'].includes(status)) throw bad(400, 'bad-classification', 'status must be seo or excluded.');
+    if (status === 'excluded' && (typeof reason !== 'string' || !reason.trim())) throw bad(400, 'bad-classification', 'An exclusion reason is required.');
+    const snap = await vault.read(['project']);
+    const p = snap?.tables.project?.find(x => x.id === clientId && !x.trashedAt && !x.deletedAt);
+    if (!p) throw bad(404, 'not-found', 'No such client.');
+    const before = p.reportingClassification ?? null;
+    const after = {status, ...(status === 'excluded' ? {reason:reason.trim().slice(0,300)} : {}), source:'owner'};
+    const token = classificationReview(snap,{kind:'client',clientId,before,after},reviewToken,dryRun);
+    if (dryRun) return {dryRun,clientId,before,after,reviewToken:token};
+    if (!vault.patch) throw bad(503, 'unavailable', 'Classification storage is unavailable.');
+    const row = {...p, reportingClassification:after, reportingClassificationHistory:[...(p.reportingClassificationHistory ?? []),{before,after,at:now(),by:'owner'}]};
+    const result=await vault.patch([{op:'put',table:'project',keyPath:'id',row}],snap.mtimeMs);
+    if (!result.ok) throw bad(result.status === 412 ? 409 : result.status, 'classification-conflict', 'Project changed; preview again.');
+    classificationPreviews.delete(token);
+    return {dryRun,clientId,before,after};
+  }
+  const ownerDate=async(ms=now())=>new Intl.DateTimeFormat('en-CA',{timeZone:typeof zone==='function'?await zone():zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ms));
+  const fleetMigration=async({dryRun=true}={})=>policy?.migrate((await vault.read(['project']))?.tables.project??[],{dryRun})??{dryRun,version:REPORT_POLICY_VERSION,note:'Policy store unavailable'};
+
 
   /**
    * Whose name this client's reports carry (docs/REPORT-BRAND.md): Shop Positioner unless the client record picked one of the agencies (vault table
@@ -108,8 +218,19 @@ export function createReportService({ store, vault, buildFor, available = null, 
    */
   async function present(kind, r, snap = null) {
     if (!r) return r;
+    // A just-built draft already contains the validated current render; do not redraw it a second time.
+    if(kind === "monthly" && snap === "just-built" && r.status === "draft"){const mark=markOf(r.html);if(mark.key)return {...r,brand:mark.key.startsWith("agency:")?{kind:"agency",agencyId:mark.key.split(":")[1],name:mark.name??"an agency"}:{kind:"sp",name:SP_BRAND.name}};}
     const cur = await brandOf(r.client, snap);
+    if(r.status==="approved"){const mark=markOf(r.html);const brand=mark.key && mark.key!==brandKey(cur)?mark.key.startsWith("agency:")?{kind:"agency",agencyId:mark.key.split(":")[1],name:mark.name??"an agency"}:{kind:"sp",name:SP_BRAND.name}:r.brand??brandLabel(cur);return {...r,brand};} // Exact approved HTML is immutable, including legacy pages.
     if (!r.html) return { ...r, brand: brandLabel(cur) };
+    if (kind === "monthly" && r.status === "draft" && r.report) {
+      // Drafts read current stored publication evidence, including older campaigns
+      // and newly recorded outlets. A failed read retains the last saved snapshot.
+      let candidates=null;try{candidates=await publicationOptions(r.client);}catch(e){log.warn?.(`[reports] publication highlights: ${e?.message||e}`);}
+      const base=candidates ? {...r.report,publicationCandidates:candidates} : r.report;
+      const report = decorate(base, r.client, r.month,!!r.headlineEdit?.length);
+      return {...r, report, html:guardedHtml(report, r.preparedBy, cur), brand:brandLabel(cur)};
+    }
     const mark = markOf(r.html);
     if (r.report && (!mark.key || (mark.key !== brandKey(cur) && r.status !== "approved"))) {
       try {
@@ -143,15 +264,61 @@ export function createReportService({ store, vault, buildFor, available = null, 
   /** The choices that change what is READ when a report is built (dates, scans, chart blocks): a change in them takes a rebuild; the rest is only redrawn. */
   const builtWithOf = (clientId, month) => {
     const r = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
-    return { rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
+    return { reportVersion: REPORT_POLICY_VERSION, release:REPORT_RELEASE_ID, presentationVersion:REPORT_PRESENTATION_VERSION, settings: settingsOf(prefsFor(clientId)), rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
   };
+  async function publicationOptions(clientId) {
+    const tables=(await vault.read(['prRelease','syndication']))?.tables;
+    if(!Array.isArray(tables?.prRelease)||!Array.isArray(tables?.syndication))return null;
+    return publicationCampaigns(clientId,null,await ownerDate(),tables.prRelease,tables.syndication).map(c=>({...c,placements:c.placements.filter(selectablePublicationPlacement)}));
+  }
+  function allowedLogos(url, asset = null) {
+    let host;try{host=new URL(url).hostname.toLowerCase().replace(/^www\./,'');}catch{return [];}
+    const known=Object.entries(OUTLET_LOGOS).filter(([,logo])=>logo.hosts.some(h=>host===h||host.endsWith('.'+h))).map(([name])=>name);
+    if(asset?.host===host)known.push(`stored:${host}`);return known;
+  }
+  async function publicationLibrary() {
+    const tables=(await vault.read(['prRelease','syndication']))?.tables;
+    if(!Array.isArray(tables?.prRelease)||!Array.isArray(tables?.syndication))throw bad(503,'publication-unavailable','Saved publication evidence could not be read.');
+    const day=await ownerDate(),clients=[...new Set(tables.prRelease.map(r=>r.projectId).filter(Boolean))];
+    const eligible=new Set(clients.flatMap(id=>publicationCampaigns(id,null,day,tables.prRelease,tables.syndication).flatMap(c=>c.placements.map(p=>`${id}|${p.url}`))));
+    const groups=new Map(),assets=publisherLogoAssets(tables.syndication,day);
+    for(const row of tables.syndication){const url=normalizeSyndicationUrl(row.url);if(!url)continue;const host=new URL(url).hostname.toLowerCase().replace(/^www\./,'');let item=groups.get(host);if(!item){const asset=assets.get(host),logos=allowedLogos(url,asset);item={domain:host,name:row.outletName||host,logoOptions:logos,display:logos.length?'logo':'plain-name',...(asset?{logoSourceUrl:asset.sourceUrl,logoSha256:asset.sha256}:{}),evidenceAvailable:false};groups.set(host,item);}if(eligible.has(`${row.projectId}|${url}`))item.evidenceAvailable=true;}
+    return [...groups.values()].sort((a,b)=>a.domain.localeCompare(b.domain));
+  }
+  async function validatePublications(clientId, selection) {
+    if (!selection) return;
+    const all=await publicationOptions(clientId);if(!all)throw bad(503,'publication-unavailable','Saved publication evidence could not be read. Try again before changing highlights.');
+    const allowed=new Set(all.flatMap(c=>[c.releaseId,...c.placements.map(p=>p.url)]));
+    for(const value of [...(selection.include??[]),...(selection.exclude??[]),...(selection.pin??[])]) if(!allowed.has(value)) throw bad(400,'bad-edit',`Publication selection is not eligible for this client: ${value}. Read report_layout for available evidence.`);
+    const placements=new Map(all.flatMap(c=>c.placements.map(p=>[p.url,p])));
+    for(const [url,logo] of Object.entries(selection.logos??{})) if(!placements.has(url)||logo!==null&&logo!=='none'&&!allowedLogos(url,placements.get(url)?.logoAsset).includes(logo))throw bad(400,'bad-edit',`Logo choice is not supported for this publication: ${url}.`);
+  }
+  // Approval must freeze the same evidence-backed draft that was previewed.
+  async function syncPublicationDraft(clientId,month) {
+    const cur=store.get(clientId,month,{body:true});if(!cur?.report||cur.status!=='draft')return cur;
+    const candidates=await publicationOptions(clientId);if(!candidates)return cur;
+    const report=decorate({...cur.report,publicationCandidates:candidates},clientId,month,!!cur.headlineEdit?.length);
+    const html=guardedHtml(report,cur.preparedBy,await brandOf(clientId));
+    if(html===cur.html&&JSON.stringify(report)===JSON.stringify(cur.report))return cur;
+    return store.rerender({client:clientId,month,report,html});
+  }
   /** The report with this client's preferences, this draft's edits and its goals laid on (stored in the report, so the page and an approved report keep what they were made with). */
-  function decorate(report, clientId, month) {
+  function decorate(report, clientId, month,ownerHeadline=false) {
     const { custom: _c, goals: _g, ...base } = report;
+    // Repair only the recognized legacy generated comparison; saved owner headlines retain their words.
+    if(!ownerHeadline&&!base.builtHeadline && base.rankings?.summary.comparable!==base.rankings?.summary.tracked)base.headline=base.headline.map(line=>line.replace(/^(\d+ of the \d+ searches we track are on page 1 of Google(?: \((?:phone|computer)\))?), against \d+ of \d+ at the start of the month\.$/,'$1.'));
     const custom = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
+    if (custom?.kpis) custom.kpis = custom.kpis.filter((k) => reportMetricAllowed(k.metric, settingsOf(prefsFor(clientId))));
     const next = nextMonthOf(month);
-    const goals = buildGoalsPart({ month, nextMonth: next, last: store.goals.get(clientId, month)?.goals, next: store.goals.get(clientId, next)?.goals, marketShare: base.marketShare });
-    return { ...base, ...(custom ? { custom } : {}), ...(goals ? { goals } : {}) };
+    const goals = buildGoalsPart({ month, nextMonth: next, last: store.goals.get(clientId, month)?.goals, next: store.goals.get(clientId, next)?.goals, marketShare: base.marketShare, measurementBasis:base.setup?.cohort&&base.setup?.version?{calculationVersion:base.setup.version,cohort:base.setup.cohort}:null });
+    const clientPackage=packages?.peek(clientId,base.client.name,month);
+    const arranged=base.publicationCandidates ? arrangePublicationHighlights(base.publicationCandidates,month,custom?.selection?.pr) : null;
+    const selectedPublications=arranged?.campaigns ?? base.publicationCampaigns;
+    const decorated = { ...base, ...(selectedPublications ? {publicationCampaigns:selectedPublications}:{}), ...(arranged?{publicationHighlightOrder:arranged.order}:{}), ...(clientPackage?{clientPackage,nextClientPackage:packages.peek(clientId,base.client.name,next),notes:[...(base.notes??[]).filter(n=>!n.startsWith("Package: ")),...clientPackage.warnings.map(w=>"Package: "+w)]}:{}), editorial:resolveEditorial(store.editorial?.get().settings, prefsFor(clientId), editsFor(clientId, month)), ...(custom ? { custom } : {}), ...(goals ? { goals } : {}) };
+    const copyWarnings=copyFor(decorated,prefsFor(clientId).content,editsFor(clientId,month).content).warnings;
+    decorated.readiness=reportReadiness(decorated,[...copyWarnings,...headlineNumberWarnings(decorated)]);
+    decorated.glossary = glossaryEntries(renderReportHtml(decorated).split('<section id="glossary">')[0], decorated.editorial);
+    return decorated;
   }
   /** A draft's page and data drawn again from what is stored now (a goal, a preference or an edit changed). An approved report is never touched (Locked). */
   async function refreshDraft({ clientId, month }) {
@@ -160,9 +327,10 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if (cur.status === "approved") throw new Locked();
     // Hiding "Your share of the market" also changes the headline and the honest part: that takes a rebuild.
     if (JSON.stringify(cur.report.builtWith ?? { rankings: null, mapGrid: null, kpis: [] }) !== JSON.stringify(builtWithOf(clientId, month))) return build({ clientId, month });
-    const want = new Set([...ownerHiddenOf(cur.report), ...(resolveCustom(prefsFor(clientId), editsFor(clientId, month))?.hidden ?? []).filter((x) => HIDEABLE.has(x))]);
+    const want = new Set([...ownerHiddenOf(cur.report), ...(resolveCustom(prefsFor(clientId), editsFor(clientId, month))?.hidden ?? [])]);
     if (cur.report.marketShare && want.has("marketShare") !== !!cur.report.hidden?.includes("marketShare")) return build({ clientId, month });
-    const report = decorate(cur.report, clientId, month);
+    const candidates=await publicationOptions(clientId);
+    const report = decorate(candidates ? {...cur.report,publicationCandidates:candidates} : cur.report, clientId, month);
     return store.rerender({ client: clientId, month, report, html: guardedHtml(report, cur.preparedBy, await brandOf(clientId)) });
   }
 
@@ -179,15 +347,17 @@ export function createReportService({ store, vault, buildFor, available = null, 
     // A report is built from the vault as it is now, not from a table read a moment ago (the Work Log was just written by the evidence run).
     clearTableCache();
     const { tables } = await readTables(TABLES);
-    return reportFor({ ...p, domain: projectDomain(p) ?? undefined }, { month, today: new Date(now()).toISOString().slice(0, 10), preparedBy, tables, withResults: true, share, hidden, selection, kpis, shareAt });
+    return reportFor({ ...p, reportSettings: settingsOf(prefsFor(p.id)), domain: projectDomain(p) ?? undefined }, { month, today: await ownerDate(), preparedBy, tables, withResults: true, share, hidden, selection, kpis, shareAt });
   }
   const make = buildFor ?? defaultBuild;
+  // One bounded, version-checked set of reporting tables per read phase; writes stay outside the reused phase.
+  const inReadSnapshot = async (fn) => readScope ? readScope(await vault.read([...TABLES, "reportAgency"]), fn) : fn();
   // The owner's own headline replaces the built one on the page; the built one is kept (`builtHeadline`) so it can come back.
   const withEdit = (report, edit) => (Array.isArray(edit) && edit.length ? { ...report, builtHeadline: report.headline, headline: edit } : report);
 
   // --- frozen snapshots: the baseline, the monthly summaries, and "Since we started" (docs/DATA-PLAN.md §5.2, §6) ---
   const SNAP_TABLES = ["workItem", "linkPlanItem", "issue"];
-  const today = () => new Date(now()).toISOString().slice(0, 10);
+  const today = () => new Intl.DateTimeFormat("en-CA",{timeZone:"America/Los_Angeles",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(now()));
   const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
   const validDay = (d) => typeof d === "string" && DAY_RE.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
   /** The snapshot builder: the same code the server runs for a report, on the vault's tables as they are now. */
@@ -252,12 +422,13 @@ export function createReportService({ store, vault, buildFor, available = null, 
    */
   async function summaryTickOnce({ force = false } = {}) {
     const t = now();
-    const day = new Date(t).getUTCDate();
+    const scheduleDay=await ownerDate(t);
+    const day = Number(scheduleDay.slice(-2));
     const out = { written: 0, failed: 0, skipped: 0 };
     // A summary is frozen for good, so it waits for the month's last day to be final in the store: a day is marked final once it is 4 days
     // old (server/gscIngest.mjs FINAL_AFTER_DAYS), by a sync that may run hours into the 4th. The draft reports still build from the 4th.
     if (!force && day < 5) return { ...out, note: "before the 5th: the month's last day isn't final in the Search Console store yet" };
-    const last = prevMonth(ym(t));
+    const last = prevMonth(scheduleDay.slice(0,7));
     const projects = (await vault.read(["project"]))?.tables.project ?? [];
     const have = store.summaryMonths();
     const baselineDates = store.baselineDates();
@@ -301,7 +472,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if (have?.kind === "final") return have;
       const p = await project(clientId);
       const who = { id: p.id, name: p.name };
-      const running = month >= ym(now());
+      const running = month >= (await ownerDate()).slice(0,7);
       if (!overviewAt) return store.marketShare.save({ client: clientId, month, kind: "unavailable", snapshot: unavailableSnapshot(who, month, "The market overview is not running on this server.", new Date(now()).toISOString()), now: now() }).share;
       // A month that has ended: the "sofar" taken in its last days IS its end-of-month reading.
       if (!running && have?.kind === "sofar" && have.takenAt >= monthEndMs(month) - 3 * DAY && have.snapshot) {
@@ -324,7 +495,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
   async function ensureShare(clientId, month, { maxAgeMs = null, allowTake = true } = {}) {
     let row = store.marketShare.get(clientId, month);
     const stale = row?.kind === "sofar" && maxAgeMs != null && now() - row.takenAt > maxAgeMs;
-    if ((!row || stale || (row.kind === "sofar" && month < ym(now()))) && allowTake) {
+    if ((!row || stale || (row.kind === "sofar" && month < (await ownerDate()).slice(0,7))) && allowTake) {
       try {
         row = await takeShare({ clientId, month });
       } catch (e) {
@@ -334,16 +505,22 @@ export function createReportService({ store, vault, buildFor, available = null, 
     return row ?? null;
   }
 
+  async function shareWithSettings(clientId, month, fallback = null) {
+    if (!overviewAt) return fallback;
+    const running = month >= (await ownerDate()).slice(0,7);
+    const o = await overviewAt(clientId, running ? null : monthEndMs(month));
+    return snapshotOf(o, { month, kind: running ? "sofar" : "final", backfilled: !running });
+  }
   /** The snapshots a report for `month` reads: the month's, and the month before's. The month before is taken only when it is missing. */
   async function shareFor(clientId, month) {
     const nowRow = await ensureShare(clientId, month, { maxAgeMs: HOUR });
     const beforeRow = await ensureShare(clientId, monthBefore(month));
-    return { now: nowRow?.snapshot ?? null, before: beforeRow?.snapshot ?? null };
+    return { now: await shareWithSettings(clientId, month, nowRow?.snapshot), before: await shareWithSettings(clientId, monthBefore(month), beforeRow?.snapshot) };
   }
 
   /** The Market page's and the MCP's read: a month's snapshot with its changes against the month before, and which months are stored. */
   async function shareRead({ clientId, month }) {
-    const cur = ym(now());
+    const cur = (await ownerDate()).slice(0,7);
     const m = month || cur;
     if (!MONTH_RE.test(m)) throw bad(400, "bad-request", "month=yyyy-mm");
     if (m > cur) throw bad(400, "bad-request", "That month hasn't started yet.");
@@ -351,13 +528,15 @@ export function createReportService({ store, vault, buildFor, available = null, 
     // The month running is taken on first read; an older month is only read (a rebuild is the owner's button: POST /api/reports/market-share/run).
     const row = await ensureShare(clientId, m, { maxAgeMs: DAY, allowTake: m === cur });
     const beforeRow = store.marketShare.get(clientId, monthBefore(m));
+    const snapshot = row ? await shareWithSettings(clientId, m, row.snapshot) : null;
+    const before = beforeRow ? await shareWithSettings(clientId, monthBefore(m), beforeRow.snapshot) : null;
     return {
       month: m,
       stored: !!row,
       kind: row?.kind ?? null,
       takenAt: row?.takenAt ?? null,
-      snapshot: row?.snapshot ?? null,
-      view: row?.snapshot ? viewOf(row.snapshot, beforeRow?.snapshot ?? null) : null,
+      snapshot,
+      view: snapshot ? viewOf(snapshot, before) : null,
       months: store.marketShare.months(clientId),
     };
   }
@@ -365,13 +544,13 @@ export function createReportService({ store, vault, buildFor, available = null, 
   /** Take the running month and every missing earlier one, up to `months` back (from what is stored; free). Final months already stored are never touched. */
   async function shareRun({ clientId, months = SHARE_BACKFILL_MONTHS }) {
     const out = { taken: 0, kept: 0 };
-    const cur = ym(now());
+    const cur = (await ownerDate()).slice(0,7);
     const want = [cur];
     for (let i = 0, m = cur; i < Math.min(Math.max(1, months), 24); i++) want.push((m = monthBefore(m)));
     for (const month of want) {
       const have = store.marketShare.get(clientId, month);
-      // Kept: a final month, a month that was found unavailable, and a month still running that was read lately.
-      if (have && (have.kind === "final" || have.kind === "unavailable" || (month === cur && now() - have.takenAt < SHARE_SOFAR_EVERY))) {
+      // Kept: a final month and a month still running that was read lately.
+      if (have && (have.kind === "final" || (month === cur && now() - have.takenAt < SHARE_SOFAR_EVERY))) {
         out.kept++;
         continue;
       }
@@ -418,7 +597,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       const base = store.baseline(clientId);
       if (!base) throw bad(409, "no-baseline", "This client has no baseline yet: set its start date in Client → Business first.");
       try {
-        await evidence?.run({ clientId });
+        await evidence?.run({ clientId, storedOnly:true });
       } catch (e) {
         log.warn?.(`[reports] evidence before the report: ${e?.message || e}`);
       }
@@ -517,19 +696,26 @@ export function createReportService({ store, vault, buildFor, available = null, 
   /** Build (or rebuild) a client's draft for a month. An approved report is refused. */
   async function build({ clientId, month, preparedBy, hidden: hide }) {
     if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
-    if (month > ym(now())) throw bad(400, "bad-request", "That month hasn't started yet.");
+    if (month > (await ownerDate()).slice(0,7)) throw bad(400, "bad-request", "That month hasn't started yet.");
     const key = `${clientId}|${month}`;
     if (building.has(key)) return building.get(key);
-    const run = (async () => {
+    const run = inReadSnapshot(async () => {
       const p = await project(clientId);
       const cur = store.get(clientId, month, { body: true });
+      await requireEligible(p, month);
       if (cur?.status === "approved") throw new Locked();
+      policy?.migrate([p],{dryRun:false});
+      const preparationExceptions=[];
+      try { if (PARKED_REPORT_CLIENTS.has(clientId)) throw new Error("Client is parked; no new Work Plan reconciliation was run."); const gate=await workPlanGate?.(clientId);if(workPlanGate && (!gate || gate.locked))throw new Error(gate?.message??"Tracking readiness could not be confirmed. Complete setup before adding new implementation work.");const plan=await workPlan?.reconcile({clientId,month:nextMonthOf(month),dryRun:false});if(plan?.exceptions?.length)preparationExceptions.push(...plan.exceptions.map(x=>typeof x==="string"?x:x.message??JSON.stringify(x))); } catch(e){preparationExceptions.push(`Work Plan reconciliation: ${e.message}`);}
+      return inReadSnapshot(async () => {
       // The Work Log first: what RankLens can prove is marked done before the report reads it (free).
       try {
-        await evidence?.run({ clientId });
+        await evidence?.run({ clientId, storedOnly:true });
       } catch (e) {
         log.warn?.(`[reports] evidence before the report: ${e?.message || e}`);
+        preparationExceptions.push(`Completed-work reconciliation: ${e?.message||e}`);
       }
+      return inReadSnapshot(async () => {
       const prepared = typeof preparedBy === "string" ? preparedBy.trim().slice(0, 120) || null : (cur?.preparedBy ?? null);
       // Parts the owner took out stay out across rebuilds (an explicit list, from the section toggle, replaces them).
       const kept = Array.isArray(hide) ? hide.filter((x) => HIDEABLE.has(x)) : ownerHiddenOf(cur?.report);
@@ -538,21 +724,38 @@ export function createReportService({ store, vault, buildFor, available = null, 
       const share = await shareFor(clientId, month).catch(() => null);
       const resolved = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
       // The stored Share of market snapshot of any month (a chart block reads two); only what is stored, never taken here.
-      const shareAt = async (m) => store.marketShare.get(clientId, m)?.snapshot ?? null;
-      const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden, selection: resolved?.selection ?? {}, kpis: resolved?.kpis ?? [], shareAt });
+      const shareAt = async (m) => shareWithSettings(clientId, m, store.marketShare.get(clientId, m)?.snapshot ?? null);
+      const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden, selection: { ...resolved?.selection, rankings: { ...resolved?.selection?.rankings, devices: reportDevices(settingsOf(prefsFor(clientId))) } }, kpis: resolved?.kpis ?? [], shareAt });
+      const contextTables=(await vault.read(["servicePage","trackedKeyword"]))?.tables??{};
+      if(built.gbp)built.gbp=relevantProfileOpportunities(built.gbp,(contextTables.servicePage??[]).filter(s=>s.projectId===clientId),p.business);
+      const candidates=await publicationOptions(clientId);if(candidates)built.publicationCandidates=candidates;
+      built.client.seo=p.seo!==false && !p.isSample;
+      built.policy=MONTHLY_STANDARD;
+      if(!built.setup){const snap=await vault.read(['servicePage','trackedKeyword']);built.setup=buildSetupInventory(p,snap?.tables??{},built);}
+      const baseline=store.baseline?.(clientId);
+      if(baseline && built.setup)built.setup.baselineOn=new Date(baseline.takenAt).toISOString().slice(0,10);
+      for(const exception of preparationExceptions)built.notes.push(`Work preparation needs review: ${exception}`);
       // The owner's headline as it is NOW, not as it was before the build: one saved while this build ran would otherwise be written over.
       const edit = store.get(clientId, month, { body: true })?.headlineEdit ?? null;
       const { hiddenByOwner: _o, ...plain } = { ...withEdit(built, edit), builtWith: builtWithOf(clientId, month) };
       // `hidden` is what the page leaves out; `hiddenByOwner` is the part of it the owner's toggle chose (a client preference or an edit may add more, and can be lifted).
       const report = decorate({ ...plain, ...(hidden.length && hidden.length !== kept.length ? { hiddenByOwner: kept } : {}) }, clientId, month);
+      const fingerprintOf=r=>{const {builtOn:_b,sourceFingerprint:_f,...data}=r;if(data.setup)data.setup={...data.setup,asOf:"current configuration"};return createHash('sha256').update(JSON.stringify(data)).digest('hex');};
+      report.sourceFingerprint=fingerprintOf(report);
+      if(cur?.report?.sourceFingerprint===report.sourceFingerprint && cur.preparedBy===prepared && markOf(cur.html).key===brandKey(await brandOf(clientId)))return cur;
       return store.saveDraft({ client: clientId, month, report, html: guardedHtml(report, prepared, await brandOf(clientId)), preparedBy: prepared, headlineEdit: edit, now: now() });
-    })().finally(() => building.delete(key));
+      });
+      });
+    }).finally(() => building.delete(key));
     building.set(key, run);
     return run;
   }
 
   /** Take a part out of a draft report, or put it back (the draft is rebuilt so its headline and honest part agree). An approved report is locked. */
-  async function setSection({ clientId, month, section, hidden }) {
+  async function setSection(args) {
+    return withDraftEditLock(args.clientId, args.month, () => setSectionUnlocked(args));
+  }
+  async function setSectionUnlocked({ clientId, month, section, hidden }) {
     if (!HIDEABLE.has(section)) throw bad(400, "bad-request", `section must be one of: ${[...HIDEABLE].join(", ")}`);
     const cur = store.get(clientId, month, { body: true });
     if (!cur) throw bad(404, "not-found", "That report hasn't been built yet.");
@@ -588,7 +791,28 @@ export function createReportService({ store, vault, buildFor, available = null, 
 
   // --- customising a report: layout read, client preferences, draft edits, goals ---
   /** Words in the headline that point at a part left out of the page: the headline is built from the data, so it may still mention it. */
-  const MENTIONS = { links: /\blinks?\b/i, pr: /\bpress\b/i, ai: /\bAI\b/, aiKeywords: /\bAI\b/, gbp: /\b(profile|reviews?)\b/i, search: /\bclicks?\b|\bappear/i, rankings: /\b(page 1|top 3|ranking)/i, marketShare: /\bmarket\b/i, analytics: /\b(visits|leads)\b/i, authority: /\bstrength\b/i, didItWork: /\bworked\b/i };
+  const MENTIONS = { links: /\blinks?\b/i, pr: /\bpress\b/i, ai: /\bAI\b/, aiKeywords: /\bAI (?:answers|tools) (?:for|on) (?:your|the|our) (?:main|tracked) searches\b/i, gbp: /\b(profile|reviews?)\b/i, search: /\bclicks?\b|\bappear/i, rankings: /\b(page 1|top 3|ranking)/i, marketShare: /\bmarket\b|search visibility/i, analytics: /\b(visits|leads)\b/i, authority: /\bstrength\b/i, didItWork: /\bworked\b/i };
+
+  function copyFor(report, client = {}, draft = {}) {
+    if(!report.custom?.priorities&&report.next?.groups&&priorityGroupCards(report.next.groups,report.next.month)){client=priorityDescriptionEdits(client);draft=priorityDescriptionEdits(draft);}
+    const drawn = reportCopy(renderReportCatalogHtml(report, SP_BRAND), client, draft);
+    const byId = new Map(drawn.items.map(item=>[item.id,item]));
+    const warnings = drawn.warnings.filter(w=>!w.includes("not present in the current automatic report"));
+    // Hidden sections stay discoverable and editable, so their own copy can be restored before showing them.
+    for (const section of reportSections(report)) {
+      if (byId.has(section.id)) continue;
+      const own = obj => Object.fromEntries(Object.entries(obj).filter(([id])=>id===section.id || id.startsWith(section.id+"/")));
+      const extra = reportCopy(section.html, own(client), own(draft));
+      for (const item of extra.items) if (!byId.has(item.id)) byId.set(item.id,item);
+      warnings.push(...extra.warnings.filter(w=>!w.includes("not present in the current automatic report")));
+    }
+    const edits={...client,...draft},retired='gbp/part.actions-on-your-google-profile';
+    for(const [id,edit] of Object.entries(edits)) {
+      const intendedGlobalHide=edit?.hidden===true && ((MONTHLY_STANDARD.visibility.profileActions===false && (id===retired||id.startsWith(retired+'/'))) || id==='comingFromChatgpt' || id.startsWith('comingFromChatgpt/')); // This section is retired fleet-wide; preserve existing hide preferences without false warnings.
+      if(!byId.has(id)&&!edit?.auto&&!intendedGlobalHide)warnings.push(`${id}: this item is not present in the current automatic report; its edit is kept.`);
+    }
+    return {items:clientCopyItems([...byId.values()]),warnings};
+  }
 
   /** Everything about how a report is laid out: the sections with their ids, what is hidden and why, the blocks and notes, the preferences and the goals. */
   async function layoutRead({ clientId, month }) {
@@ -600,7 +824,8 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const editsRow = store.custom.edits(clientId, month);
     const edits = editsFor(clientId, month);
     const custom = resolveCustom(prefs, edits);
-    const report = row?.report ?? null;
+    const report = row?.report ? (row.status === "approved" ? row.report : decorate(row.report, clientId, month)) : null;
+    const editorial = row?.status === "approved" && report?.editorial ? report.editorial : resolveEditorial(store.editorial?.get().settings, prefs, edits);
     const built = report ? reportSections(report) : [];
     const gone = [...new Set([...(custom?.hidden ?? []), ...(report?.hidden ?? [])])];
     const laid = report ? layOut(built, custom || gone.length ? { order: [], blocks: [], notes: {}, charts: { donut: true, bars: true }, ...custom, hidden: gone } : null).sections : [];
@@ -608,15 +833,29 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const hiddenIds = new Set([...(custom?.hidden ?? []), ...(report?.hidden ?? [])]);
     const sections = built.map((sec) => {
       const at = hiddenIds.has(sec.id) ? -1 : laid.findIndex((x) => x.id === sec.id);
-      return { id: sec.id, heading: headingOf(sec.html), group: sec.group, position: at < 0 ? null : at + 1, shown: at >= 0, hiddenBy: hiddenIds.has(sec.id) ? (edits.hide.includes(sec.id) || (report?.hiddenByOwner ?? report?.hidden ?? []).includes(sec.id) ? "draft" : "preferences") : null, pinned: PINNED.includes(sec.id), note: edits.notes[sec.id]?.on ? edits.notes[sec.id].text : null };
+      return { id: sec.id, heading: headingOf(sec.html), group: sec.group, position: at < 0 ? null : at + 2, shown: at >= 0, hiddenBy: hiddenIds.has(sec.id) ? (edits.hide.includes(sec.id) || (report?.hiddenByOwner ?? report?.hidden ?? []).includes(sec.id) ? "draft" : "preferences") : null, pinned: PINNED.includes(sec.id), note: edits.notes[sec.id]?.on ? edits.notes[sec.id].text : null };
     });
-    const outline = laid.map((x, i) => ({ position: i + 1, id: x.id, heading: headingOf(x.html), kind: custom?.blocks.some((b) => b.id === x.id) ? "block" : "section" }));
+    const outline = laid.map((x, i) => ({ position: i + 2, id: x.id, heading: headingOf(x.html), kind: custom?.blocks.some((b) => b.id === x.id) ? "block" : "section" }));
+    const noteSection = {id:"note", heading:"A Note Before You Read This Report", group:"opening", position:editorial.note.off ? null : 1, shown:!editorial.note.off, hiddenBy:editorial.note.off ? "preferences" : null, pinned:true, note:null, source:editorial.note.source};
+    if (report) sections.unshift(noteSection);
+    const glossarySection = {id:"glossary", heading:"Words Used in This Report", group:"glossary", position:laid.length + 2, shown:true, hiddenBy:null, pinned:true, note:null};
+    if (report) sections.push(glossarySection);
+    if (report && !editorial.note.off) outline.unshift({position:1, id:"note", heading:noteSection.heading, kind:"section"});
+    if (report) outline.push({position:laid.length + 2, id:"glossary", heading:glossarySection.heading, kind:"section"});
     const headline = (report?.headline ?? []).join(" ");
-    const warnings = [...hiddenIds].filter((id) => MENTIONS[id]?.test(headline)).map((id) => `The headline or the short version still mentions "${id}", which is left out of the page. Edit the headline (set_report_headline) so it agrees.`);
+    const copy = report ? copyFor({...report, ...(custom ? {custom} : {})}, prefs.content, edits.content) : {items:[],warnings:[]};
+    for (const [id,parent] of [["links","pr"],["goals","next"]]) {
+      if (!report || sections.some(s=>s.id===id) || !copy.items.some(i=>i.id===id)) continue;
+      const container=sections.find(s=>s.id===parent);
+      sections.splice(sections.findIndex(s=>s.id===parent)+1,0,{id,parent,heading:id==="links"?"New links":"Goals",group:container?.group??"part2",position:container?.position??null,shown:!hiddenIds.has(id)&&!!container?.shown,hiddenBy:hiddenIds.has(id)?(edits.hide.includes(id)?"draft":"preferences"):null,pinned:false,note:edits.notes[id]?.on?edits.notes[id].text:null});
+    }
+    const warnings = [...copy.warnings, ...(report ? headlineNumberWarnings(report) : []), ...[...hiddenIds].filter((id) => MENTIONS[id]?.test(headline)).map((id) => `The headline or the short version still mentions "${id}", which is left out of the page. Edit the headline (set_report_headline) so it agrees.`)];
     const merged = mergeSelection(prefs.selection, edits.selection);
     const avail = report ? await availableOf(await project(clientId), month) : { rankings: [], grid: [] };
     const wk = (side) => (report?.workGroups ?? []).filter((g) => side.includes(g.side)).flatMap((g) => g.items.map((i) => ({ id: i.id, line: i.line })));
+    const publicationCandidates=(await publicationOptions(clientId))??[];
     const choices = {
+      pr: {publications:publicationCandidates.map(c=>({...c,placements:c.placements.map(p=>({...p,logoOptions:allowedLogos(p.url,p.logoAsset)}))})), selected:selectPublicationHighlights(publicationCandidates,month,merged.pr), selectedOrder:arrangePublicationHighlights(publicationCandidates,month,merged.pr).order, logoLibrary:Object.keys(OUTLET_LOGOS)},
       rankings: { keywords: avail.rankings },
       mapGrid: { scans: avail.grid },
       ai: { platforms: (report?.ai?.platforms ?? []).map((x) => x.label) },
@@ -626,23 +865,31 @@ export function createReportService({ store, vault, buildFor, available = null, 
       links: { items: (report?.links?.items ?? []).map((l) => `${l.vendor} -> ${l.target}`) },
       googleShots: { keywords: (report?.local?.shots ?? []).map((x) => x.keyword) },
     };
-    const selections = Object.keys(SUPPORTS).map((id) => ({ section: id, supports: SUPPORTS[id], clientDefault: prefs.selection[id] ?? null, draft: edits.selection[id] ?? null, effective: merged[id] ?? null, ...(choices[id] ? { available: choices[id] } : {}), present: built.some((x) => x.id === id) }));
+    const selections = Object.keys(SUPPORTS).map((id) => ({ section: id, supports: SUPPORTS[id], clientDefault: prefs.selection[id] ?? null, draft: edits.selection[id] ?? null, effective: merged[id] ?? null, ...(choices[id] ? { available: choices[id] } : {}), present: built.some((x) => x.id === id) || (id === "pr" && publicationCandidates.length > 0) }));
     const next = nextMonthOf(month);
     const goalsNext = store.goals.get(clientId, next);
     const goalsLast = store.goals.get(clientId, month);
     return {
       month,
+      identityReview:report?.search?.queryRows?.filter(q=>q.brandClass==="unclassified")??[],
+      clientPackage:packages?.peek(clientId,report?.client.name??clientId,month)??null, packageWarnings:packages?.peek(clientId,report?.client.name??clientId,month).warnings??[], policy:report?.policy??MONTHLY_STANDARD, readiness:report?reportReadiness(report,warnings):null, dataHealth:report?.readiness?.dataHealth??[], workSources:(report?.workGroups??[]).flatMap(g=>g.items), priorityProvenance:report?.next.items??[],
       status: row?.status ?? "none",
       locked: row?.status === "approved",
+      marketOptions: groupMarkets(((await vault.read(["trackedKeyword"]))?.tables.trackedKeyword ?? []).filter((k) => k.projectId === clientId && k.status !== "retired"), { cities: (await project(clientId)).cities ?? [] }).map((m) => ({ id: m.id, label: `${m.service} in ${m.area}` })),
       preferences: { ...prefs, updatedAt: prefsRow?.updatedAt ?? null, updatedBy: prefsRow?.updatedBy ?? null, saved: !!prefsRow },
       draftEdits: row ? { ...edits, updatedAt: editsRow?.updatedAt ?? null, updatedBy: editsRow?.updatedBy ?? null } : null,
       sections,
       selections,
+      note: {id:"note", ...editorial.note, client:prefs.note ?? null, draft:edits.note ?? null, agency:store.editorial?.get().settings.note ?? null, builtInText:CEO_NOTE},
+      glossary: {id:"glossary", heading:"Words Used in This Report", terms:editorial.glossary, overrides:editorial.overrides, shown:report ? glossaryEntries(renderReportHtml({...report, editorial}).split('<section id="glossary">')[0], editorial) : []},
+      editable: [...copy.items, {id:"note", kind:"note", text:editorial.note.text, source:editorial.note.source, hidden:editorial.note.off, tool:"edit_report_draft.note", editable:true}, {id:"glossary", kind:"glossary", tool:"edit_report_draft.glossary", editable:true}],
+      cards: report ? {auto:autoCards(phoneReport(applySelection(packageReport(report)))),effective:resolvedCards(phoneReport(applySelection(packageReport({...report,custom})))),draft:{wins:edits.wins??null,drops:edits.drops??null,priorities:edits.priorities??null}} : null,
+      numberStrip: {chosen: custom?.numberStrip ?? null, available: report ? reportStats(report) : []},
       kpis: edits.kpis,
       blocks: edits.blocks,
       outline,
-      catalog: SECTION_IDS,
-      pinned: PINNED,
+      catalog: ["note", ...SECTION_IDS, "glossary"],
+      pinned: ["note", ...PINNED, "glossary"],
       warnings,
       goals: {
         // Goals are kept by the month they are for: the report of `month` shows the goals set for `month` (against where the client landed) and for the month after.
@@ -656,6 +903,38 @@ export function createReportService({ store, vault, buildFor, available = null, 
     };
   }
 
+  function validateCopyPatch(patch, report) {
+    const catalog = new Map(copyFor(report).items.map(item => [item.id,item]));
+    for (const [id,e] of Object.entries(patch)) {
+      if (e === null || e.auto) continue;
+      if (id === "note" || id.startsWith("note/") || id === "glossary" || id.startsWith("glossary/")) throw bad(400,"bad-copy-id","Use the dedicated note or glossary field for these fixed report words.");
+      const item = catalog.get(id)??catalog.get(priorityDescriptionTarget(id));
+      if (!item) throw bad(400, "bad-copy-id", `No editable item "${id}" in this report. Read report_layout first.`);
+      if (["honest","baselineSetup"].includes(id) && e.hidden) throw bad(400, "bad-copy", "The honest section stays in the report; its individual lines can be hidden or replaced.");
+      if (e.text !== undefined && !item.editable) throw bad(400, "bad-copy", "Edit this table's cells or labels, or hide it. Its measured picture cannot be replaced with text.");
+      if (e.text !== undefined && !numbersAllowed(e.text,item.auto)) throw bad(400, "bad-copy", `Copy for ${id} adds a number that is not in this item's evidence. Keep the measured numbers, or hide the item.`);
+    }
+  }
+
+  function editorialRead() {
+    const row = store.editorial.get();
+    return {...row, note:row.settings.note ?? {text:CEO_NOTE}, builtInNote:CEO_NOTE, glossary:glossaryOf(row.settings)};
+  }
+  async function saveEditorial({patch, by = "owner", dryRun = false}) {
+    const before = store.editorial.get().settings;
+    let after;
+    try { after = patchEditorial(before, patch); }
+    catch(e) { throw bad(400,"bad-editorial",String(e?.message || e)); }
+    if (dryRun) return {dryRun:true, before, after};
+    store.editorial.save({settings:after, by, now:now()});
+    const redrawn = [], failed = [];
+    for (const r of store.drafts()) {
+      try { await refreshDraft({clientId:r.client, month:r.month}); redrawn.push(r); }
+      catch(e) { failed.push({...r, message:String(e?.message || e)}); }
+    }
+    return {dryRun:false, before, after, redrawn, failed, defaults:editorialRead()};
+  }
+
   /** Save a client's preferences (they apply every month) and redraw the client's drafts. Approved reports are not touched. */
   async function savePrefs({ clientId, prefs: raw, by = "owner", dryRun = false }) {
     await project(clientId);
@@ -666,8 +945,19 @@ export function createReportService({ store, vault, buildFor, available = null, 
       throw bad(400, "bad-prefs", String(e?.message || e));
     }
     const before = prefsFor(clientId);
+    if (raw?.content) {
+      const drafts = store.draftMonths(clientId).map(month => store.get(clientId,month,{body:true})?.report).filter(Boolean);
+      for (const [id,edit] of Object.entries(raw.content)) {
+        if (edit === null || edit.auto) continue;
+        const match = drafts.find(r => copyFor(r).items.some(item => item.id===id||item.id===priorityDescriptionTarget(id)));
+        if (!match) throw bad(400,"bad-copy-id", `No editable item "${id}" on a current draft. Build a draft and read report_layout first.`);
+        validateCopyPatch({[id]:edit},match);
+      }
+    }
+    if(raw?.selection?.pr)await validatePublications(clientId,next.selection.pr);
     if (dryRun) return { dryRun: true, before, after: next, drafts: store.draftMonths(clientId) };
     store.custom.savePrefs({ client: clientId, prefs: next, by, now: now() });
+    if (JSON.stringify(settingsOf(before)) !== JSON.stringify(settingsOf(next))) await takeShare({ clientId, month: (await ownerDate()).slice(0,7) });
     const redrawn = [];
     for (const month of store.draftMonths(clientId)) {
       try {
@@ -681,7 +971,27 @@ export function createReportService({ store, vault, buildFor, available = null, 
   }
 
   /** Change a DRAFT: its order, hidden sections, notes under sections, custom blocks. An approved report refuses (Locked). */
-  async function editDraft({ clientId, month, patch, by = "owner", dryRun = false }) {
+  // Validation may await external reads after taking the draft snapshot. Queue
+  // edits for the same draft so a later save cannot overwrite an earlier one.
+  const draftEditTails = new Map();
+  async function withDraftEditLock(clientId, month, run) {
+    const key = JSON.stringify([clientId, month]);
+    const previous = draftEditTails.get(key) ?? Promise.resolve();
+    let release;
+    const turn = new Promise(resolve => { release = resolve; });
+    const tail = previous.then(() => turn);
+    draftEditTails.set(key, tail);
+    await previous;
+    try { return await run(); }
+    finally {
+      release();
+      if (draftEditTails.get(key) === tail) draftEditTails.delete(key);
+    }
+  }
+  async function editDraft(args) {
+    return withDraftEditLock(args.clientId, args.month, () => editDraftUnlocked(args));
+  }
+  async function editDraftUnlocked({ clientId, month, patch, by = "owner", dryRun = false }) {
     if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
     await project(clientId);
     const cur = store.get(clientId, month, { body: true });
@@ -700,10 +1010,38 @@ export function createReportService({ store, vault, buildFor, available = null, 
       const why = selectionProblems(mergeSelection({}, after.selection), await availableOf(await project(clientId), month));
       if (why) throw bad(400, "bad-edit", why);
     }
-    if (dryRun) return { dryRun: true, before, after };
+    if(patch?.selection?.pr)await validatePublications(clientId,mergeSelection(prefsFor(clientId).selection,after.selection).pr);
+    if (patch?.glossary) {
+      const terms = new Set(glossaryOf(store.editorial?.get().settings).map(t => termKey(t.term)));
+      for (const term of Object.keys(patch.glossary)) if (!terms.has(termKey(term))) throw bad(400,"bad-edit", `Unknown glossary term "${term}". Read report_layout first.`);
+    }
+    for (const key of ["wins","drops","priorities"]) if (patch?.[key] != null) {
+      const evidence = copyText(renderReportHtml({...cur.report, custom:{...cur.report.custom, wins:undefined, drops:undefined, priorities:undefined}},SP_BRAND,true).replace(/<head[\s\S]*?<\/head>/g, ""));
+      for (const card of patch[key]) for (const [field,text] of Object.entries(card)) {
+        if (key === "priorities" && field === "date") continue;
+        if (!numbersAllowed(text,evidence)) throw bad(400,"bad-card",`${key}.${field} adds a number absent from this report's evidence.`);
+      }
+    }
+    if (patch?.content) validateCopyPatch(patch.content, cur.report);
+    if (patch?.resyncNumbers !== undefined && typeof patch.resyncNumbers !== "boolean") throw bad(400, "bad-edit", "resyncNumbers must be true or false.");
+    const headlineBefore = patch?.resyncNumbers ? cur.report.headline : undefined;
+    const headlineAfter = patch?.resyncNumbers ? syncHeadlineNumbers(cur.report.headline,cur.report) : undefined;
+    // Approval can happen while validation is awaiting source data.
+    if (store.get(clientId, month)?.status === "approved") throw new Locked();
+    if (dryRun) return { dryRun: true, before, after, headlineBefore, headlineAfter };
+    if (isDeepStrictEqual(JSON.parse(JSON.stringify(before)), JSON.parse(JSON.stringify(after))) && (!patch?.resyncNumbers || isDeepStrictEqual(headlineBefore, headlineAfter))) return { dryRun: false, saved: false, before, after, headlineBefore, headlineAfter };
     store.custom.saveEdits({ client: clientId, month, edits: after, by, now: now() });
-    await refreshDraft({ clientId, month });
-    return { dryRun: false, before, after };
+    try {
+      await refreshDraft({ clientId, month });
+      if (patch?.resyncNumbers) {
+        const current = store.get(clientId, month, {body:true});
+        await editHeadline({clientId, month, lines: syncHeadlineNumbers(current.report.headline, current.report)});
+      }
+      return { dryRun: false, saved: true, before, after, headlineBefore, headlineAfter: patch?.resyncNumbers ? store.get(clientId, month, {body:true})?.report?.headline : undefined };
+    } catch (e) {
+      log.warn?.(`[reports] draft edits saved but redraw failed: ${e?.message || e}`);
+      return { dryRun: false, saved: true, before, after, headlineBefore, headlineAfter: patch?.resyncNumbers ? store.get(clientId, month, {body:true})?.report?.headline : undefined, warning: "The edits were saved, but the report could not be fully refreshed. Read report_layout and rebuild the draft before review." };
+    }
   }
 
   /**
@@ -721,6 +1059,10 @@ export function createReportService({ store, vault, buildFor, available = null, 
     } catch (e) {
       throw bad(400, "bad-goals", String(e?.message || e));
     }
+    // Bind only an explicit goal save to the report's actual measured set. Rebuilds never set targets or rewrite earlier bases.
+    const basis=store.get(clientId,month,{body:true})?.report?.setup;
+    const {measurementBasis:_suppliedBasis,...targets}=goals;
+    goals={...targets,...(basis?.cohort&&basis?.version?{measurementBasis:{calculationVersion:basis.version,cohort:basis.cohort}}:{})};
     const before = store.goals.get(clientId, target)?.goals ?? null;
     if (dryRun) return { dryRun: true, month: target, before, after: goals };
     store.goals.save({ client: clientId, month: target, goals, by, now: now() });
@@ -760,6 +1102,12 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const t = store.templates.get(id);
     if (!t) throw bad(404, "not-found", "No such template.");
     if (t.archived) throw bad(409, "template-archived", "That template is archived: un-archive it first.");
+    if (mode === "all-clients") {
+      const projects = ((await vault.read(["project"]))?.tables.project ?? []).filter((p) => p && !p.trashedAt && !p.deletedAt);
+      const results = [];
+      for (const p of projects) results.push({ clientId: p.id, ...(await savePrefs({ clientId: p.id, prefs: t.spec.prefs, by, dryRun })) });
+      return { dryRun, template: { id: t.id, name: t.name }, mode, results };
+    }
     if (mode === "client") {
       const r = await savePrefs({ clientId, prefs: t.spec.prefs, by, dryRun });
       return { ...r, template: { id: t.id, name: t.name }, mode };
@@ -775,16 +1123,15 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
     const snap = await vault.read(["project"]);
     const have = new Map(store.list(month).map((r) => [r.client, r]));
-    return (snap?.tables.project ?? [])
-      .filter((p) => p && !p.trashedAt && !p.deletedAt)
-      .map((p) => {
-        const r = have.get(p.id);
-        return { client: p.id, name: p.name, month, status: r?.status ?? "none", ...(r ? { builtAt: r.builtAt, approvedAt: r.approvedAt, headlineEdited: r.headlineEdited, hasShare: r.hasShare } : {}) };
-      })
-      .sort((a, b) => a.name.localeCompare(b.name));
+    const resolvePackage = packages?.snapshotResolver ? await packages.snapshotResolver() : null;
+    const rows = await Promise.all((snap?.tables.project ?? []).filter(p => p && !p.trashedAt && !p.deletedAt).map(async p => {
+      const r = have.get(p.id), decision = await eligibility(p, month, resolvePackage);
+      return { client:p.id, name:p.name, month, status:r?.status ?? 'none', eligibility:decision, ...(r ? {builtAt:r.builtAt, approvedAt:r.approvedAt, headlineEdited:r.headlineEdited, hasShare:r.hasShare} : {}) };
+    }));
+    return rows.sort((a,b) => a.name.localeCompare(b.name));
   }
 
-  /** On or after the 4th: every active client without a report for the previous month gets a draft. Existing reports are never touched. */
+  /** From the owner's 4th: reconcile previous-month and existing current-month drafts; approved reports stay frozen. */
   let autoRun = null;
   function autoBuild(o = {}) {
     // One pass at a time: the timer, "build all" and a slow earlier pass must not build the same clients twice.
@@ -796,28 +1143,35 @@ export function createReportService({ store, vault, buildFor, available = null, 
   }
   async function autoBuildOnce({ force = false } = {}) {
     const t = now();
-    const day = new Date(t).getUTCDate();
-    const month = prevMonth(ym(t));
+    const localDay=await ownerDate(t);
+    const day = Number(localDay.slice(-2));
+    const month = prevMonth(localDay.slice(0,7));
     const out = { month, built: 0, failed: 0, skipped: 0 };
     if (!force && day < 4) return { ...out, note: "before the 4th: Search Console hasn't settled" };
+    await fleetMigration({dryRun:false});
+    await performance?.tick?.({month});
     const snap = await vault.read(["project"]);
-    for (const p of (snap?.tables.project ?? []).filter((x) => x && !x.trashedAt && !x.deletedAt)) {
-      // Kept: an approved report, or a draft built after its month ended. A draft built while the month was still running (the "so far" preview on
+    for (const p of (snap?.tables.project ?? []).filter(p => p && !p.trashedAt && !p.deletedAt)) {
+      if (!(await eligibility(p,month)).included) continue;
+      const months=[month,...(store.get(p.id,localDay.slice(0,7))?.status==="draft"?[localDay.slice(0,7)]:[])];
+      for(const targetMonth of months){
+      // Approved reports stay frozen. Drafts are reconciled again for late source data. A draft built while the month was still running (the "so far" preview on
       // the Reports screen) is rebuilt with the whole month.
-      const had = store.get(p.id, month);
-      const monthOver = Date.parse(`${ym(t)}-01T00:00:00Z`);
-      if (had && (had.status === "approved" || (had.builtAt ?? 0) >= monthOver)) {
+      const had = store.get(p.id, targetMonth);
+      if (had?.status === "approved") {
         out.skipped++;
         continue;
       }
       try {
-        await build({ clientId: p.id, month });
-        out.built++;
+        if (!(await eligibility(p,targetMonth)).included) { out.skipped++; continue; }
+        const refreshed=await build({ clientId: p.id, month:targetMonth });
+        if(had && refreshed.builds===had.builds)out.skipped++;else out.built++;
       } catch (e) {
         out.failed++;
         state.lastError = `${p.name}: ${String(e?.message || e)}`;
         log.warn?.(`[reports] ${state.lastError}`);
       }
+    }
     }
     state.lastRunAt = now();
     state.last = out;
@@ -843,19 +1197,68 @@ export function createReportService({ store, vault, buildFor, available = null, 
   async function handle(req, res, url) {
     const p = url.pathname;
     if (!p.startsWith("/api/reports")) return false;
+    if(performance && p.startsWith("/api/reports/gbp-performance") && await performance.handle(req,res,url))return true;
     try {
       const client = url.searchParams.get("client");
+      if(p==='/api/reports/identity' && req.method==='GET'){const pr=await project(client);return sendJson(res,200,{ok:true,version:IDENTITY_VERSION,approved:approvedNames(pr),exclusions:pr.identityExclusions??[],nonBrand:pr.identityNonBrand??[]}),true;}
+      if(p==='/api/reports/identity' && req.method==='POST'){
+        const body=await readJsonBody(req,4000),pr=await project(client),value=String(body.query??'').trim(),normalized=normalizeIdentity(value);
+        if(normalized.length<3 || /^\d+$/.test(normalized) || !['brand','non-brand','excluded-competitor'].includes(body.classification))throw bad(400,'invalid-identity','Choose a complete business name or a clear search phrase, and its classification. A number alone is not a brand alias.');
+        const field=body.classification==='brand'?'brandTerms':body.classification==='non-brand'?'identityNonBrand':'identityExclusions';
+        const before=pr[field]??[],next=before.some(v=>normalizeIdentity(v)===normalized)?before:[...before,value];
+        if(body.dryRun!==false)return sendJson(res,200,{ok:true,dryRun:true,field,before,after:next,version:IDENTITY_VERSION}),true;
+        if(!vault.patch)throw bad(503,'write-unavailable','The client record is not writable in this session.');
+        if(JSON.stringify(before)!==JSON.stringify(next)){
+          let saved=false;
+          for(let attempt=0;attempt<3;attempt++){const snap=await vault.read(['project']),current=snap?.tables.project.find(p=>p.id===client);if(!current)throw bad(404,'not-found','No such client.');const values=current[field]??[];if(values.some(v=>normalizeIdentity(v)===normalized)){saved=true;break;}const updated={...current,[field]:[...values,value],identityVersion:IDENTITY_VERSION,identityHistory:[...(current.identityHistory??[]),{field,before:values,at:now(),by:whoOf(body)}],updatedAt:now(),updatedBy:whoOf(body)};const r=await vault.patch([{op:'put',table:'project',keyPath:'id',row:updated}],snap.mtimeMs);if(r.ok){saved=true;break;}if(r.status!==412)throw bad(r.status,'identity-save','Could not save the business identity.');}if(!saved)throw bad(409,'identity-conflict','The client changed while saving; retry.');
+        }
+        return sendJson(res,200,{ok:true,dryRun:false,field,classification:body.classification,query:value,version:IDENTITY_VERSION}),true;
+      }
+      if(p==='/api/reports/policy' && req.method==='GET')return sendJson(res,200,{ok:true,...await fleetMigration({dryRun:true}),history:policy?.history()??[]}),true;
+      if(p==='/api/reports/policy' && req.method==='POST'){const body=await readJsonBody(req,4000);return sendJson(res,200,{ok:true,...await fleetMigration({dryRun:body.dryRun!==false})}),true;}
+
       const month = url.searchParams.get("month") ?? "";
-      if (req.method === "GET" && p === "/api/reports") return sendJson(res, 200, { ok: true, month, reports: await list(month), months: store.months(), auto: { ...state } }), true;
+      if (p === '/api/reports/publication-library' && req.method === 'GET') return sendJson(res,200,{ok:true,outlets:await publicationLibrary(),logoLibrary:Object.keys(OUTLET_LOGOS)}),true;
+      if (p === '/api/reports/classification' && req.method === 'GET') return sendJson(res,200,{ok:true,...await classificationMigration()}),true;
+      if (p === '/api/reports/classification' && req.method === 'POST') { const body=await readJsonBody(req,4000); const result=client ? await setClassification({clientId:client,status:body.status,reason:body.reason,dryRun:body.dryRun!==false,reviewToken:body.reviewToken}) : await classificationMigration({dryRun:body.dryRun!==false,reviewToken:body.reviewToken}); return sendJson(res,200,{ok:true,...result}),true; }
+      if (req.method === "GET" && p === "/api/reports") { const rows=await list(month); return sendJson(res, 200, { ok:true, featureVersion:"2026-11-11-roster-r2", month, reports:rows.filter(r=>r.eligibility.included), excluded:rows.filter(r=>!r.eligibility.included), months:store.months(), auto:{...state} }),true; }
       if (req.method === "GET" && p === "/api/reports/one") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const r = store.get(client, month, { body: true });
         return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) ?? null }), true;
       }
+      if (req.method === "GET" && p === "/api/reports/pdf/status") {
+        const {reportPdfStatus}=await import("./reportPdf.mjs");
+        return sendJson(res,200,{ok:true,...reportPdfStatus()}),true;
+      }
+      if (req.method === "GET" && p === "/api/reports/pdf") {
+        if (!client || !MONTH_RE.test(month)) throw bad(400,"bad-request","client and month=yyyy-mm are required.");
+        await project(client);
+        const stored = await present("monthly", store.get(client,month,{body:true}));
+        if (!stored) throw bad(404,"not-found","Build this report draft first.");
+        let bytes;
+        try {
+          const {reportPdf}=await import("./reportPdf.mjs");
+          bytes=await reportPdf(stored.html,{compactClosing:['2026-11-11-client-work-volume-r1','2026-11-11-client-report-words-r2','2026-11-11-publication-logos-r3','2026-11-11-publication-logos-r3.2'].includes(stored.report?.builtWith?.presentationVersion)});
+        } catch(error) {
+          if(error?.status===429)throw error;
+          console.error("[ranklens] report PDF:",error);
+          return sendJson(res,424,{ok:false,code:"pdf-unavailable",message:"This server could not prepare the PDF. Try again shortly.",diagnostic:{code:error?.code??error?.name,message:String(error?.message??error),stack:String(error?.stack??"").split("\n").slice(0,8).join("\n")}}),true;
+        }
+        const filename = `${String(stored.report?.client?.name??"report").replace(/[^a-zA-Z0-9-]+/g,"-")}-${month}${stored.status==="draft"?"-draft":""}.pdf`;
+        res.writeHead(200,{"content-type":"application/pdf","content-length":bytes.length,"content-disposition":`attachment; filename="${filename}"`,"cache-control":"no-store"});
+        res.end(bytes); return true;
+      }
+      if (req.method === "GET" && p === "/api/reports/build-status") {
+        if(!client || !MONTH_RE.test(month))throw bad(400,'bad-request','client and month=yyyy-mm are required.');
+        return sendJson(res,200,{ok:true,job:buildJobStatus(client,month,url.searchParams.get('job'))}),true;
+      }
       if (req.method === "POST" && p === "/api/reports/build") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 10_000);
-        return sendJson(res, 200, { ok: true, report: one(await present("monthly", await build({ clientId: client, month, preparedBy: b.preparedBy }))) }), true;
+        if(b.dryRun===true){if(!MONTH_RE.test(month))throw bad(400,'bad-request','month=yyyy-mm is required');await requireEligible(await project(client),month);const current=store.get(client,month,{body:true});if(current?.status==='approved')throw new Locked();return sendJson(res,200,{ok:true,dryRun:true,client,month,wouldDo:current?'rebuild draft; keep owner edits':'build draft',paidChecks:0,approvals:0,sends:0}),true;}
+        if(b.background===true)return sendJson(res,202,{ok:true,job:await startBackgroundBuild({clientId:client,month,preparedBy:b.preparedBy})}),true;
+        return sendJson(res, 200, { ok: true, report: one(await present("monthly", await build({ clientId: client, month, preparedBy: b.preparedBy }), "just-built")) }), true;
       }
       if (req.method === "POST" && p === "/api/reports/section") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
@@ -872,6 +1275,11 @@ export function createReportService({ store, vault, buildFor, available = null, 
           return sendJson(res, 200, { ok: true, run, ...(await shareRead({ clientId: client, month: "" })) }), true;
         }
       }
+      if (p === "/api/reports/editorial" && req.method === "GET") return sendJson(res, 200, {ok:true, ...editorialRead()}), true;
+      if (p === "/api/reports/editorial" && req.method === "POST") {
+        const b = await readJsonBody(req, 150_000);
+        return sendJson(res, 200, {ok:true, ...(await saveEditorial({patch:b.patch, by:whoOf(b), dryRun:b.dryRun === true}))}), true;
+      }
       // --- customising a report: the layout, a client's preferences, a draft's edits, the goals ---
       if (req.method === "GET" && p === "/api/reports/layout") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
@@ -881,9 +1289,21 @@ export function createReportService({ store, vault, buildFor, available = null, 
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 40_000);
         const common = { clientId: client, by: whoOf(b), dryRun: b.dryRun === true };
-        if (p === "/api/reports/prefs") return sendJson(res, 200, { ok: true, ...(await savePrefs({ ...common, prefs: b.prefs })), layout: await layoutRead({ clientId: client, month: month || ym(now()) }) }), true;
-        if (p === "/api/reports/edits") return sendJson(res, 200, { ok: true, ...(await editDraft({ ...common, month, patch: b.patch })), layout: await layoutRead({ clientId: client, month }) }), true;
+        if (p === "/api/reports/prefs") return sendJson(res, 200, { ok: true, ...(await savePrefs({ ...common, prefs: b.prefs })), layout: await layoutRead({ clientId: client, month: month || (await ownerDate()).slice(0,7) }) }), true;
+        if (p === "/api/reports/edits") {
+          if (b.includeLayout !== undefined && typeof b.includeLayout !== "boolean") throw bad(400, "bad-request", "includeLayout must be true or false.");
+          const result = await editDraft({ ...common, month, patch: b.patch });
+          if (b.includeLayout === false) return sendJson(res, 200, { ok: true, ...result, warningsLoaded: false, layoutWarning: "Detailed report warnings were not loaded. Read report_layout for review." }), true;
+          let layout, layoutWarning;
+          try { layout = await layoutRead({ clientId: client, month }); }
+          catch (e) { log.warn?.(`[reports] edit layout read failed: ${e?.message || e}`); layoutWarning = "The edit response is available, but the updated layout could not be read. Read report_layout before further edits."; }
+          return sendJson(res, 200, { ok: true, ...result, layout, layoutWarning }), true;
+        }
         return sendJson(res, 200, { ok: true, ...(await setGoals({ ...common, month, goals: b.goals })), layout: await layoutRead({ clientId: client, month }) }), true;
+      }
+      if (req.method === "GET" && p === "/api/reports/settings") {
+        await project(client);
+        return sendJson(res, 200, { ok: true, settings: settingsOf(prefsFor(client)) }), true;
       }
       // --- templates ---
       if (req.method === "GET" && p === "/api/reports/templates") return sendJson(res, 200, { ok: true, templates: store.templates.list({ archived: url.searchParams.get("archived") === "1" }) }), true;
@@ -894,7 +1314,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if (req.method === "POST" && p === "/api/reports/templates/apply") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 10_000);
-        return sendJson(res, 200, { ok: true, ...(await applyTemplate({ id: b.id, clientId: client, month, mode: b.mode, by: whoOf(b), dryRun: b.dryRun === true })), layout: await layoutRead({ clientId: client, month: month || ym(now()) }) }), true;
+        return sendJson(res, 200, { ok: true, ...(await applyTemplate({ id: b.id, clientId: client, month, mode: b.mode, by: whoOf(b), dryRun: b.dryRun === true })), layout: await layoutRead({ clientId: client, month: month || (await ownerDate()).slice(0,7) }) }), true;
       }
       if (req.method === "POST" && p === "/api/reports/headline") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
@@ -903,9 +1323,13 @@ export function createReportService({ store, vault, buildFor, available = null, 
       }
       if (req.method === "POST" && p === "/api/reports/approve") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
+        await requireEligible(await project(client),month);
         const b = await readJsonBody(req, 10_000);
         // Approving locks the report for good: it takes an explicit confirm.
         if (b.confirm !== true) throw bad(409, "confirm-required", "Approving locks this report for good. Send confirm: true to approve it.");
+        await syncPublicationDraft(client,month);
+        const current=store.get(client,month,{body:true});
+        if(current?.report && decorate(current.report,client,month).readiness.state==="invalid")throw bad(422,"report-invalid","Resolve invalid report measurements before approval.");
         const r = store.approve({ client, month, by: "owner", now: now() });
         if (!r) throw bad(404, "not-found", "That report hasn't been built yet.");
         return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) }), true;
@@ -913,6 +1337,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if (req.method === "POST" && p === "/api/reports/share") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 10_000);
+        if(b.action!=='revoke')await requireEligible(await project(client),month);
         const r = store.setShare({ client, month, on: b.action !== "revoke" });
         if (!r) throw bad(409, "not-approved", "Only an approved report has a private link.");
         return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) }), true;
@@ -980,11 +1405,16 @@ export function createReportService({ store, vault, buildFor, available = null, 
 
   return {
     build,
+    fleetMigration,
+    classificationMigration,
+    setClassification,
     setSection,
     shareRead,
     shareRun,
     shareTick,
     editHeadline,
+    editorialRead,
+    saveEditorial,
     layoutRead,
     saveTemplate,
     applyTemplate,

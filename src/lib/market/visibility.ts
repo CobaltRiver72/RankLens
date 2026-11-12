@@ -14,6 +14,7 @@
 // Pure: the server, the route and the MCP load it.
 // ---------------------------------------------------------------------------
 
+import { MIN_AI_READINGS } from "../ai/sample.ts";
 import { expectedCtr } from "../engine/ctrCurve.ts";
 import { sourceName } from "../grid/import.ts";
 import type { Cell, CellState, Market, Place, Proof } from "./types.ts";
@@ -93,6 +94,7 @@ export function gridCell(o: { shareTop3: number | null; points: number; size: nu
 /** Named in `hits` of `of` answers; `detail` says what the samples are. `of` 0 is off. */
 export function aiCell(o: { hits: number; of: number; checkedAt: number | null; place: string | null; detail: string | null; proof: Proof | null; noun?: string }): Cell {
   if (!o.of) return offCell();
+  if (o.of < MIN_AI_READINGS) return { ...offCell(), label: `named in ${o.hits} of ${o.of} answers; too few readings yet`, checkedAt: iso(o.checkedAt), detail: o.detail, place: o.place, proof: o.proof };
   const s = o.hits / o.of;
   const noun = o.noun ?? "answers";
   return {

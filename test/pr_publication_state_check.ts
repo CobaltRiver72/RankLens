@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import { checkerStateOfRow, monthSyndicationReport, publicationObservationDay, publicationStateOfRow, publicationStatusLabel, rowFromCheck } from '../src/lib/pr/syndicationRows.ts';
+import { publicationCampaigns } from '../src/lib/pr/publicationEvidence.ts';
+import { buildReport } from '../src/lib/report/monthly.ts';
+import { summarizeSyndication } from '../src/lib/pr/report.ts';
+const ms=(s:string)=>Date.parse(s+'T20:00:00Z');
+const project='test-client', id='test-release';
+const ev:any={status:'published',evidenceType:'owner-confirmed',recordedOn:'2026-11-11',note:'owner observation'};
+const release:any={id,projectId:project,month:'2026-11',version:1,status:'published',headline:'Test release',body:'',links:[],images:[],distribution:{service:'Test Distributor',sentAt:'2026-11-06'},publicationEvidence:{...ev,campaignMonth:'2026-11'},createdAt:1,updatedAt:1};
+const row=(key:string,more:any={})=>({id:key,url:`https://${key}.example.test/article`,domain:`${key}.example.test`,projectId:project,prReleaseId:id,createdAt:1,updatedAt:1,...more});
+const owner={publicationStatus:'published',publicationEvidence:ev};
+const blocked=[402,403,403].map((code,i)=>row('blocked'+i,{...owner,statusCode:code,linkPresent:false,lastCheckedAt:ms('2026-11-11')}));
+const textOnly=Array.from({length:3},(_,i)=>row('text'+i,{...owner,statusCode:200,linkPresent:false,lastCheckedAt:ms('2026-11-11'),controlTest:{url:'https://control.test/not-here',statusCode:429,answersEverything:false,checkedAt:ms('2026-11-11')}}));
+const rateLimited=Array.from({length:4},(_,i)=>row('town'+i,{...owner,statusCode:200,linkPresent:true,rel:'dofollow',lastCheckedAt:ms('2026-11-11'),controlTest:{url:'https://control.test/not-here',statusCode:429,answersEverything:false,checkedAt:ms('2026-11-11')}}));
+const checked=Array.from({length:3},(_,i)=>row('verified'+i,{statusCode:200,linkPresent:true,rel:'nofollow',lastCheckedAt:ms('2026-11-11'),controlTest:{url:'https://control.test/not-here',statusCode:404,answersEverything:false,checkedAt:ms('2026-11-11')}}));
+const rows=[...blocked,...textOnly,...rateLimited,...checked];
+const rep=monthSyndicationReport([release],rows,'2026-11-11');assert.equal(rep.summary.totalPlacements,13);assert.equal(rep.summary.live,13);assert.equal(rep.summary.liveDofollow,4);
+for(const r of blocked){const s=publicationStateOfRow(r,'2026-11-11');assert.equal(s.state,'live');assert.equal(publicationStatusLabel(s),'Live, checker blocked');assert.equal(s.linkPresent,false);}
+for(const r of textOnly){assert.equal(checkerStateOfRow(r),'control-inconclusive');const s=publicationStateOfRow(r,'2026-11-11');assert.equal(publicationStatusLabel(s),'Live, no clickable link');assert.equal(s.linkPresent,false);}
+for(const r of rateLimited)assert.equal(checkerStateOfRow(r),'live');
+const soft=row('soft',{statusCode:200,linkPresent:true,rel:'dofollow',lastCheckedAt:ms('2026-11-11'),controlTest:{url:'https://control.test/no',statusCode:200,answersEverything:true,checkedAt:ms('2026-11-11')}});assert.equal(checkerStateOfRow(soft),'live-unverified');
+const unknown=row('unknown',{...owner,statusCode:200,linkPresent:true,lastCheckedAt:ms('2026-11-11'),controlTest:{url:'https://control.test/no',statusCode:404,answersEverything:false,checkedAt:ms('2026-11-11')}});assert.equal(summarizeSyndication([{id:'x',url:unknown.url,state:'live',linkPresent:true,rel:null}]).liveDofollow,0);
+const earlier=row('earlier',{...owner,statusCode:403,linkPresent:false,lastCheckedAt:ms('2026-11-04')});assert.equal(publicationStateOfRow(earlier,'2026-11-10').state,'blocked');assert.equal(publicationObservationDay(earlier,'2026-11-11'),'2026-11-11');
+const laterGone={...earlier,statusCode:404,lastCheckedAt:ms('2026-11-12')};assert.equal(publicationStateOfRow(laterGone,'2026-11-11').state,'live');assert.equal(publicationStateOfRow(laterGone,'2026-11-12').state,'gone');
+const blockedAfterGone=rowFromCheck({url:laterGone.url,host:'earlier',statusCode:403,linkPresent:false,rel:null,anchor:null,target:null,control:null,state:'blocked',statusTrusted:false,checkedAt:ms('2026-11-13')},{projectId:project,prReleaseId:id,actor:'test',now:ms('2026-11-13')},laterGone);
+assert.equal(blockedAfterGone.lastReadableCheckAt,ms('2026-11-12'));assert.equal(publicationStateOfRow(blockedAfterGone,'2026-11-13').state,'gone');assert.equal(publicationStateOfRow(blockedAfterGone,'2026-11-13').checkerState,'blocked');
+const futureTextCheck={...earlier,statusCode:200,lastCheckedAt:ms('2026-11-13')};assert.equal(publicationStatusLabel(publicationStateOfRow(futureTextCheck,'2026-11-12')),'Live (confirmed by Kalraj)');
+assert.notEqual(publicationStateOfRow({...earlier,publicationEvidence:{...ev,publishedOn:'2026-11-14'}},'2026-11-12').state,'live');
+assert.equal(publicationStateOfRow({...earlier,publicationStatus:'scheduled'},'2026-11-11').state,'blocked');assert.equal(publicationStateOfRow({...earlier,publicationEvidence:undefined},'2026-11-11').state,'blocked');
+const prior=row('prior',{...owner,statusCode:200,linkPresent:true,rel:'dofollow',firstSeenAt:ms('2026-11-10'),lastCheckedAt:ms('2026-11-10')});const changed=rowFromCheck({url:prior.url,host:'prior',statusCode:403,linkPresent:false,rel:null,anchor:null,target:null,control:null,state:'blocked',statusTrusted:false,checkedAt:ms('2026-11-11')},{projectId:project,prReleaseId:id,actor:'test',now:ms('2026-11-11')},prior);assert.equal(changed.firstSeenAt,prior.firstSeenAt);assert.equal(changed.statusCode,200);assert.equal(changed.lastCheckerAttempt?.statusCode,403);assert.equal(checkerStateOfRow(changed),'blocked');assert.equal(publicationStatusLabel(publicationStateOfRow(changed,'2026-11-11')),'Live, checker blocked');
+const campaign=publicationCampaigns(project,'2026-11','2026-11-11',[release],rows);assert.equal(campaign[0].placements.length,13);assert.ok(campaign[0].placements.some(p=>p.outlet==='verified0.example.test'));assert.deepEqual(publicationCampaigns('other','2026-11','2026-11-11',[release],rows),[]);
+const base:any={client:{id:project,name:'Fixture'},today:'2026-11-11',gsc:null,work:[],links:[],prReleases:[release],syndication:rows,issues:[]};
+const november=buildReport({...base,month:'2026-11'});assert.equal(november.pr?.releases[0].live,13);
+const october=buildReport({...base,month:'2026-10'});const updates=october.pr?.afterMonth?.filter((x:any)=>x.kind!=='submitted')??[];assert.equal(updates.length,13);assert.ok(updates.every((x:any)=>x.on==='2026-11-11'));assert.equal(updates.filter((x:any)=>x.kind==='owner-confirmed-copy').length,6);
+console.log('Publication state: owner, blocked, text-only, rate limit, true soft 200, chronology, 13 placement projection and monthly dates PASS');

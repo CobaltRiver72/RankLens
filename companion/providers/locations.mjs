@@ -30,12 +30,18 @@ export function createLocationBook({ cacheFile, fetchRows, now = Date.now, ttlMs
   let loadedAt = 0;
   let loading = null;
 
+  /** Postal codes: "30004" → { code, name }, from the list's own rows ("30004,Georgia,United States"). */
+  let byZip = new Map();
+
   function index(rows) {
     const m = new Map();
+    byZip = new Map();
     for (const r of rows) {
       if (!r || typeof r.location_code !== "number" || typeof r.location_name !== "string") continue;
       const k = key(r.location_name);
       if (!m.has(k)) m.set(k, r.location_code);
+      const z = /^(\d{5})(?:-\d{4})?,/.exec(r.location_name);
+      if (z && !byZip.has(z[1])) byZip.set(z[1], { code: r.location_code, name: r.location_name });
     }
     return m;
   }
@@ -94,11 +100,35 @@ export function createLocationBook({ cacheFile, fetchRows, now = Date.now, ttlMs
       await ready();
       return byName.get(key(name)) ?? null;
     },
-    /** Put `locationCode` on every item that names a place but has no code and no coordinate. Returns how many were not found. */
+    /** The code and DataForSEO's own name for a ZIP, or null when the list does not know it. */
+    async zipFor(zip) {
+      await ready();
+      return byZip.get(String(zip ?? "").slice(0, 5)) ?? null;
+    },
+    /**
+     * Put `locationCode` on every item that names a place but has no code and no coordinate. Returns how many were not found.
+     * An item with `zip` (a ZIP check, 2026-11-03) is asked by the code of that ZIP; when the list has no such ZIP and does hold
+     * other places, the item falls back to `zipFallback` (the city's code or name) and says so with `placeFallback`, so a ZIP the
+     * list lacks never costs an errored check and the row says what was really sent.
+     */
     async resolveItems(items) {
       await ready();
       let unknown = 0;
       for (const it of items) {
+        if (it.zip && !it.locationCoordinate) {
+          const z = byZip.get(String(it.zip).slice(0, 5));
+          if (z) {
+            it.locationCode = z.code;
+            it.locationName = z.name;
+            continue;
+          }
+          if (byName.size) {
+            const fb = it.zipFallback ?? {};
+            it.placeFallback = true;
+            if (fb.locationCode != null) (it.locationCode = fb.locationCode, (it.locationName = fb.locationName ?? it.locationName));
+            else if (fb.locationName) (it.locationName = fb.locationName, delete it.locationCode);
+          }
+        }
         if (it.locationCoordinate || it.locationCode != null || !it.locationName) continue;
         const code = byName.get(key(it.locationName));
         if (code != null) it.locationCode = code;

@@ -34,7 +34,7 @@ import type { PlaceRef } from "@/lib/schema/places";
 import type { Brand } from "@/lib/schema/brands";
 import type { IntakeAnswer } from "@/lib/client/intake";
 import type { BusinessFacts, OwnerIdentity } from "@/lib/client/types";
-import type { HomePoint } from "./serp/point";
+import type { CheckLocationSetting, HomePoint } from "./serp/point";
 import type { GbpTracking } from "./gbp/types";
 import type { Onboarding } from "./onboarding/state";
 import type { MapGridSetting } from "./grid/schedule";
@@ -135,6 +135,8 @@ export interface Project {
   apiClientId?: string;
   // Editable enrichment rules (override auto-derived defaults).
   brandTerms?: string[];
+  identityExclusions?: string[];
+  identityNonBrand?: string[];
   serviceTerms?: string[];
   cities?: string[];
   /**
@@ -190,6 +192,11 @@ export interface Project {
    * city's location code.
    */
   homePoint?: HomePoint;
+  /**
+   * Where the client's own-city and "near me" Google (organic) checks are made from (lib/serp/point.ts CheckLocationSetting):
+   * the city name (the default when absent), the shop's ZIP, or the shop pin. Maps and the grid always use the pin.
+   */
+  checkLocation?: CheckLocationSetting;
   /**
    * The local map grid (lib/grid/geometry.ts): its size, spacing and zoom, and the keywords scanned on their own, each with its
    * cadence (lib/grid/schedule.ts: `scheduled`, plus the old `weekly` list read as weekly). Each scan spends; absent or empty =

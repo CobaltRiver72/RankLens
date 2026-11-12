@@ -29,6 +29,11 @@ export const OPEN_WORK_KINDS: ReadonlySet<string> = new Set([
   "monthly-report",
   "client-call",
   "audit",
+  "tracking-setup",
+  "keyword-research",
+  "tracking-first-result",
+  "baseline-saved",
+  "monitoring-summary",
 ]);
 
 /** Is a new Work Plan item of this kind blocked until tracking is ready? Everything not listed as open is locked (site, content, Business Profile, link and PR work). */

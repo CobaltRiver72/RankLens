@@ -10,6 +10,7 @@ import { TO_CONFIRM } from "./brand/plain.ts";
 
 /** One scan as a picture reads it. `cells[row][col]` is the shop's place at that spot, null = not found. */
 export interface PicScan {
+  depth?: number;
   day: string;
   size: number;
   spacingMiles: number;
@@ -48,14 +49,14 @@ export function cellsOf(size: number, points: readonly { row: number; col: numbe
 
 /** The parts of the server's scan answer (`/api/market/grid/scan`) a picture reads. */
 export interface GridDetailIn {
-  scan: { keyword: string; size: number; spacingMiles: number; startedAt: number; finishedAt: number | null; source?: string };
+  scan: { keyword: string; size: number; spacingMiles: number; startedAt: number; finishedAt: number | null; source?: string; depth?: number };
   metrics: { points: number; shareTop3: number | null; foundAt: number | null };
   points: readonly { row: number; col: number; rank: number | null; suspect?: boolean }[];
   previous?: { scan: GridDetailIn["scan"]; metrics: GridDetailIn["metrics"]; points: GridDetailIn["points"] } | null;
 }
 
 const picScan = (s: GridDetailIn["scan"], m: GridDetailIn["metrics"], points: GridDetailIn["points"]): PicScan | null =>
-  m.points > 0 && points.length ? { day: dayOf(s.finishedAt ?? s.startedAt), size: s.size, spacingMiles: s.spacingMiles, ...(s.source && s.source !== "manual" && s.source !== "schedule" && s.source !== "claude" ? { source: s.source } : {}), shareTop3: m.shareTop3, foundAt: m.foundAt, cells: cellsOf(s.size, points) } : null;
+  m.points > 0 && points.length ? { day: dayOf(s.finishedAt ?? s.startedAt), size: s.size, spacingMiles: s.spacingMiles, ...(s.depth === 100 ? { depth: 100 } : {}), ...(s.source && s.source !== "manual" && s.source !== "schedule" && s.source !== "claude" ? { source: s.source } : {}), shareTop3: m.shareTop3, foundAt: m.foundAt, cells: cellsOf(s.size, points) } : null;
 
 /** One scan's own picture (the "before" a report's choices name): its day, layout and cells. Null when it has no usable spots. */
 export const scanOfDetail = (d: GridDetailIn | null | undefined): PicScan | null => (d?.scan ? picScan(d.scan, d.metrics, d.points) : null);
@@ -70,7 +71,7 @@ export function pictureFromDetail(d: GridDetailIn | null | undefined): ReportGri
 }
 
 const layout = (s: PicScan) => `${s.size}×${s.size}, ${s.spacingMiles} mi`;
-const sameLayout = (a: PicScan, b: PicScan) => (a.source ?? "own") === (b.source ?? "own") && a.size === b.size && a.spacingMiles === b.spacingMiles;
+export const sameLayout = (a: PicScan, b: PicScan) => (a.source ?? "own") === (b.source ?? "own") && (a.depth ?? 20) === (b.depth ?? 20) && a.size === b.size && a.spacingMiles === b.spacingMiles;
 
 /** One scan's grid of coloured cells. */
 export function miniGrid(cells: readonly (readonly (number | null)[])[], label: string): string {
@@ -88,17 +89,22 @@ function one(label: string, s: PicScan, keyword: string, showLayout: boolean): s
  * The pictures of a monthly report: the legend once, then per keyword the scan before beside the newest one of the month; a keyword with one scan shows that one, labelled.
  * Empty string with nothing to draw.
  */
-export function renderGridPictures(pics: readonly ReportGridPicture[], size: "small" | "medium" | "large" = "medium"): string {
+export function renderGridPictures(pics: readonly ReportGridPicture[], size: "small" | "medium" | "large" = "medium", reportMonth?: string): string {
   if (!pics.length) return "";
   // The cell size: the default is the medium; small and large scale every cell of the section's pictures.
   const cell = size === "small" ? 4.6 : size === "large" ? 8.4 : 0;
   const sizeStyle = cell ? `<style>.gpics .mini td{width:${cell}mm!important;height:${cell}mm!important}</style>` : "";
   const body = pics
     .map((p) => {
-      if (!p.before) return `<h3>${esc(p.keyword)}</h3><div class="gridpair">${one("Only scan so far", p.now, p.keyword, false)}</div>`;
-      const alike = sameLayout(p.before, p.now);
-      return `<h3>${esc(p.keyword)}</h3><div class="gridpair">${one("Scan before", p.before, p.keyword, !alike)}${one("Newest scan", p.now, p.keyword, !alike)}</div>`;
+      const before = p.before && sameLayout(p.before, p.now) ? p.before : null;
+      if (!before && reportMonth && p.now.day.slice(0,7) < reportMonth) {
+        const blank = `<table class="mini" aria-label="Next scan not available"><tbody>${Array.from({length:p.now.size},()=>`<tr>${Array.from({length:p.now.size},()=>'<td class="r5">&nbsp;</td>').join("")}</tr>`).join("")}</tbody></table>`;
+        return `<div class="gcard gcompare"><h3>${esc(p.keyword)}</h3><div class="gridpair">${one("Before",p.now,p.keyword,false)}<div><h4>After: next scan not available</h4>${blank}<p class="sub">No newer scan is stored for this report yet.</p></div></div><p class="gridchange">${esc(shareLine(p.now))} The change will show when a matching scan is available.</p></div>`;
+      }
+      if (!before) return `<div class="gcard"><h3>${esc(p.keyword)}</h3><div class="gridpair">${one("Only scan so far", p.now, p.keyword, false)}</div>${p.before ? '<p class="sub">The earlier scan used a different grid, so it is not compared here.</p>' : ""}</div>`;
+      const change = before.shareTop3 != null && p.now.shareTop3 != null ? `<p class="gridchange">Top 3 at <strong>${before.shareTop3}%</strong> of spots then, <strong>${p.now.shareTop3}%</strong> now.</p>` : "";
+      return `<div class="gcard gcompare"><h3>${esc(p.keyword)}</h3><div class="gridpair">${one("Scan before", before, p.keyword, false)}${one("Newest scan", p.now, p.keyword, false)}</div>${change}</div>`;
     })
     .join("");
-  return `<h3>Where the shop shows around the area</h3><p class="sub">${esc(GRID_LEGEND)}</p>${sizeStyle}<div class="gpics">${body}</div>`;
+  return `<h3>Where the shop shows around the area</h3><p class="sub">${esc(GRID_LEGEND)}</p>${sizeStyle}<div class="gpics ${size === "small" ? "gsmall" : ""}">${body}</div>`;
 }

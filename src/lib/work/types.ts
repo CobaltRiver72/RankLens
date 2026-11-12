@@ -39,6 +39,9 @@ export type WorkPriority = "low" | "medium" | "high";
 export type WorkSubjectKind = "site" | "page" | "keyword" | "domain";
 
 export interface WorkItem extends Provenance {
+  packageId?:string;
+  packageQuantity?:number;
+  packageUnit?:string;
   id: string;
   projectId: string;
   area: WorkArea;
@@ -62,6 +65,9 @@ export interface WorkItem extends Provenance {
   dueOn?: string;
   /** yyyy-mm-dd. Set when status becomes "done" — the dated intervention. */
   doneOn?: string;
+  /** Owner-confirmed completion month when the day is unknown. */
+  doneMonth?: string;
+  deliveredCount?: number;
   /** What changed afterwards, in the operator's own words. Self-reported. */
   observed?: string;
   notes?: string;
@@ -94,11 +100,21 @@ export interface WorkItem extends Provenance {
   reason?: string;
   /** The competitor pages it pointed at. */
   evidenceUrls?: string[];
+  /** Internal commitment metadata. A proposed rule is not an agreed deadline. */
+  owner?: string;
+  planStatus?: "proposed" | "approved" | "recorded";
+  targetService?: string;
+  cadence?: string;
+  dueRule?: string;
+  policyVersion?: string;
+  completionStage?: "configuration" | "first-result" | "research" | "monitoring" | "implementation" | "publication";
+  originalEventIds?: string[];
+  reportEligible?: boolean;
   createdAt: number;
   updatedAt: number;
 }
 
-export type ProofSource = "placement" | "press" | "gbp-change" | "gbp-replies" | "redirect" | "crawl";
+export type ProofSource = "placement" | "press" | "gbp-change" | "gbp-replies" | "redirect" | "crawl" | "saved-action" | "stored-result" | "baseline" | "recorded-external";
 export interface WorkProof {
   source: ProofSource;
   /** yyyy-mm-dd: the day it was seen. */
@@ -107,6 +123,13 @@ export interface WorkProof {
   before?: string;
   after?: string;
   note?: string;
+  eventId?: string;
+  eventIds?: string[];
+  targets?: string[];
+  actor?: string;
+  ownership?: "agency" | "unknown" | "client" | "third-party";
+  stage?: WorkItem["completionStage"];
+  evidence?: string;
 }
 export interface WorkCheck {
   kind: "redirect";
@@ -128,6 +151,7 @@ export interface WorkKind {
  * clients and in the monthly deck, not how it is implemented.
  */
 export const WORK_KINDS: WorkKind[] = [
+  { key: "technical", label: "Technical SEO", area: "technical", subject: "site" },
   // --- on-page ---
   { key: "entity", label: "Homepage entity / about", area: "onpage", subject: "site" },
   { key: "internal-links", label: "Internal links", area: "onpage", subject: "page" },
@@ -163,6 +187,7 @@ export const WORK_KINDS: WorkKind[] = [
   { key: "disavow", label: "Disavow / cleanup", area: "offpage", subject: "domain" },
   { key: "force-index", label: "Force-index a link", area: "offpage", subject: "domain" },
   { key: "pr", label: "PR / press release", area: "offpage", subject: "site" },
+  { key: "cloud-links", label: "Cloud links", area: "offpage", subject: "site" },
   { key: "citations-campaign", label: "Citations campaign", area: "offpage", subject: "site" },
 
   // --- GMB ---
@@ -172,6 +197,12 @@ export const WORK_KINDS: WorkKind[] = [
   { key: "gmb-photos", label: "GBP photos", area: "gmb", subject: "site" },
   { key: "gmb-reviews", label: "Review request / reply", area: "gmb", subject: "site" },
   { key: "gmb-hours", label: "GBP hours / info", area: "gmb", subject: "site" },
+
+  { key: "tracking-setup", label: "Tracking setup", area: "technical", subject: "site" },
+  { key: "tracking-first-result", label: "First tracking result", area: "reporting", subject: "site" },
+  { key: "monitoring-summary", label: "Stored monitoring checks", area: "reporting", subject: "site" },
+  { key: "keyword-research", label: "Service and keyword research", area: "reporting", subject: "site" },
+  { key: "baseline-saved", label: "Saved starting point", area: "reporting", subject: "site" },
 
   // --- reporting / client comms ---
   // Its own area rather than a note on something else: sending the monthly

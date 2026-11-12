@@ -14,7 +14,7 @@
 // Pure: the server, the app and the MCP load it.
 // ---------------------------------------------------------------------------
 
-import { toSerpLocation } from "./location.ts";
+import { stateAbbr, stateFullName, toSerpLocation } from "./location.ts";
 
 /** The shop's pin: where rankings are checked from. */
 export interface HomePoint {
@@ -41,6 +41,32 @@ export interface CheckFrom {
   /** What the person reads: "Shop", "Estero center", "Fort Myers Beach pier". */
   label?: string;
 }
+
+/**
+ * Where the client's own-city and "near me" Google checks (organic) are made from, one choice per query type (2026-11-03, docs/RANK-ACCURACY.md):
+ *   "city": the city name Google is asked about (DataForSEO location_name/code).
+ *   "zip":  the shop's ZIP code as a DataForSEO location ("30004,Georgia,United States").
+ *   "pin":  the shop's confirmed pin as an exact coordinate (what these checks used before 2026-11-03).
+ * `mode` is for the client's own-city keywords (default "city"); `nearMe` for its "near me" keywords (default "pin": a city-name check of a
+ * "near me" keyword came back statewide in organic, Tint Pros Fresno 3 Nov, so those stay on the pin until the comparison test says otherwise;
+ * with no confirmed pin they use the city name). Other cities' keywords are always checked by city name, and Maps, the Local Finder and the
+ * map grid always use the pin. A keyword's own `checkFrom` still wins over this.
+ */
+export type CheckLocationMode = "city" | "zip" | "pin";
+export interface CheckLocationSetting {
+  /** For the client's own-city keywords. */
+  mode: CheckLocationMode;
+  /** For its "near me" keywords. Absent: the default, the pin. */
+  nearMe?: CheckLocationMode;
+  /** The ZIP to check from in "zip" mode. Absent: the client's business postal code. */
+  zip?: string;
+  /** When and by whom it was set (the change log and the audit read it). */
+  setAt?: number;
+  by?: string;
+}
+export const CHECK_LOCATION_MODES: CheckLocationMode[] = ["city", "zip", "pin"];
+export const DEFAULT_CHECK_LOCATION: CheckLocationMode = "city";
+export const DEFAULT_NEAR_ME_LOCATION: CheckLocationMode = "pin";
 
 export interface LatLng {
   lat: number;
@@ -140,36 +166,125 @@ export interface ResolvedPoint extends LatLng {
   why: string;
 }
 
+/** The mode a client's organic checks use for a type of keyword: its setting, or the default (the city name for its own city, the pin for "near me"). */
+export function checkLocationMode(project: { checkLocation?: CheckLocationSetting | null } | null | undefined, kind: "ownCity" | "nearMe" = "ownCity"): CheckLocationMode {
+  const m = kind === "nearMe" ? project?.checkLocation?.nearMe : project?.checkLocation?.mode;
+  return m === "zip" || m === "pin" || m === "city" ? m : kind === "nearMe" ? DEFAULT_NEAR_ME_LOCATION : DEFAULT_CHECK_LOCATION;
+}
+
+/** The ZIP's five digits from "34741", "34741-1234" or "FL 34741"; null when there are none. */
+export function zip5(raw: unknown): string | null {
+  const m = /\b(\d{5})(?:-\d{4})?\b/.exec(String(raw ?? ""));
+  return m ? m[1] : null;
+}
+
+/** The ZIP place of a client: its set ZIP (or the business postal code) as the DataForSEO location name; null when the ZIP or the state is unknown. */
+export function homeZip(project: { checkLocation?: CheckLocationSetting | null; business?: { postalCode?: string; addressRegion?: string } | null } | null | undefined): { zip: string; locationName: string } | null {
+  const zip = zip5(project?.checkLocation?.zip) ?? zip5(project?.business?.postalCode);
+  const state = stateFullName(project?.business?.addressRegion);
+  return zip && state ? { zip, locationName: `${zip},${state},United States` } : null;
+}
+
 /**
- * The point a keyword is checked from, or null (then the check uses the city's location code).
- *   1. The keyword's own `checkFrom`: a point or a city's point as given; "home" means the confirmed shop pin.
- *   2. Otherwise the confirmed shop pin, for "near me" keywords and for the client's own city.
- *   3. Otherwise null: another city with no point, or a shop pin nobody has confirmed yet.
+ * Where one organic check is made from, in the words the rest of the app uses.
+ *   kind "home" | "point" | "city": a coordinate (`point` is set).
+ *   kind "zip": a ZIP location (`zip` is set): sent as a DataForSEO location name, resolved to its code by the location list.
+ *   kind "city-name": the keyword's city (`point` and `zip` are null): sent as the city's location code or name.
  */
-export function resolveCheckPoint(
-  project: { homePoint?: HomePoint | null; business?: { addressLocality?: string } | null } | null | undefined,
-  keyword: { query?: string; location?: string; checkFrom?: CheckFrom | null } | null | undefined,
-): ResolvedPoint | null {
+export interface ResolvedPlace {
+  kind: CheckPointKind | "zip" | "city-name";
+  point: ResolvedPoint | null;
+  zip: { zip: string; locationName: string } | null;
+  /** What the person reads: "Shop pin", "ZIP 34741", "Kissimmee, FL". */
+  label: string;
+  /** Why this place was chosen, in plain words. */
+  why: string;
+}
+
+type CheckProject = { homePoint?: HomePoint | null; checkLocation?: CheckLocationSetting | null; business?: { addressLocality?: string; addressRegion?: string; postalCode?: string } | null } | null | undefined;
+type CheckKeyword = { query?: string; location?: string; checkFrom?: CheckFrom | null } | null | undefined;
+
+/** The keyword's own start, when it set one: a point, a city's point, or the shop's pin. Null when it set none (or the one it set cannot be used). */
+function ownStart(home: (HomePoint & LatLng) | null, cf: CheckFrom): ResolvedPoint | null {
+  if (cf.kind === "home") return home ? { lat: home.lat, lng: home.lng, kind: "home", label: cf.label || "Shop pin", why: "you chose the shop pin" } : null;
+  const p = validPoint(cf.lat, cf.lng);
+  return p ? { ...p, kind: cf.kind, label: cf.label || (cf.kind === "city" ? "City center" : "Custom point"), why: cf.kind === "city" ? "you chose this city's point" : "you chose this point" } : null;
+}
+
+/** "Kissimmee, FL" from a keyword's saved location ("Kissimmee,Florida,United States", "Kissimmee, FL"); "the whole country" / "FL (the whole state)" for those scopes. */
+export function cityNameLabel(location?: string | null): string {
+  const loc = toSerpLocation(location);
+  if (loc?.scope === "national") return "The whole country";
+  if (loc?.scope === "state") return `${loc.locationName.split(",")[0]} (the whole state)`;
+  if (loc) {
+    const [city, state] = loc.locationName.split(",");
+    return state ? `${city}, ${stateAbbr(state)}` : city;
+  }
+  const c = String(location ?? "").split(",")[0]?.trim();
+  return c || "The whole country";
+}
+
+/**
+ * The one decision: where an organic Google check of this keyword is made from.
+ *   1. The keyword's own `checkFrom` (a point, a city's point, the shop pin): as given.
+ *   2. A keyword checked across its state or the whole country is never moved: that was chosen to see the wider results.
+ *   3. The client's own city follows the client's Check location (default: the city name) and its "near me" keywords follow
+ *      the "near me" choice (default: the confirmed pin); either can be the city name, the shop's ZIP, or the confirmed pin. A ZIP or a pin that cannot be used (no ZIP saved, pin not confirmed) falls back to the city name.
+ *   4. Every other city: the city name.
+ */
+export function organicPlace(project: CheckProject, keyword: CheckKeyword): ResolvedPlace {
   const home = confirmedHome(project);
+  const city: ResolvedPlace = { kind: "city-name", point: null, zip: null, label: cityNameLabel(keyword?.location), why: "checked by the city name" };
   const cf = keyword?.checkFrom;
   if (cf) {
-    if (cf.kind === "home") return home ? { lat: home.lat, lng: home.lng, kind: "home", label: cf.label || "Shop", why: "you chose the shop" } : null;
-    const p = validPoint(cf.lat, cf.lng);
-    if (p) return { ...p, kind: cf.kind, label: cf.label || (cf.kind === "city" ? "City center" : "Custom point"), why: cf.kind === "city" ? "you chose this city's point" : "you chose this point" };
-    return null;
+    const pt = ownStart(home, cf);
+    return pt ? { kind: pt.kind, point: pt, zip: null, label: pt.label, why: pt.why } : city;
   }
-  if (!home) return null;
-  // A keyword checked across its state or the whole country is never moved to the shop: that was chosen to see the wider results.
   const scope = toSerpLocation(keyword?.location)?.scope;
-  if (scope === "state" || scope === "national") return null;
-  if (NEAR_ME_RE.test(String(keyword?.query ?? ""))) return { lat: home.lat, lng: home.lng, kind: "home", label: "Shop", why: "a “near me” search is checked from the shop" };
+  if (scope === "state" || scope === "national") return city;
+  const nearMe = NEAR_ME_RE.test(String(keyword?.query ?? ""));
   const own = ownCity(project);
   const kwCity = cityOf(keyword?.location);
-  if (own && kwCity && own === kwCity) return { lat: home.lat, lng: home.lng, kind: "home", label: "Shop", why: "the shop's own city is checked from the shop" };
+  const ownCityKeyword = !!own && !!kwCity && own === kwCity;
+  if (!nearMe && !ownCityKeyword) return city;
+  const mode = checkLocationMode(project, nearMe ? "nearMe" : "ownCity");
+  const reason = nearMe ? "a “near me” search" : "the shop's own city";
+  if (mode === "pin") {
+    if (!home) return { ...city, why: `checked by the city name (the shop pin is not confirmed yet)` };
+    const why = `${reason} is checked from the shop pin`;
+    return { kind: "home", point: { lat: home.lat, lng: home.lng, kind: "home", label: "Shop pin", why }, zip: null, label: "Shop pin", why };
+  }
+  if (mode === "zip") {
+    const z = homeZip(project);
+    if (!z) return { ...city, why: "checked by the city name (no ZIP code saved for the shop)" };
+    return { kind: "zip", point: null, zip: z, label: `ZIP ${z.zip}`, why: `${reason} is checked from the shop's ZIP code` };
+  }
+  return { ...city, why: `${reason} is checked by the city name` };
+}
+
+/**
+ * The point a keyword is checked from, or null (then the check uses a place name: the city's, or a ZIP's).
+ *   surface "organic" (default): organicPlace's point, so it follows the client's Check location.
+ *   surface "maps": Maps, the Local Finder and the grid keep the shop pin whatever the Check location is:
+ *     the keyword's own `checkFrom`, otherwise the confirmed pin for "near me" keywords and the client's own city.
+ */
+export function resolveCheckPoint(project: CheckProject, keyword: CheckKeyword, opts: { surface?: "organic" | "maps" } = {}): ResolvedPoint | null {
+  if (opts.surface !== "maps") return organicPlace(project, keyword).point;
+  const home = confirmedHome(project);
+  const cf = keyword?.checkFrom;
+  if (cf) return ownStart(home, cf);
+  if (!home) return null;
+  const scope = toSerpLocation(keyword?.location)?.scope;
+  if (scope === "state" || scope === "national") return null;
+  const pin = (why: string): ResolvedPoint => ({ lat: home.lat, lng: home.lng, kind: "home", label: "Shop pin", why });
+  if (NEAR_ME_RE.test(String(keyword?.query ?? ""))) return pin("a “near me” search is checked from the shop");
+  const own = ownCity(project);
+  const kwCity = cityOf(keyword?.location);
+  if (own && kwCity && own === kwCity) return pin("the shop's own city is checked from the shop");
   return null;
 }
 
-/** The label the app shows for where a keyword is checked from, with no point resolved ("Naples (city)"). */
+/** The label the app shows for where a keyword is checked from, with no point resolved ("Naples (city center)"). Kept as it was for the checks already stored. */
 export function checkedFromLabel(r: ResolvedPoint | null, location?: string): string {
   if (r) return r.label;
   const loc = toSerpLocation(location);
@@ -177,4 +292,11 @@ export function checkedFromLabel(r: ResolvedPoint | null, location?: string): st
   if (loc?.scope === "state") return `${loc.locationName.split(",")[0]} (the whole state)`;
   const c = String(location ?? "").split(",")[0]?.trim();
   return c ? `${c} (city center)` : "The whole country";
+}
+
+/** The "checked from" note stored with a check and shown on every screen: where it was made from, in the app's words. */
+export function placeFrom(place: ResolvedPlace): { kind: "home" | "point" | "city" | "zip" | "city-name"; label: string; lat?: number; lng?: number; zip?: string } {
+  if (place.point) return { kind: place.point.kind, label: place.point.label, lat: place.point.lat, lng: place.point.lng };
+  if (place.zip) return { kind: "zip", label: place.label, zip: place.zip.zip };
+  return { kind: "city-name", label: place.label };
 }

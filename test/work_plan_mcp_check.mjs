@@ -105,13 +105,14 @@ async function call(name, args = {}, { expectError = false } = {}) {
   return body;
 }
 
-const P = { id: "p-plan", name: "Plan Test Detailer", client: "https://plan-test.invalid/", gscProperty: "sc-domain:plan-test.invalid", createdAt: 1, updatedAt: 1, ...UNLOCKED };
-const P2 = { id: "p-nosc", name: "No Search Console Co", client: "https://nosc.invalid/", createdAt: 1, updatedAt: 1, ...UNLOCKED };
+const P = { id: "p-plan", name: "Plan Test Detailer", reportingClassification: {status:"seo",source:"isolated test"}, client: "https://plan-test.invalid/", gscProperty: "sc-domain:plan-test.invalid", createdAt: 1, updatedAt: 1, ...UNLOCKED };
+const P2 = { id: "p-nosc", name: "No Search Console Co", reportingClassification: {status:"seo",source:"isolated test"}, client: "https://nosc.invalid/", createdAt: 1, updatedAt: 1, ...UNLOCKED };
 const EXTRA = Array.from({ length: 38 }, (_, i) => ({
   id: `p-extra-${i + 1}`,
   // Duplicate one client name to make sure batch files never overwrite each other.
   name: i === 0 ? P.name : `Fleet Client ${i + 1}`,
   client: `https://fleet-${i + 1}.invalid/`,
+  reportingClassification: {status:"seo",source:"isolated test"},
   // Mirror the real fleet's 23 connected clients (including P); the rest have
   // no property and should still get a useful non-GSC report.
   ...(i < 22 ? { gscProperty: `sc-domain:fleet-${i + 1}.invalid` } : {}),
@@ -203,7 +204,8 @@ async function main() {
   const draft = await call("draft_monthly_plan", { project: P.id, month: "2026-12" });
   log(`  ${draft.drafts.length} drafts: ${draft.drafts.map((d) => d.title).join(" | ")}`);
   assert.equal(draft.searchConsole.connected, true);
-  const by = (sig) => draft.drafts.filter((d) => d.signal === sig);
+  assert.equal(draft.diagnosticIdeasCount, draft.diagnosticIdeas.length);
+  const by = (sig) => draft.diagnosticIdeas.filter((d) => d.signal === sig);
   const refresh = by("page-decline")[0];
   assert.ok(refresh, "the page that lost clicks");
   assert.equal(refresh.title, "Refresh /ceramic-coating/");
@@ -220,12 +222,12 @@ async function main() {
   assert.equal(issue.title, "Fix: Homepage has two H1s");
   assert.equal(issue.kind, "headings");
   assert.equal(by("recurring").length, 1);
-  assert.ok(draft.drafts.every((d) => d.create && d.create.dedupeKey === d.dedupeKey && d.create.plannedFor === "2026-12"));
+  assert.deepEqual(draft.drafts, [], "Package not set creates no package proposals");
   assert.equal(((await vaultTable("workItem")) || []).length, 0, "the draft wrote nothing");
   log("  ok: draft_monthly_plan — page decline, striking distance (brand left out), low CTR, open issue, monthly report; nothing written");
 
   // --- approve some: they become planned items, once ------------------------------------------
-  const chosen = [refresh, strike].map((d) => d.create);
+  const chosen = [refresh, strike].map((d) => ({project:P.id,kind:d.kind,title:d.title,subjectKind:d.subjectKind,subjectValue:d.subjectValue,plannedFor:d.plannedFor,priority:d.priority,notes:d.reason,evidence:d.evidence,dedupeKey:d.dedupeKey}));
   const dry = await call("bulk_create_work_items", { items: chosen, dryRun: true });
   assert.equal(dry.wrote, false);
   const made = await call("bulk_create_work_items", { items: chosen });
@@ -234,7 +236,7 @@ async function main() {
   assert.equal(rows.length, 2);
   assert.ok(rows.every((r) => r.status === "planned" && r.plannedFor === "2026-12" && r.createdBy === "claude" && r.evidence && r.notes));
   const again = await call("draft_monthly_plan", { project: P.id, month: "2026-12" });
-  assert.ok(!again.drafts.some((d) => d.dedupeKey === refresh.dedupeKey || d.dedupeKey === strike.dedupeKey), "approved items aren't proposed again");
+  assert.ok(!again.diagnosticIdeas.some((d) => d.dedupeKey === refresh.dedupeKey || d.dedupeKey === strike.dedupeKey), "approved items aren't proposed again");
   assert.ok(again.skipped.some((s) => /already/i.test(s.why) && /Refresh/.test(s.title)));
   assert.equal((await call("bulk_create_work_items", { items: chosen })).items.every((i) => i.status === "exists" || i.id), true);
   assert.equal((await vaultTable("workItem")).length, 2, "writing the same approval twice adds nothing");

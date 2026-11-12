@@ -15,6 +15,7 @@ import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { fmtDate } from "@/lib/ui/format";
 import { proofText } from "@/lib/report/evidence";
 import { AREA_LABEL, kindLabel, type WorkItem } from "@/lib/work/types";
+import { monthLabel } from "@/lib/work/store";
 import { TargetCell } from "@/views/workplan/parts";
 
 /** The work and, under it, its area and kind (the kind only when the title does not already say it). */
@@ -69,9 +70,9 @@ export function LogTable({
         id: "done",
         header: "Done",
         size: COL_W.number,
-        accessorFn: (i) => i.doneOn ?? "",
-        cell: ({ row }) => <span className="tabular-nums">{fmtDate(row.original.doneOn)}</span>,
-        meta: { label: "Date done", align: "right", exportValue: (i: WorkItem) => i.doneOn ?? undefined } satisfies ColumnMetaRL,
+        accessorFn: (i) => i.doneOn ?? i.doneMonth ?? "",
+        cell: ({ row }) => <span className="tabular-nums">{(row.original.doneOn ? fmtDate(row.original.doneOn) : row.original.doneMonth ? monthLabel(row.original.doneMonth) : "—")}</span>,
+        meta: { label: "Date done", align: "right", exportValue: (i: WorkItem) => i.doneOn ?? i.doneMonth ?? undefined } satisfies ColumnMetaRL,
       },
       {
         id: "work",
@@ -117,7 +118,7 @@ export function LogTable({
           getId={(i) => i.id}
           title={(i) => <WorkCell item={i} />}
           stats={(i) => [
-            { label: "Done", value: <span className="tabular-nums">{fmtDate(i.doneOn)}</span> },
+            { label: "Done", value: <span className="tabular-nums">{(i.doneOn ? fmtDate(i.doneOn) : i.doneMonth ? monthLabel(i.doneMonth) : "—")}</span> },
             { label: "Target", value: <TargetCell item={i} /> },
             { label: "Proof", value: <ProofCell item={i} /> },
             { label: "What changed after", value: i.observed ? <span className="[overflow-wrap:anywhere]">{i.observed}</span> : null },

@@ -1,7 +1,8 @@
+// Historical monthly renderer coverage. Approved v2 output is covered by report_layout_v2_check and report_layout_v2_server_check.
 // The monthly client report (src/lib/report/monthly.ts), pure.
 // Run: node test/client_report_check.mjs
 import assert from "node:assert/strict";
-import { buildReport, monthRange, nextMonthOf, prevMonth, renderReportHtml, reportPeriods, yearAgo } from "../src/lib/report/monthly.ts";
+import { buildReport, monthRange, nextMonthOf, prevMonth, legacyRenderReportHtml as renderReportHtml, reportPeriods, yearAgo } from "../src/lib/report/monthly.ts";
 import { gatherReport } from "../src/lib/report/gather.ts";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
@@ -94,17 +95,19 @@ const base = {
 {
   const r = buildReport(base);
   assert.equal(r.monthLabel, "September 2026");
-  assert.equal(r.search.vsPrevious.clicks, 24, "per day: 1,200 in 30 days vs 1,000 in 31 (968 for 30 days)");
-  assert.ok(r.notes.some((n) => /per day/.test(n)), "says the comparison is per day");
+  assert.equal(r.search.vsPrevious.clicks, 20, "primary comparison uses monthly totals");
+  assert.equal(r.search.dailyChange.clicks,24,"daily-rate comparison is retained separately: 1200/30 versus 1000/31");
+  assert.equal(r.search.comparisonBasis,"monthly totals");
+  assert.ok(r.notes.some(n=>/monthly totals/.test(n)),"says which comparison basis is primary");
   assert.equal(r.search.vsPrevious.position, -0.6, "position moved up 0.6 places");
   assert.equal(r.search.vsLastYear.clicks, 100);
-  assert.deepEqual(r.search.wins.pages.map((p) => [pageKeyOf(p.page), p.gained]), [["/ceramic/", 110], ["/new/", 60]], "pages that gained 10+ clicks and 20%+ (August's clicks per day: 300 in 31 days is 290 for 30); the steady one is left out");
+  assert.deepEqual(r.search.wins.pages.map((p) => [pageKeyOf(p.page), p.gained]), [["/ceramic/", 100], ["/new/", 60]], "pages that gained 10+ clicks and 20%+ in monthly totals; the steady one is left out");
   assert.deepEqual(r.search.wins.reachedPageOne.map((k) => [k.query, k.before]), [["ppf test city", 13.5]], "keywords newly on page 1 (brand left out; one that was already there isn't a win; position 14 isn't page 1)");
-  assert.deepEqual(r.search.watch.pages.map((p) => [pageKeyOf(p.page), p.lost]), [["/old/", 67]], "lost per day too: 90 in 31 days is 87 for 30");
+  assert.deepEqual(r.search.watch.pages.map((p) => [pageKeyOf(p.page), p.lost]), [["/old/", 70]], "page loss compares monthly totals: 90 to 20");
   assert.equal(r.search.topQueries[0].query, "ceramic coating test city");
   assert.equal(r.search.topQueries.find((q) => q.branded).query, "test detailer");
   assert.equal(r.search.partial, false);
-  assert.match(r.headline[0], /1,200 people clicked through to your site from Google in September 2026, up 24% compared with August\. You appeared in Google 24,000 times/);
+  assert.match(r.headline[0], /1,200 people clicked through to your site from Google in September 2026, up 20% compared with August\. You appeared in Google 24,000 times/);
   assert.ok(r.headline.some((h) => /search reached page 1 of Google/.test(h)));
   assert.ok(r.headline.some((h) => /2 pieces of work finished/.test(h)));
   ok("traffic against last month and last year, pages that gained, keywords that reached page 1, what to watch");
@@ -137,7 +140,7 @@ function pageKeyOf(u) { return new URL(u).pathname; }
   assert.deepEqual(r.issues, { open: 2, openHighOrCritical: 1 }, "issues carry no fixed-on date, so only what is open is reported");
   assert.deepEqual(r.next.items.map((n) => n.title), ["Page wording.", "Asking other websites for links.", "Monthly report."], "next month's planned items, not dropped ones: the client line or the standard wording, never the internal title");
   assert.match(r.next.items[0].why, /Clicks down 78%/, "a drafted item's reason is shown");
-  assert.equal(r.next.items[1].why, undefined, "an operator's own notes are internal: never printed in a client's report");
+  assert.ok(!r.next.items[1].why, "an operator's own notes are internal: never printed in a client's report");
   assert.doesNotMatch(renderReportHtml(r), /slow to approve/);
   ok("links and spend for the month (cancelled left out), issues, and next month's plan");
 }

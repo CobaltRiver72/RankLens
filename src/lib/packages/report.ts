@@ -1,0 +1,44 @@
+import type {ClientReport} from '../report/monthly.ts';
+import {SECTION_IDS} from '../report/custom.ts';
+import {packageAllows,packageAllowsWebsite,type ClientPackage} from './model.ts';
+
+/** Identify website work only in the next plan, never in historical results. */
+export const websiteWorkText = (s:string):boolean => /\b(?:website|web\s*site|webpages?|web pages?|service pages?|location pages?|landing pages?|home pages?|page (?:fixes|improvements|optimizations?|updates)|headings?|blogs?|articles?|on[- ]page|technical seo|schema|sitemap|canonical|indexing|redirects?|site speed|page titles?|title tags?|meta descriptions?|website copy)\b/i.test(s);
+/** Remove only sentences describing website work, retaining other saved words. */
+export const mapsOnlyNextText = (s:string):string => s.split(/(?<=[.!?])\s+|\n+/).filter(part=>!websiteWorkText(part)&&/\b(?:listing|business profile|google profile|maps?|local area report|profile backlinks?)\b/i.test(part)).join(' ').trim();
+/** Current contract controls presentation; saved owner plans and completed facts remain intact. */
+export function packageReport(r:ClientReport):ClientReport {
+ const p=r.clientPackage,n=r.nextClientPackage??p;
+ if(p?.state!=='set'&&n?.state!=='set')return r;
+ const terms=p?.state==='set'?p.effective:null;
+ const allowed=terms?.reportSections??(terms?.reportType==='short'?['overview','onpageWork','baselineSetup','wins','honest','next']:null);
+ const hidden=allowed?SECTION_IDS.filter(s=>s!=='honest'&&!allowed.includes(s)):[];
+ const custom={order:[],hidden:[],blocks:[],notes:{},charts:{donut:true,bars:true},...r.custom};
+ custom.hidden=[...new Set([...(custom.hidden??[]),...hidden])];
+ custom.blocks=custom.blocks.filter(b=>!allowed||allowed.includes(b.after)||b.after==='short');
+ custom.kpis=custom.kpis?.filter(k=>!allowed||allowed.includes(k.after)||k.after==='short');
+ const mapsOnly=!!n&&!packageAllowsWebsite(n);
+ if(mapsOnly){
+  if(custom.priorities)custom.priorities=custom.priorities.map(card=>({...card,text:mapsOnlyNextText(card.text)})).filter(card=>card.text);
+  custom.blocks=custom.blocks.map(b=>b.after==='next'?{...b,title:websiteWorkText(b.title)?'Next priorities':b.title,text:mapsOnlyNextText(b.text),...(b.html&&websiteWorkText(b.html)?{html:undefined}:{})}:b).filter(b=>b.after!=='next'||b.text||b.html);
+  if(custom.notes.next)custom.notes={...custom.notes,next:mapsOnlyNextText(custom.notes.next)};
+  if(custom.selection?.next?.text?.intro)custom.selection={...custom.selection,next:{...custom.selection.next,text:{...custom.selection.next.text,intro:mapsOnlyNextText(custom.selection.next.text.intro)}}};
+  for(const field of ['content','clientContent','draftContent'] as const)if(custom[field])custom[field]=Object.fromEntries(Object.entries(custom[field]!).map(([id,edit])=>[id,/^next(?:\/|$)/.test(id)&&edit.text!==undefined?{...edit,text:mapsOnlyNextText(edit.text)}:edit]));
+ }
+ const kinds=new Map((r.next.groups??[]).flatMap(g=>g.items.map(w=>[w.id,w.kind] as const)));
+ const filter=(w:{id?:string;title:string;kind?:string})=>{
+  const kind=w.kind??(w.id?kinds.get(w.id):undefined);
+  if(n&&kind&&!packageAllows(kind,n as ClientPackage))return false;
+  if(!mapsOnly)return true;
+  if(websiteWorkText(w.title))return false;
+  // An untyped legacy line may name a URL or a service without saying website.
+  // Keep only lines clearly about the profile, Maps or profile backlinks.
+  return !!kind||/\b(?:google (?:business )?(?:profile|listing|maps)|business profile|maps|map results|backlinks? to (?:the |your )?(?:google )?(?:business )?profile)\b/i.test(w.title);
+ };
+ const nextItems=r.next.items.filter(filter);
+ // A qualitative monthly obligation is a proposal, not a saved or completed task.
+ if(mapsOnly&&n?.effective?.monthlyGbpOptimization===true&&!nextItems.length&&!custom.priorities?.length){
+  custom.priorities=[{text:'Proposed: Review and optimize your Google Business Profile.',date:`In ${r.next.monthLabel}`}];
+ }
+ return {...r,hidden:[...new Set([...(r.hidden??[]),...hidden])],custom,next:{...r.next,items:nextItems,backlog:r.next.backlog?.filter(filter),groups:r.next.groups?.map(g=>({...g,items:g.items.filter(filter)})).filter(g=>g.items.length)}};
+}

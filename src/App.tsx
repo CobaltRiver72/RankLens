@@ -50,6 +50,7 @@ const Portfolio = React.lazy(() => import("@/views/Portfolio").then((m) => ({ de
 const LinkSpend = React.lazy(() => import("@/views/LinkSpend").then((m) => ({ default: m.LinkSpend })));
 const Costs = React.lazy(() => import("@/views/Costs").then((m) => ({ default: m.Costs })));
 const Settings = React.lazy(() => import("@/views/Settings").then((m) => ({ default: m.Settings })));
+const Requests = React.lazy(() => import("@/views/Requests").then((m) => ({ default: m.Requests })));
 const Reports = React.lazy(() => import("@/views/Reports").then((m) => ({ default: m.Reports })));
 /**
  * Every view's code, fetched in the background once the app is up, so a click
@@ -98,7 +99,7 @@ function ViewFallback() {
 }
 
 /** Views that belong to no one client, and so outlive a switch between them. */
-const ALL_CLIENT_VIEWS = new Set<ViewKey>(["campaigns", "workacross", "marketplace", "fleetissues", "fleetactivity", "portfolio", "linkspend", "costs", "settings", "reports", "whatworked"]);
+const ALL_CLIENT_VIEWS = new Set<ViewKey>(["campaigns", "workacross", "marketplace", "fleetissues", "fleetactivity", "portfolio", "linkspend", "costs", "settings", "requests", "reports", "whatworked"]);
 
 /**
  * The drawer outlives views, so it gets a boundary of its own; a crash in it
@@ -302,6 +303,7 @@ export default function App() {
               {view === "linkspend" && <LinkSpend />}
               {view === "costs" && <Costs />}
               {view === "settings" && <Settings />}
+              {view === "requests" && <Requests />}
               {view === "reports" && <Reports />}
               {view === "pagekeywords" && <PageKeywords />}
               {view === "keyword" && <KeywordPage />}

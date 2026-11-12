@@ -31,6 +31,8 @@ export interface GscStatus {
   lastError?: string;
   /** When the stored refresh token was issued (ms epoch). */
   obtainedAt?: number;
+  /** Actual permissions Google granted, never inferred from a consent request. */
+  scopes?: string[];
 }
 
 /** Companion reachability + token validity — same check every other companion feature uses. */
@@ -94,11 +96,12 @@ export async function startGscConnect(
   // it no longer has to disconnect first — which left anyone who abandoned
   // Google's screen with no connection at all.
   done: (s: GscStatus) => boolean = (s) => s.connected,
+  options: { businessProfile?: boolean } = {},
 ): Promise<void> {
   if (!tab) throw new Error("Your browser blocked the popup — allow popups for this site and try again.");
   let url: string;
   try {
-    ({ url } = await companionGet<{ url: string }>("/v1/gsc/connect-url"));
+    ({ url } = await companionGet<{ url: string }>(`/v1/gsc/connect-url${options.businessProfile === true ? "?businessProfile=1" : ""}`));
   } catch (e) {
     tab.close();
     throw e;
@@ -114,4 +117,10 @@ export async function startGscConnect(
     if (status && done(status)) return;
   }
   throw new Error("Didn't detect a completed connection within 5 minutes — try again.");
+}
+
+/** Explicit owner action for the additional profile scope. Never invoked by onboarding/report builds. */
+export async function startGbpConnect(onProgress?: (msg:string)=>void,tab:Window|null=openConsentTab(),signal?:AbortSignal):Promise<void>{
+  const previous=await getGscStatus().catch(()=>null);
+  return startGscConnect(onProgress,tab,signal,s=>s.connected && !!s.scopes?.includes("https://www.googleapis.com/auth/business.manage") && (s.obtainedAt??0)>(previous?.obtainedAt??0),{businessProfile:true});
 }
