@@ -1,0 +1,271 @@
+// ---------------------------------------------------------------------------
+// The Slack bot's own records (docs/SLACK-BOT.md): the Requests the team makes in Slack, who is who in Slack, and the events already handled.
+// Server SQLite (STATE_DIR/slack/slack.sqlite), small, in the daily off-server backup set, never the vault.
+//
+//   slack_request        one Request: who asked (name + Slack id), for whom (default Kalraj), the client, their own words and Claude's one-line
+//                        summary, a status (new / accepted / done / declined), the note Kalraj left, and where it was asked (channel + thread)
+//                        so the answer can be posted back there. NEVER deleted: a request is declined or done, not removed.
+//   slack_request_event  every status change (who, when, note), so nothing is ever overwritten without a trace.
+//   slack_team           Settings → Team: a Slack user id ↔ a name ↔ a role (owner / team). A Slack user not listed here is treated as team.
+//   slack_setting        small settings (the AI model the bot uses).
+//   slack_event          the Slack event ids already handled (Slack sends an event again when it is slow to be answered); old ones are dropped.
+//
+// Nothing here calls Slack or spends anything.
+// ---------------------------------------------------------------------------
+
+import fs from "node:fs";
+import path from "node:path";
+
+export const REQUEST_STATUSES = ["new", "accepted", "done", "declined"];
+export const ROLES = ["owner", "team"];
+/** The statuses Slack hears about: the others are Kalraj's own bookkeeping. */
+export const NOTIFY_STATUSES = ["done", "declined"];
+const MAX_TEXT = 4000;
+
+const SCHEMA = `
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+CREATE TABLE IF NOT EXISTS slack_request (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  from_name TEXT NOT NULL,
+  from_slack_id TEXT NOT NULL,
+  for_name TEXT NOT NULL,
+  client_id TEXT,
+  client_name TEXT,
+  what TEXT NOT NULL,                -- their own words
+  summary TEXT NOT NULL,             -- Claude's one line
+  status TEXT NOT NULL DEFAULT 'new',
+  note TEXT,                         -- Kalraj's note on the last change
+  channel TEXT,
+  thread_ts TEXT,
+  message_ts TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT,
+  notified_status TEXT,              -- the status Slack was last told about
+  notify_tries INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS slack_request_msg ON slack_request (channel, message_ts, summary) WHERE message_ts IS NOT NULL;
+CREATE INDEX IF NOT EXISTS slack_request_status ON slack_request (status);
+CREATE TABLE IF NOT EXISTS slack_request_event (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  request_id INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  by TEXT NOT NULL,
+  from_status TEXT,
+  to_status TEXT NOT NULL,
+  note TEXT
+);
+CREATE TABLE IF NOT EXISTS slack_team (
+  slack_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS slack_event (
+  event_id TEXT PRIMARY KEY,
+  at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS slack_setting (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+`;
+
+const text = (v, max = MAX_TEXT) => String(v ?? "").trim().slice(0, max);
+const bad = (message) => Object.assign(new Error(message), { status: 400 });
+
+const rowOut = (r) =>
+  r && {
+    id: r.id,
+    from: { name: r.from_name, slackId: r.from_slack_id },
+    for: r.for_name,
+    client: r.client_id || r.client_name ? { id: r.client_id ?? null, name: r.client_name ?? null } : null,
+    what: r.what,
+    summary: r.summary,
+    status: r.status,
+    note: r.note ?? null,
+    slack: { channel: r.channel ?? null, threadTs: r.thread_ts ?? null, messageTs: r.message_ts ?? null },
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    updatedBy: r.updated_by ?? null,
+    notifiedStatus: r.notified_status ?? null,
+  };
+
+let DatabaseSync;
+
+/** @returns {Promise<{ ok: true, store: ReturnType<typeof create> } | { ok: false, reason: string }>} */
+export async function openSlackStore(file, { now = Date.now } = {}) {
+  try {
+    ({ DatabaseSync } = await import("node:sqlite"));
+    if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
+    const db = new DatabaseSync(file);
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec(SCHEMA);
+    return { ok: true, store: create(db, now) };
+  } catch (e) {
+    return { ok: false, reason: String(e?.message || e) };
+  }
+}
+
+function create(db, now) {
+  const q = (sql) => db.prepare(sql);
+  const get = (id) => rowOut(q("SELECT * FROM slack_request WHERE id = ?").get(Number(id)));
+
+  return {
+    // ---- requests -------------------------------------------------------------------------------------------------------------
+    /**
+     * A new request, status "new". The same message asking for the same thing again (Slack sending the event twice) gives back the one already
+     * logged. Returns { request, created }.
+     */
+    addRequest({ fromName, fromSlackId, forName, clientId, clientName, what, summary, channel, threadTs, messageTs }) {
+      const row = {
+        from_name: text(fromName, 120) || "Someone",
+        from_slack_id: text(fromSlackId, 40),
+        for_name: text(forName, 120) || "Kalraj",
+        client_id: text(clientId, 120) || null,
+        client_name: text(clientName, 200) || null,
+        what: text(what),
+        summary: text(summary, 500),
+        channel: text(channel, 40) || null,
+        thread_ts: text(threadTs, 40) || null,
+        message_ts: text(messageTs, 40) || null,
+      };
+      if (!row.what) throw bad("A request needs the words it was asked in.");
+      if (!row.summary) row.summary = row.what.slice(0, 200);
+      if (row.message_ts && row.channel) {
+        const dupe = q("SELECT id FROM slack_request WHERE channel = ? AND message_ts = ? AND summary = ?").get(row.channel, row.message_ts, row.summary);
+        if (dupe) return { request: get(dupe.id), created: false };
+      }
+      const at = now();
+      const info = q(
+        `INSERT INTO slack_request (from_name, from_slack_id, for_name, client_id, client_name, what, summary, status, channel, thread_ts, message_ts, created_at, updated_at, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?)`,
+      ).run(row.from_name, row.from_slack_id, row.for_name, row.client_id, row.client_name, row.what, row.summary, row.channel, row.thread_ts, row.message_ts, at, at, row.from_name);
+      const id = Number(info.lastInsertRowid);
+      q("INSERT INTO slack_request_event (request_id, at, by, from_status, to_status, note) VALUES (?, ?, ?, NULL, 'new', NULL)").run(id, at, row.from_name);
+      return { request: get(id), created: true };
+    },
+    getRequest: get,
+    /** Filtered by who asked (name or Slack id, any case), who it is for, status, client (id or part of the name). Newest first. */
+    listRequests({ from, forName, status, client, limit = 200, offset = 0 } = {}) {
+      const where = [];
+      const args = [];
+      if (from) (where.push("(lower(from_name) = lower(?) OR from_slack_id = ?)"), args.push(text(from, 120), text(from, 40)));
+      if (forName) (where.push("lower(for_name) = lower(?)"), args.push(text(forName, 120)));
+      if (status) {
+        const list = (Array.isArray(status) ? status : [status]).map(String);
+        for (const s of list) if (!REQUEST_STATUSES.includes(s)) throw bad(`status must be one of ${REQUEST_STATUSES.join(", ")}`);
+        where.push(`status IN (${list.map(() => "?").join(",")})`);
+        args.push(...list);
+      }
+      if (client) (where.push("(client_id = ? OR lower(client_name) LIKE ?)"), args.push(text(client, 120), `%${text(client, 120).toLowerCase()}%`));
+      const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
+      const total = q(`SELECT count(*) AS n FROM slack_request ${w}`).get(...args).n;
+      const rows = q(`SELECT * FROM slack_request ${w} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`).all(...args, Math.min(Math.max(Number(limit) || 200, 1), 500), Math.max(Number(offset) || 0, 0));
+      return { total, requests: rows.map(rowOut) };
+    },
+    /** Counts by status, for the sidebar badge and the Requests header. */
+    counts() {
+      const out = Object.fromEntries(REQUEST_STATUSES.map((s) => [s, 0]));
+      for (const r of q("SELECT status, count(*) AS n FROM slack_request GROUP BY status").all()) out[r.status] = r.n;
+      return out;
+    },
+    /**
+     * Kalraj's change: a new status and/or a note. A note alone keeps the status. Every change is kept (slack_request_event). Returns
+     * { request, changed, notify } where `notify` is true when Slack has to be told (done or declined, not yet told).
+     */
+    updateRequest(id, { status, note, by = "Kalraj" }) {
+      const cur = q("SELECT * FROM slack_request WHERE id = ?").get(Number(id));
+      if (!cur) throw Object.assign(new Error(`No request #${id}.`), { status: 404 });
+      if (status !== undefined && !REQUEST_STATUSES.includes(status)) throw bad(`status must be one of ${REQUEST_STATUSES.join(", ")}`);
+      const nextStatus = status ?? cur.status;
+      const nextNote = note === undefined ? cur.note : text(note, 1000) || null;
+      if (nextStatus === cur.status && nextNote === cur.note) return { request: get(id), changed: false, notify: NOTIFY_STATUSES.includes(cur.status) && cur.notified_status !== cur.status };
+      const at = now();
+      q("UPDATE slack_request SET status = ?, note = ?, updated_at = ?, updated_by = ?, notify_tries = CASE WHEN ? <> status THEN 0 ELSE notify_tries END WHERE id = ?").run(nextStatus, nextNote, at, text(by, 120) || "Kalraj", nextStatus, Number(id));
+      q("INSERT INTO slack_request_event (request_id, at, by, from_status, to_status, note) VALUES (?, ?, ?, ?, ?, ?)").run(Number(id), at, text(by, 120) || "Kalraj", cur.status, nextStatus, nextNote);
+      const after = get(id);
+      return { request: after, changed: true, notify: NOTIFY_STATUSES.includes(after.status) && after.notifiedStatus !== after.status };
+    },
+    history(id) {
+      return q("SELECT at, by, from_status, to_status, note FROM slack_request_event WHERE request_id = ? ORDER BY id").all(Number(id)).map((e) => ({ at: e.at, by: e.by, from: e.from_status, to: e.to_status, note: e.note }));
+    },
+    /** Done or declined requests Slack has not been told about yet (the post failed, or the server restarted first), with fewer than `maxTries` tries. */
+    pendingNotices(maxTries = 5) {
+      return q("SELECT * FROM slack_request WHERE status IN ('done','declined') AND (notified_status IS NULL OR notified_status <> status) AND channel IS NOT NULL AND notify_tries < ? ORDER BY updated_at LIMIT 20")
+        .all(maxTries)
+        .map(rowOut);
+    },
+    markNotified(id, status) {
+      q("UPDATE slack_request SET notified_status = ? WHERE id = ?").run(status, Number(id));
+    },
+    noteTry(id) {
+      q("UPDATE slack_request SET notify_tries = notify_tries + 1 WHERE id = ?").run(Number(id));
+    },
+
+    // ---- team -----------------------------------------------------------------------------------------------------------------
+    team() {
+      return q("SELECT slack_id, name, role, updated_at FROM slack_team ORDER BY (role = 'owner') DESC, lower(name)").all().map((r) => ({ slackId: r.slack_id, name: r.name, role: r.role, updatedAt: r.updated_at }));
+    },
+    setTeamMember({ slackId, name, role }) {
+      const id = text(slackId, 40);
+      if (!/^[UW][A-Z0-9]{4,}$/.test(id)) throw bad("A Slack member id looks like U01ABCDEF (Slack → the person's profile → ⋮ → Copy member ID).");
+      const n = text(name, 120);
+      if (!n) throw bad("A name is needed.");
+      if (!ROLES.includes(role)) throw bad(`role must be one of ${ROLES.join(", ")}`);
+      q("INSERT INTO slack_team (slack_id, name, role, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(slack_id) DO UPDATE SET name = excluded.name, role = excluded.role, updated_at = excluded.updated_at").run(id, n, role, now());
+      return this.team();
+    },
+    removeTeamMember(slackId) {
+      q("DELETE FROM slack_team WHERE slack_id = ?").run(text(slackId, 40));
+      return this.team();
+    },
+    teamMember(slackId) {
+      const r = q("SELECT slack_id, name, role FROM slack_team WHERE slack_id = ?").get(text(slackId, 40));
+      return r ? { slackId: r.slack_id, name: r.name, role: r.role } : null;
+    },
+    /** The name requests are "for" by default: the first owner on the team list, else Kalraj. */
+    ownerName() {
+      const r = q("SELECT name FROM slack_team WHERE role = 'owner' ORDER BY updated_at LIMIT 1").get();
+      return r?.name || "Kalraj";
+    },
+
+    // ---- settings -------------------------------------------------------------------------------------------------------------
+    setting(key) {
+      return q("SELECT value FROM slack_setting WHERE key = ?").get(String(key))?.value ?? null;
+    },
+    setSetting(key, value) {
+      if (value == null || value === "") q("DELETE FROM slack_setting WHERE key = ?").run(String(key));
+      else q("INSERT INTO slack_setting (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(String(key), String(value), now());
+    },
+
+    // ---- events already handled -----------------------------------------------------------------------------------------------
+    /** True the first time an event id is seen, false after. Ids older than two days are dropped. */
+    firstSight(eventId) {
+      const id = text(eventId, 80);
+      if (!id) return true;
+      const at = now();
+      q("DELETE FROM slack_event WHERE at < ?").run(at - 2 * 86400_000);
+      const info = q("INSERT OR IGNORE INTO slack_event (event_id, at) VALUES (?, ?)").run(id, at);
+      return Number(info.changes) > 0;
+    },
+
+    /** A consistent copy of the whole file to `dest`, taken while the store stays live (the daily off-site backup reads it). */
+    backupTo(dest) {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      const tmp = `${dest}.partial`;
+      for (const f of [tmp, `${tmp}-journal`]) fs.rmSync(f, { force: true });
+      try {
+        db.exec(`VACUUM INTO '${tmp.replaceAll("'", "''")}'`);
+        for (const f of [dest, `${dest}-journal`]) fs.rmSync(f, { force: true });
+        fs.renameSync(tmp, dest);
+      } catch (e) {
+        for (const f of [tmp, `${tmp}-journal`]) fs.rmSync(f, { force: true });
+        throw e;
+      }
+    },
+    close: () => db.close(),
+  };
+}

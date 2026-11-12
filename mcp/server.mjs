@@ -95,6 +95,7 @@ import { registerCostTools } from "./tools/costs.mjs";
 import { registerMarketTools } from "./tools/market.mjs";
 import { registerGa4ChannelTools } from "./tools/ga4Channels.mjs";
 import { registerTrackingHealthCheckTools } from "./tools/trackingHealthCheck.mjs";
+import { registerRequestTools } from "./tools/requests.mjs";
 import { DOMAIN_FILTER_SHAPE, LINK_FILTER_SHAPE, filterDomains, filterLinks, indexationOf, registerBacklinkTriageTools, sortDomains, sortLinks, usedFilters } from "./tools/backlinkTriage.mjs";
 
 const DATA_DIR = process.argv[2] || process.env.RANKLENS_DATA_DIR;
@@ -1195,6 +1196,7 @@ registerCostTools(server);
 registerMarketTools(server);
 registerGa4ChannelTools(server);
 registerTrackingHealthCheckTools(server);
+registerRequestTools(server);
 registerSiteTools(server);
 registerActivityTools(server);
 registerPrTools(server);

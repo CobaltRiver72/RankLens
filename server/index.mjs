@@ -324,6 +324,7 @@ const PLACES_FILE = process.env.RANKLENS_PLACES_FILE || path.join(HERE, "data", 
 const REPORTS_FILE = path.join(STATE_DIR, "reports", "reports.sqlite");
 const WATCH_FILE = path.join(STATE_DIR, "watch", "watch.sqlite");
 const COSTS_FILE = path.join(STATE_DIR, "costs", "costs.sqlite");
+const SLACK_FILE = path.join(STATE_DIR, "slack", "slack.sqlite");
 const HISTORY_FILE = path.join(STATE_DIR, "history", "history.sqlite");
 const GSC_FILE = path.join(GSC_DIR, "gsc.sqlite");
 const BACKLINKS_FILE = path.join(STATE_DIR, "backlinks", "backlinks.sqlite");
@@ -394,7 +395,7 @@ const offsite = createOffsiteBackup({
     const stage = path.join(OFFSITE_DIR, "stage");
     await fs.mkdir(stage, { recursive: true });
     const staged = [];
-    for (const [name, file] of [["market.sqlite", MARKET_FILE], ["ai.sqlite", AI_FILE], ["places.sqlite", PLACES_FILE], ["watch.sqlite", WATCH_FILE], ["ga4.sqlite", GA4_FILE], ["backlinks.sqlite", BACKLINKS_FILE]]) {
+    for (const [name, file] of [["market.sqlite", MARKET_FILE], ["ai.sqlite", AI_FILE], ["places.sqlite", PLACES_FILE], ["watch.sqlite", WATCH_FILE], ["ga4.sqlite", GA4_FILE], ["backlinks.sqlite", BACKLINKS_FILE], ["slack.sqlite", SLACK_FILE]]) {
       if (!(await fs.stat(file).then(() => true, () => false))) continue;
       try {
         const dest = path.join(stage, name);
@@ -437,7 +438,7 @@ const offsite = createOffsiteBackup({
   },
 });
 // The monthly restore test (restoreDrill.mjs), the monthly size check (sizeWatch.mjs) and the archive made before a client is deleted for good (clientArchive.mjs).
-const liveStoreFiles = () => ({ "gsc.sqlite": GSC_FILE, "ga4.sqlite": GA4_FILE, "reports.sqlite": REPORTS_FILE, "costs.sqlite": COSTS_FILE, "history.sqlite": HISTORY_FILE, "market.sqlite": MARKET_FILE, "ai.sqlite": AI_FILE, "places.sqlite": PLACES_FILE, "watch.sqlite": WATCH_FILE, "backlinks.sqlite": BACKLINKS_FILE });
+const liveStoreFiles = () => ({ "gsc.sqlite": GSC_FILE, "ga4.sqlite": GA4_FILE, "reports.sqlite": REPORTS_FILE, "costs.sqlite": COSTS_FILE, "history.sqlite": HISTORY_FILE, "market.sqlite": MARKET_FILE, "ai.sqlite": AI_FILE, "places.sqlite": PLACES_FILE, "watch.sqlite": WATCH_FILE, "backlinks.sqlite": BACKLINKS_FILE, "slack.sqlite": SLACK_FILE });
 const restoreDrill = createRestoreDrill({ offsite, scratchRoot: path.join(OFFSITE_DIR, "scratch"), live: liveStoreFiles, busy: () => offsite.status().running });
 const sizeWatch = createSizeWatch({ offsite, dirs: [STATE_DIR, VAULT_DIR], stores: liveStoreFiles });
 const clientArchiver = createClientArchiver({
@@ -702,6 +703,16 @@ async function handleRequestInner(req, res) {
       return res.end();
     }
 
+    // Slack's Events API (slackBot.mjs): public, because Slack cannot sign in. It is checked against the app's signing secret over the raw body and the
+    // timestamp on EVERY request, or refused. A wide per-address limit keeps a flood from doing work; a wrong signature costs one HMAC.
+    if (pathname === "/api/slack/events") {
+      if (!slackBot) return json(res, 503, { ok: false, code: "slack-starting" });
+      const retryS = overLimit(`${ip}:slack`, 600, 60 * 1000);
+      if (retryS) return rateLimited(res, retryS);
+      await slackBot.handle(req, res);
+      return;
+    }
+
     // /api/v1/*: the direct API for other apps. Bearer token only, never a session cookie, so it sits BEFORE the
     // session gate. Failed attempts are limited per address; a valid token has its own limit (120 a minute).
     if (pathname.startsWith("/api/v1/")) {
@@ -905,6 +916,16 @@ async function handleRequestInner(req, res) {
         if (retryS) return rateLimited(res, retryS);
       }
       if (await apiKeysApi(req, res, url)) return;
+    }
+
+    // The Slack bot's own screens: Requests, Settings → Slack and Team (slackApi.mjs). Signed in only.
+    if (pathname.startsWith("/api/slack/") || pathname.startsWith("/api/requests")) {
+      if (!slackApi) return json(res, 503, { ok: false, code: "slack-starting" });
+      if (req.method !== "GET") {
+        const retryS = overLimit(`${ip}:slackapi`, 60, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (await slackApi(req, res, url)) return;
     }
 
     if(pathname.startsWith('/api/packages')||pathname.startsWith('/api/client-package')){if(await clientPackagesApi(req,res,url))return;}
@@ -1337,8 +1358,54 @@ async function optionalStart(name, fn) {
     return false;
   }
 }
+/**
+ * The Slack bot (slackBot.mjs, slackApi.mjs, slackStore.mjs; docs/SLACK-BOT.md): its own SQLite file (requests, team, settings), the public Slack
+ * endpoint, and the signed-in routes behind the Requests screen and Settings → Slack. It reads RankLens's data in-process (the MCP's read functions
+ * through the in-process transport), never through our own address. Starts with the server; it answers nothing until the Slack keys and the OpenAI
+ * key are saved (Settings → Keys and tokens).
+ */
+let slackBot = null;
+let slackApi = null;
+let slackStore = null;
+async function startSlack() {
+  const { openSlackStore } = await import("./slackStore.mjs");
+  const opened = await openSlackStore(SLACK_FILE);
+  if (!opened.ok) throw new Error(`the Slack store did not open: ${opened.reason}`);
+  slackStore = opened.store;
+  const { createSlackBot } = await import("./slackBot.mjs");
+  const { createSlackTools, captureMcpReads } = await import("./slackTools.mjs");
+  const { createSlackApi } = await import("./slackApi.mjs");
+  const kit = await import("../mcp/toolkit.mjs");
+  const { authedFetch } = await import("../mcp/vaultSource.mjs");
+  const live = async () => (await kit.allProjects()).filter((p) => !p.trashedAt && !p.deletedAt);
+  const { projectDomain } = await import("../src/lib/projectDomain.ts");
+  const tools = createSlackTools({
+    handlers: captureMcpReads,
+    store: slackStore,
+    baseUrl: PUBLIC_BASE_URL,
+    listClients: async () => (await live()).map((p) => ({ id: p.id, name: p.name, domain: projectDomain(p) ?? null })),
+    findClient: async (q) => {
+      try {
+        const p = await kit.resolveProject(q);
+        return { id: p.id, name: p.name };
+      } catch {
+        return null;
+      }
+    },
+    readReport: async (client, month) => {
+      const r = await authedFetch(`/api/reports/one?client=${encodeURIComponent(client)}&month=${encodeURIComponent(month)}`);
+      const b = await r.json().catch(() => null);
+      return r.ok && b?.ok ? b.report : null;
+    },
+  });
+  slackBot = createSlackBot({ store: slackStore, spend: companion.spend, tools, sendJson: json, publicUrl: PUBLIC_BASE_URL });
+  slackApi = createSlackApi({ store: slackStore, bot: slackBot, sendJson: json });
+  slackBot.start();
+  console.log("[ranklens] slack      bot ready (answers once the Slack and OpenAI keys are saved)");
+}
+
 /** What came up, for /healthz. */
-const marketUp = { linkmapRead: false, linkmapQueue: false, ai: false, evidence: false, reports: false, costs: false, research: false, gbpExtras: false };
+const marketUp = { slack: false, linkmapRead: false, linkmapQueue: false, ai: false, evidence: false, reports: false, costs: false, research: false, gbpExtras: false };
 
 /**
  * The AI visibility tracker (aiStore.mjs, aiScheduler.mjs, aiApi.mjs): its own SQLite file, a scheduler that posts and reads runs for
@@ -1907,6 +1974,7 @@ async function main() {
     void startMarket();
     void startPageWatch();
     void startCosts();
+    void optionalStart("slack bot", startSlack).then((up) => (marketUp.slack = up));
     void startHistory();
     void startUrlInspection();
   });

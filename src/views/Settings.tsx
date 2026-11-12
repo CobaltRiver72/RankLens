@@ -4,6 +4,7 @@ import {PackageCatalog} from './client/Package';
 //
 //   Daily limits     every paid API's daily ceiling: used today, the usual ceiling (change it), and a raise for today only
 //                    (ends at midnight Pacific by itself). The server keeps them (server/companionMount.mjs, /api/spend*).
+//   Slack bot        the RankLens bot in Slack: setup steps, the AI model, the Team list (Slack id ↔ name ↔ role). Its keys are in Keys and tokens.
 //   Keys and tokens  the API keys, LinkMap's integration tokens, sign-ins and the time zone (the same cards as Imports → Keys).
 //   Backups          the off-site backup.
 // ---------------------------------------------------------------------------
@@ -16,6 +17,7 @@ import { ApiConnections } from "@/components/ApiConnections";
 import { IntegrationTokens } from "@/components/IntegrationTokens";
 import { SignIns } from "@/components/SignIns";
 import { BackupsCard } from "@/components/BackupsCard";
+import { SlackSettings } from "@/components/SlackSettings";
 import { TimeZoneCard } from "@/components/TimeZoneCard";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -32,6 +34,7 @@ const TABS = [
   {id:"packages",label:"Client packages"},
   { id: "limits", label: "Daily limits" },
   { id: "keys", label: "Keys and tokens" },
+  { id: "slack", label: "Slack bot" },
   { id: "backups", label: "Backups" },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
@@ -210,6 +213,7 @@ export function Settings() {
           <TimeZoneCard />
         </>
       )}
+      {tab === "slack" && <SlackSettings />}
       {tab === "backups" && <BackupsCard />}
     </ScrollView>
   );

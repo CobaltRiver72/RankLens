@@ -1,0 +1,394 @@
+// The Slack bot (server/slackBot.mjs, slackTools.mjs, slackStore.mjs, slackApi.mjs) against a FAKE Slack and a FAKE OpenAI, with the real spend guard.
+// Covers: the signature check, Slack's retries, bot messages, event ids handled once, the url_verification challenge, thread replies, the Request
+// created from a message (real name from users.info, Slack id, channel, thread), the "Logged for Kalraj (#id)" reply, the done/declined notice in
+// the original thread (and its retry), the daily AI limit stopping the bot politely, Team roles, and that no write tool is reachable.
+// Run: node test/slack_bot_check.mjs
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Readable } from "node:stream";
+
+process.env.MAX_OPENAI_USD_PER_DAY = "0.05"; // read when the guard is created
+const { createSpendGuard } = await import("../server/companionMount.mjs");
+const { openSlackStore } = await import("../server/slackStore.mjs");
+const { createSlackBot, verifySlackSignature, costOf, MODEL_PRICES } = await import("../server/slackBot.mjs");
+const { createSlackTools, BOT_TOOLS, ALLOWED_MCP_READS, captureMcpReads } = await import("../server/slackTools.mjs");
+const { createSlackApi } = await import("../server/slackApi.mjs");
+
+const ok = (m) => console.log(`  ✓ ${m}`);
+const SECRET = "slack-signing-secret-for-tests";
+const TOKEN = "xoxb-test-token-1234567890";
+const OPENAI = "sk-test-openai-key-abcdefghij";
+
+// ---- fakes ---------------------------------------------------------------------------------------------------------------------
+const slackCalls = []; // { method, params }
+const openaiCalls = []; // request bodies
+let openaiScript = []; // responses, in order
+let slackFails = false;
+const users = { UCARLOS01: "Carlos Real", UKALRAJ01: "Kalraj Virk", UBOT00001: "RankLens" };
+let threadReplies = [];
+
+const jres = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+const fetchImpl = async (url, init = {}) => {
+  const u = new URL(url);
+  if (u.hostname === "slack.com") {
+    const method = u.pathname.replace("/api/", "");
+    const params = init.method === "POST" ? JSON.parse(init.body) : Object.fromEntries(u.searchParams);
+    assert.equal(init.headers.authorization, `Bearer ${TOKEN}`);
+    slackCalls.push({ method, params });
+    if (slackFails && method === "chat.postMessage") return jres({ ok: false, error: "ratelimited" });
+    if (method === "users.info") return jres(users[params.user] ? { ok: true, user: { real_name: users[params.user] } } : { ok: false, error: "user_not_found" });
+    if (method === "conversations.replies") return jres({ ok: true, messages: threadReplies });
+    if (method === "auth.test") return jres({ ok: true, user_id: "UBOT00001" });
+    return jres({ ok: true });
+  }
+  if (u.hostname === "api.openai.com") {
+    assert.equal(init.headers.authorization, `Bearer ${OPENAI}`);
+    const body = JSON.parse(init.body);
+    openaiCalls.push(body);
+    const next = openaiScript.shift();
+    assert.ok(next, "the AI was called more often than the test scripted");
+    return jres(next);
+  }
+  throw new Error(`unexpected call ${url}`);
+};
+const say = (content, usage = { prompt_tokens: 500, completion_tokens: 50 }) => ({ choices: [{ message: { role: "assistant", content }, finish_reason: "stop" }], usage });
+const callTool = (name, args, usage = { prompt_tokens: 600, completion_tokens: 30 }) => ({
+  choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: `call_${name}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: "tool_calls" }],
+  usage,
+});
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ranklens-slack-"));
+const spend = createSpendGuard(dir);
+const opened = await openSlackStore(":memory:");
+assert.ok(opened.ok, opened.reason);
+const store = opened.store;
+
+const mcpCalls = [];
+const handlers = new Map([
+  ["list_tracked_keywords", async (a) => (mcpCalls.push(["list_tracked_keywords", a]), { content: [{ type: "text", text: JSON.stringify({ project: { name: "NVS Customs" }, total: 2, keywords: [{ keyword: "ppf fresno", desktop: 3, mobile: 4 }] }) }] })],
+  // A write tool sitting right beside the reads: it must never be reachable.
+  ["add_tracked_keyword", async () => (mcpCalls.push(["add_tracked_keyword"]), { content: [{ type: "text", text: "added" }] })],
+  ["grid_scan", async () => (mcpCalls.push(["grid_scan"]), { content: [{ type: "text", text: "spent money" }] })],
+]);
+const env = { SLACK_BOT_TOKEN: TOKEN, SLACK_SIGNING_SECRET: SECRET, OPENAI_API_KEY: OPENAI };
+const tools = createSlackTools({
+  handlers,
+  store,
+  baseUrl: "https://ranklens.test",
+  listClients: async () => [{ id: "p1", name: "NVS Customs", domain: "nvscustoms.com" }],
+  findClient: async (q) => (/nvs/i.test(q) ? { id: "p1", name: "NVS Customs" } : null),
+  readReport: async () => null,
+});
+const quiet = { warn() {}, log() {}, error() {} };
+const sendJson = (res, code, body) => ((res.code = code), (res.body = body), true);
+const bot = createSlackBot({ store, spend, tools, env, fetchImpl, sendJson, log: quiet, publicUrl: "https://ranklens.test" });
+const api = createSlackApi({ store, bot, sendJson, log: quiet });
+
+/** A signed POST to the public endpoint. */
+async function slackPost(payload, { headers = {}, secret = SECRET, tsOffset = 0, raw } = {}) {
+  const body = raw ?? JSON.stringify(payload);
+  const ts = String(Math.floor(Date.now() / 1000) + tsOffset);
+  const sig = `v0=${crypto.createHmac("sha256", secret).update(`v0:${ts}:${body}`).digest("hex")}`;
+  const req = Readable.from([Buffer.from(body)]);
+  req.method = "POST";
+  req.headers = { "x-slack-request-timestamp": ts, "x-slack-signature": sig, ...headers };
+  const res = {};
+  await bot.handle(req, res);
+  await bot.idle();
+  return res;
+}
+let n = 0;
+const mention = (text, extra = {}) => ({
+  type: "event_callback",
+  event_id: `Ev${++n}`,
+  authorizations: [{ user_id: "UBOT00001" }],
+  event: { type: "app_mention", user: "UCARLOS01", channel: "C1", ts: `1700000${n}.000100`, text: `<@UBOT00001> ${text}`, ...extra },
+});
+const posts = () => slackCalls.filter((c) => c.method === "chat.postMessage");
+const reset = () => ((slackCalls.length = 0), (openaiCalls.length = 0), (openaiScript = []), (mcpCalls.length = 0), (threadReplies = []));
+
+// ---- the signature ---------------------------------------------------------------------------------------------------------------
+{
+  const body = '{"a":1}';
+  const ts = String(Math.floor(Date.now() / 1000));
+  const sig = `v0=${crypto.createHmac("sha256", SECRET).update(`v0:${ts}:${body}`).digest("hex")}`;
+  assert.equal(verifySlackSignature({ signingSecret: SECRET, rawBody: Buffer.from(body), timestamp: ts, signature: sig }), true);
+  assert.equal(verifySlackSignature({ signingSecret: SECRET, rawBody: Buffer.from(body + " "), timestamp: ts, signature: sig }), false, "a changed body");
+  assert.equal(verifySlackSignature({ signingSecret: "other", rawBody: Buffer.from(body), timestamp: ts, signature: sig }), false, "another secret");
+  assert.equal(verifySlackSignature({ signingSecret: SECRET, rawBody: Buffer.from(body), timestamp: String(Number(ts) - 400), signature: sig }), false, "a stale timestamp");
+  assert.equal(verifySlackSignature({ signingSecret: SECRET, rawBody: Buffer.from(body), timestamp: ts, signature: "v0=abc" }), false, "a short signature");
+  assert.equal(verifySlackSignature({ signingSecret: SECRET, rawBody: Buffer.from(body), timestamp: ts, signature: undefined }), false);
+  ok("signature: valid accepted; changed body, wrong secret, stale timestamp, missing or short signature refused");
+}
+{
+  reset();
+  const res = await slackPost(mention("hi"), { secret: "wrong-secret" });
+  assert.equal(res.code, 401);
+  assert.equal(slackCalls.length + openaiCalls.length, 0, "nothing runs for an unsigned request");
+  const res2 = await slackPost(mention("hi"), { tsOffset: -1000 });
+  assert.equal(res2.code, 401, "a replayed old request");
+  const res3 = await slackPost(mention("hi"), { raw: "not json {" });
+  assert.equal(res3.code, 400, "correctly signed but not JSON");
+  assert.equal(slackCalls.length + openaiCalls.length, 0);
+  ok("endpoint: a wrong secret and a replay are refused (401), a signed non-JSON body is 400, and nothing runs");
+}
+{
+  const open = createSlackBot({ store, spend, tools, env: {}, fetchImpl, sendJson, log: quiet });
+  const req = Readable.from([Buffer.from("{}")]);
+  req.method = "POST";
+  req.headers = {};
+  const res = {};
+  await open.handle(req, res);
+  assert.equal(res.code, 503, "no signing secret saved: refused, not open");
+  ok("endpoint: with no signing secret saved it refuses everything (503)");
+}
+{
+  const res = await slackPost({ type: "url_verification", challenge: "abc123" });
+  assert.equal(res.code, 200);
+  assert.deepEqual(res.body, { challenge: "abc123" });
+  ok("url_verification: the challenge is answered");
+}
+
+// ---- a question, answered from the data ------------------------------------------------------------------------------------------
+{
+  reset();
+  openaiScript = [callTool("tracked_keywords", { project: "NVS", summary: false }), say("NVS Customs: *ppf fresno* is #3 on a computer and #4 on a phone.")];
+  const res = await slackPost(mention("where does nvs rank for ppf fresno?"));
+  assert.equal(res.code, 200, "acknowledged");
+  assert.equal(openaiCalls.length, 2, "one tool round, one answer");
+  assert.equal(mcpCalls[0][0], "list_tracked_keywords", "the MCP read ran in-process");
+  assert.deepEqual(mcpCalls[0][1], { positions: true, project: "NVS", summary: false });
+  const p = posts();
+  assert.equal(p.length, 1);
+  assert.equal(p[0].params.channel, "C1");
+  assert.match(p[0].params.thread_ts, /^1700000\d+\.000100$/, "the reply is in the thread of the message");
+  assert.match(p[0].params.text, /#3 on a computer/);
+  const first = openaiCalls[0];
+  assert.equal(first.model, "gpt-4.1-mini");
+  assert.ok(first.tools.length === BOT_TOOLS.length);
+  assert.match(first.messages[0].content, /NEVER invent a number/);
+  assert.match(first.messages[0].content, /Carlos Real \(team member\)/, "an unknown Slack user is treated as team, under the real name from users.info");
+  assert.equal(first.messages.at(-1).content, "Carlos Real: where does nvs rank for ppf fresno?", "the bot mention is stripped");
+  const toolMsg = openaiCalls[1].messages.find((m) => m.role === "tool");
+  assert.match(toolMsg.content, /ppf fresno/);
+  ok("a question: the tool runs in-process, the answer is posted in the thread, the asker is a team member by default");
+}
+
+// ---- Slack's retries, event ids, bots --------------------------------------------------------------------------------------------
+{
+  reset();
+  openaiScript = [say("One answer.")];
+  const ev = mention("hello again");
+  await slackPost(ev);
+  assert.equal(posts().length, 1);
+  const again = await slackPost(ev); // the same event id, sent again
+  assert.equal(again.code, 200);
+  const retry = await slackPost(mention("with a retry header"), { headers: { "x-slack-retry-num": "1" } });
+  assert.equal(retry.code, 200, "a retry is acknowledged");
+  assert.equal(posts().length, 1, "…and not answered again");
+  assert.equal(openaiCalls.length, 1);
+  const bots = [{ bot_id: "B1" }, { subtype: "bot_message" }, { user: "UBOT00001" }, { subtype: "message_changed" }];
+  for (const extra of bots) await slackPost(mention("ignore me", extra));
+  assert.equal(openaiCalls.length, 1, "bot messages, the bot's own and edits are ignored");
+  const plain = { ...mention("channel chatter"), event: { type: "message", user: "UCARLOS01", channel: "C1", channel_type: "channel", ts: "1.1", text: "no mention" } };
+  await slackPost(plain);
+  assert.equal(openaiCalls.length, 1, "a channel message that is not a mention is ignored");
+  ok("retries (X-Slack-Retry-Num) and repeated event ids answer once; bot messages, edits and chatter are ignored");
+}
+
+// ---- a direct message, with the thread as context --------------------------------------------------------------------------------
+{
+  reset();
+  openaiScript = [say("The setup is 9 of 14 done.")];
+  threadReplies = [
+    { user: "UCARLOS01", text: "how is NVS set up?", ts: "50.1" },
+    { user: "UBOT00001", text: "Which client do you mean?", ts: "50.2" },
+    { user: "UCARLOS01", text: "NVS Customs", ts: "50.3" },
+  ];
+  const ev = { type: "event_callback", event_id: `Ev${++n}`, authorizations: [{ user_id: "UBOT00001" }], event: { type: "message", channel_type: "im", user: "UCARLOS01", channel: "D1", ts: "50.3", thread_ts: "50.1", text: "NVS Customs" } };
+  await slackPost(ev);
+  const msgs = openaiCalls[0].messages;
+  assert.deepEqual(msgs.slice(1).map((m) => m.role), ["user", "assistant", "user"], "the thread: people as user, the bot as assistant");
+  assert.equal(msgs[1].content, "Carlos Real: how is NVS set up?");
+  assert.equal(posts()[0].params.thread_ts, "50.1");
+  assert.equal(posts()[0].params.channel, "D1");
+  ok("a direct message: replies in its thread, the earlier messages are the AI's context");
+}
+
+// ---- a request: logged, never done --------------------------------------------------------------------------------------------------
+let requestId;
+{
+  reset();
+  store.setTeamMember({ slackId: "UKALRAJ01", name: "Kalraj Virk", role: "owner" });
+  openaiScript = [callTool("log_request", { summary: "Add 'ppf fresno near me' to NVS tracking", client: "nvs" }), say("Okay, I have passed that on.")];
+  const text = "please add ppf fresno near me to nvs tracking";
+  await slackPost(mention(text, { thread_ts: "99.9", ts: "100.1" }));
+  const list = store.listRequests();
+  assert.equal(list.total, 1);
+  const r = list.requests[0];
+  requestId = r.id;
+  assert.equal(r.from.name, "Carlos Real", "the real name, from users.info");
+  assert.equal(r.from.slackId, "UCARLOS01");
+  assert.equal(r.for, "Kalraj Virk", "for the owner on the team list");
+  assert.equal(r.client.name, "NVS Customs");
+  assert.equal(r.status, "new");
+  assert.equal(r.what, text, "their own words");
+  assert.match(r.summary, /ppf fresno near me/);
+  assert.deepEqual(r.slack, { channel: "C1", threadTs: "99.9", messageTs: "100.1" });
+  assert.match(posts().at(-1).params.text, /Logged for Kalraj Virk \(#1\)/, "the reply always carries the number, whatever the AI wrote");
+  assert.ok(!mcpCalls.some((c) => c[0] === "add_tracked_keyword"), "nothing was changed");
+  ok("a request: logged with the real name, Slack id, client, their words, channel and thread; the reply says Logged for Kalraj (#1)");
+
+  // The same message again (a retry after a crash) does not log twice.
+  reset();
+  openaiScript = [callTool("log_request", { summary: "Add 'ppf fresno near me' to NVS tracking", client: "nvs" }), say("Logged.")];
+  await slackPost({ ...mention(text, { thread_ts: "99.9", ts: "100.1" }) });
+  assert.equal(store.listRequests().total, 1, "one message, one request");
+  ok("the same message does not log a second request");
+}
+
+// ---- no write tool is reachable ---------------------------------------------------------------------------------------------------
+{
+  reset();
+  for (const name of ["add_tracked_keyword", "grid_scan", "update_request", "approve_pr_release", "run_serp_check", "connect_gsc_property", "update_work_item"]) {
+    const out = await tools.run(name, { project: "x", keyword: "y", id: 1 }, { fromName: "A", fromSlackId: "U1", text: "t" });
+    assert.equal(out.isError, true, `${name} is refused`);
+    assert.match(out.text, /There is no tool called/);
+  }
+  assert.equal(mcpCalls.length, 0, "no handler beside the reads was ever invoked");
+  const names = openaiCalls.length ? [] : BOT_TOOLS.map((t) => t.name);
+  assert.ok(!names.some((x) => /^(add|update|set|create|run|build|approve|connect|delete|upsert|apply|import|queue|grid_scan|send)/.test(x)), `bot tool names are reads: ${names}`);
+  const READS = new Set(["fleet_overview", "get_project", "onboarding_status", "list_tracked_keywords", "positions_table", "grid_results", "cost_report", "tracking_health_check"]);
+  for (const m of ALLOWED_MCP_READS) assert.ok(READS.has(m), `${m} is a known read`);
+  // Even a handler map that holds write tools hands the AI only the allowed reads.
+  const real = await captureMcpReads();
+  for (const name of real.keys()) assert.ok(READS.has(name), `captured ${name} is a known read`);
+  assert.ok(real.size >= 6, `the real MCP reads were captured (${real.size})`);
+  ok(`no write tool reachable: write and paid tool names refused; the ${real.size} MCP functions kept are all reads`);
+}
+
+// ---- Requests: Kalraj's action, and the notice in the thread -------------------------------------------------------------------------
+async function apiCall(method, pathname, body) {
+  const url = new URL(pathname, "http://x");
+  const req = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
+  req.method = method;
+  req.headers = {};
+  const res = {};
+  const handled = await api(req, res, url);
+  assert.ok(handled);
+  return res;
+}
+{
+  reset();
+  const listed = await apiCall("GET", "/api/requests?from=Carlos%20Real&status=new");
+  assert.equal(listed.body.total, 1);
+  assert.equal((await apiCall("GET", "/api/requests?from=Nobody")).body.total, 0);
+  assert.equal((await apiCall("GET", "/api/requests?client=nvs")).body.total, 1);
+  const acc = await apiCall("POST", `/api/requests/update?id=${requestId}`, { status: "accepted" });
+  assert.equal(acc.body.request.status, "accepted");
+  assert.equal(posts().length, 0, "accepted is Kalraj's own bookkeeping: Slack is not told");
+  const done = await apiCall("POST", `/api/requests/update?id=${requestId}`, { status: "done", note: "Added, tracking from tomorrow" });
+  assert.equal(done.body.request.status, "done");
+  assert.equal(done.body.slackNotified, true);
+  const p = posts();
+  assert.equal(p.length, 1);
+  assert.equal(p[0].params.channel, "C1");
+  assert.equal(p[0].params.thread_ts, "99.9", "in the thread the request was asked in");
+  assert.match(p[0].params.text, /<@UCARLOS01> #1 is done: Added, tracking from tomorrow/);
+  const same = await apiCall("POST", `/api/requests/update?id=${requestId}`, { note: "Added, tracking from tomorrow" });
+  assert.equal(same.body.changed, false);
+  assert.equal(posts().length, 1, "not posted twice");
+  assert.deepEqual(store.history(requestId).map((h) => h.to), ["new", "accepted", "done"], "every change is kept");
+  assert.equal((await apiCall("POST", "/api/requests/update?id=999", { status: "done" })).code, 404);
+  assert.equal((await apiCall("POST", `/api/requests/update?id=${requestId}`, { status: "bogus" })).code, 400);
+  ok("done: posted in the original thread with the note, once; accepted stays quiet; unknown id 404, bad status 400; history kept");
+}
+{
+  reset();
+  openaiScript = [callTool("log_request", { summary: "Build the October report for NVS" }), say("ok")];
+  await slackPost(mention("build the october report", { ts: "200.1" }));
+  const id2 = store.listRequests().requests[0].id;
+  reset();
+  slackFails = true;
+  const declined = await apiCall("POST", `/api/requests/update?id=${id2}`, { status: "declined", note: "Reports are built on the 4th" });
+  assert.equal(declined.body.request.status, "declined");
+  assert.equal(declined.body.slackNotified, false, "Slack was down: the change is saved and says so");
+  assert.equal(store.pendingNotices().length, 1);
+  slackFails = false;
+  reset();
+  await bot.sweep();
+  const p = posts();
+  assert.equal(p.length, 1, "the sweep tells Slack once it is back");
+  assert.match(p[0].params.text, /won't be doing #2: Reports are built on the 4th/);
+  assert.equal(store.pendingNotices().length, 0);
+  ok("declined: Slack down → saved and retried by the sweep, then posted once");
+}
+
+// ---- Team ---------------------------------------------------------------------------------------------------------------------------
+{
+  reset();
+  assert.equal((await apiCall("PUT", "/api/slack/team", { slackId: "bad", name: "x", role: "team" })).code, 400);
+  assert.equal((await apiCall("PUT", "/api/slack/team", { slackId: "UCARLOS01", name: "Carlos", role: "boss" })).code, 400);
+  await apiCall("PUT", "/api/slack/team", { slackId: "UCARLOS01", name: "Carlos (SEO)", role: "team" });
+  openaiScript = [say("Hi.")];
+  await slackPost(mention("hello"));
+  assert.match(openaiCalls[0].messages[0].content, /Carlos \(SEO\) \(team member\)/, "the Team name wins over the Slack name");
+  reset();
+  openaiScript = [say("Hi boss.")];
+  const ev = { ...mention("hello"), event: { ...mention("x").event, user: "UKALRAJ01", text: "<@UBOT00001> hello" } };
+  await slackPost(ev);
+  assert.match(openaiCalls[0].messages[0].content, /Kalraj Virk \(the owner\)/);
+  const st = await apiCall("GET", "/api/slack/status");
+  assert.equal(st.body.ready, true);
+  assert.equal(st.body.team.length, 2);
+  assert.ok(!JSON.stringify(st.body).includes(TOKEN) && !JSON.stringify(st.body).includes(SECRET) && !JSON.stringify(st.body).includes(OPENAI), "status never carries a key");
+  ok("team: Slack id ↔ name ↔ role; unknown users are team; the status never shows a key");
+}
+
+// ---- the daily AI limit ---------------------------------------------------------------------------------------------------------------
+{
+  reset();
+  const before = (await spend.status()).openaiUsd;
+  // A call that turns out dearer than the estimate is settled afterwards: 1M prompt tokens of gpt-4.1-mini = $0.40.
+  openaiScript = [say("Expensive.", { prompt_tokens: 100000, completion_tokens: 800 })];
+  await slackPost(mention("big one"));
+  const after = (await spend.status()).openaiUsd;
+  assert.ok(after - before >= costOf("gpt-4.1-mini", { prompt_tokens: 100000, completion_tokens: 800 }) - 1e-6, "settled from the token counts in OpenAI's answer");
+  reset();
+  openaiScript = [say("should never be asked")];
+  await slackPost(mention("one more please"));
+  assert.equal(openaiCalls.length, 0, "limit reached: OpenAI is not called");
+  assert.match(posts()[0].params.text, /today's AI allowance/, "a polite reply in the thread");
+  const lim = (await spend.status()).limits.find((l) => l.key === "openaiUsd");
+  assert.ok(lim && lim.max === 0.05 && lim.used > 0.05, "the guard shows the Slack bot limit and its use");
+  ok("daily limit: reserved before the call, settled from the token counts, and at the limit the bot stops with a polite reply");
+}
+
+// ---- not set up --------------------------------------------------------------------------------------------------------------------------
+{
+  reset();
+  const noKey = createSlackBot({ store, spend, tools, env: { ...env, OPENAI_API_KEY: "" }, fetchImpl, sendJson, log: quiet });
+  const ts = String(Math.floor(Date.now() / 1000));
+  const raw = JSON.stringify(mention("hi"));
+  const r2 = Readable.from([Buffer.from(raw)]);
+  r2.method = "POST";
+  r2.headers = { "x-slack-request-timestamp": ts, "x-slack-signature": `v0=${crypto.createHmac("sha256", SECRET).update(`v0:${ts}:${raw}`).digest("hex")}` };
+  await noKey.handle(r2, {});
+  await noKey.idle();
+  assert.equal(openaiCalls.length, 0);
+  assert.match(posts()[0].params.text, /not fully set up/);
+  ok("no OpenAI key: a plain 'not set up' reply, no call");
+}
+
+// ---- prices ---------------------------------------------------------------------------------------------------------------------------
+{
+  assert.equal(costOf("gpt-4.1-mini", { prompt_tokens: 1_000_000, completion_tokens: 1_000_000 }), MODEL_PRICES["gpt-4.1-mini"].in + MODEL_PRICES["gpt-4.1-mini"].out);
+  assert.ok(costOf("some-new-model", { prompt_tokens: 1_000_000 }) >= 5, "an unknown model is priced high");
+  ok("pricing: from the model's token counts; an unknown model is priced high");
+}
+
+fs.rmSync(dir, { recursive: true, force: true });
+console.log("slack bot checks passed");

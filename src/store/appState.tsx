@@ -40,6 +40,7 @@ export type ViewKey =
   | "linkspend"
   | "costs"
   | "settings"
+  | "requests"
   | "timeline"
   | "whatworked"
   | "reports"

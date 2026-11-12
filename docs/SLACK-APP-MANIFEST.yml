@@ -1,0 +1,33 @@
+# The RankLens Slack app. Slack → api.slack.com/apps → Create New App → From an app manifest → paste this file.
+# Then Install App, copy the Bot User OAuth Token and the Signing Secret into RankLens → Settings → Keys and tokens → Slack.
+display_information:
+  name: RankLens
+  description: Ask RankLens about clients, rankings, map grids, reports and costs. Ask for changes and they are logged for Kalraj.
+  background_color: "#111111"
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: RankLens
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read
+      - chat:write
+      - im:history
+      - im:read
+      - im:write
+      - users:read
+      - channels:history
+settings:
+  event_subscriptions:
+    request_url: https://saddlebrown-horse-415982.hostingersite.com/api/slack/events
+    bot_events:
+      - app_mention
+      - message.im
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

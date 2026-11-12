@@ -1,0 +1,400 @@
+// ---------------------------------------------------------------------------
+// The RankLens Slack bot (docs/SLACK-BOT.md). The team tags @RankLens, or writes to it in a direct message, to ask for data. The AI (OpenAI,
+// through the Chat Completions API with tool calling) answers from RankLens's own stored data using a few READ-ONLY tools run inside this
+// server (slackTools.mjs). When someone asks for a change or an action, nothing is changed: the bot logs a Request for Kalraj
+// (slackStore.mjs, the Requests screen) and tells them its number. When Kalraj marks the request done or declined, the bot says so in the
+// thread it was asked in.
+//
+//   POST /api/slack/events   Slack's Events API. PUBLIC (no RankLens sign-in: Slack cannot sign in), so every request is checked against the
+//                            app's signing secret over the RAW body and the timestamp (5 minutes), or refused. Slack's url_verification
+//                            challenge is answered; every other event is acknowledged at once (Slack gives 3 seconds) and worked on after.
+//                            Slack's retries (X-Slack-Retry-Num) are acknowledged and ignored, and an event id is handled once. Messages
+//                            from bots, and the bot's own, are ignored.
+//
+// HARD RULES (they hold in the code, not only in the prompt):
+//   - the AI has no tool that spends money, connects Search Console or Analytics, approves or sends a report, changes data or deletes;
+//   - every AI call is reserved against its own daily dollar limit (the spend guard's openaiUsd) BEFORE it is made, and a refused one gets a
+//     polite reply in Slack; the cost is then settled from the token counts in OpenAI's answer;
+//   - no key, token or secret is logged, returned or put in a Slack message.
+// ---------------------------------------------------------------------------
+
+import crypto from "node:crypto";
+
+export const DEFAULT_MODEL = "gpt-4.1-mini";
+/** The models the Settings page offers (any other model id can be typed). US dollars per million tokens: input, output. */
+export const MODEL_PRICES = {
+  "gpt-4.1-mini": { in: 0.4, out: 1.6 },
+  "gpt-4.1": { in: 2, out: 8 },
+  "gpt-4.1-nano": { in: 0.1, out: 0.4 },
+  "gpt-4o-mini": { in: 0.15, out: 0.6 },
+  "gpt-4o": { in: 2.5, out: 10 },
+};
+/** A model not in the table is priced high rather than low, so the daily limit still holds. */
+const UNKNOWN_PRICE = { in: 5, out: 20 };
+export const priceOf = (model) => MODEL_PRICES[String(model ?? "")] ?? UNKNOWN_PRICE;
+export const costOf = (model, usage) => {
+  const p = priceOf(model);
+  return ((Number(usage?.prompt_tokens) || 0) * p.in + (Number(usage?.completion_tokens) || 0) * p.out) / 1e6;
+};
+
+const MAX_BODY = 1024 * 1024;
+const TIMESTAMP_WINDOW_S = 300;
+const MAX_STEPS = 6;
+const MAX_OUT_TOKENS = 900;
+const MAX_IN_FLIGHT = 5;
+const SLACK_CHUNK = 3500;
+const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
+
+/** Slack's v0 signature: HMAC-SHA256 of "v0:<timestamp>:<raw body>" with the signing secret. Constant-time compare; stale timestamps refused. */
+export function verifySlackSignature({ signingSecret, rawBody, timestamp, signature, nowMs = Date.now() }) {
+  if (!signingSecret || !signature || !timestamp) return false;
+  const ts = Number(timestamp);
+  if (!Number.isFinite(ts) || Math.abs(nowMs / 1000 - ts) > TIMESTAMP_WINDOW_S) return false;
+  const want = `v0=${crypto.createHmac("sha256", signingSecret).update(`v0:${timestamp}:`).update(rawBody).digest("hex")}`;
+  const a = Buffer.from(want);
+  const b = Buffer.from(String(signature));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+async function rawBodyOf(req, max = MAX_BODY) {
+  const chunks = [];
+  let n = 0;
+  for await (const c of req) {
+    n += c.length;
+    if (n > max) throw Object.assign(new Error("body too large"), { status: 413 });
+    chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+  }
+  return Buffer.concat(chunks);
+}
+
+/** Slack wants *bold* with one asterisk and no markdown headings. */
+export function toSlackText(s) {
+  return String(s ?? "")
+    .replace(/\*\*(.+?)\*\*/g, "*$1*")
+    .replace(/^#{1,6}\s+(.+)$/gm, "*$1*")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, "<$2|$1>")
+    .trim();
+}
+
+function chunksOf(text, size = SLACK_CHUNK) {
+  const out = [];
+  let rest = text;
+  while (rest.length > size) {
+    let cut = rest.lastIndexOf("\n", size);
+    if (cut < size / 2) cut = size;
+    out.push(rest.slice(0, cut));
+    rest = rest.slice(cut).trimStart();
+  }
+  if (rest) out.push(rest);
+  return out;
+}
+
+const POLITE_CAP = "I've used today's AI allowance for the Slack bot, so I can't answer more until it resets at midnight Pacific. Kalraj can raise it in RankLens → Settings → Daily limits. If it's urgent, tag him.";
+const POLITE_NOT_READY = "I'm not fully set up yet (an AI key is missing in RankLens → Settings). Kalraj has been told by this message: please ping him.";
+const POLITE_BUSY = "I'm answering a few people at once. Please ask again in a minute.";
+const POLITE_ERROR = "Something went wrong on my side and I couldn't finish that. Please try again in a minute; if it keeps happening, tag Kalraj.";
+
+function systemPrompt({ asker, ownerName, today }) {
+  return [
+    `You are RankLens, the assistant in Slack for a small agency's SEO team. The people asking are not developers: use short, plain words, no jargon. Keep answers brief: a few lines, or a short list. Write Slack formatting (*bold* with one asterisk, - for lists), no headings and no tables.`,
+    `Today is ${today}. Dates are Pacific time. You are talking with ${asker.name} (${asker.role === "owner" ? "the owner" : "team member"}).`,
+    `You can READ RankLens data with your tools: clients, keywords and their latest positions (computer and phone), map grid results, monthly reports, costs, tracking health, setup status. Use them; do not guess which client is meant if it is unclear: ask, or call list_clients.`,
+    `NEVER invent a number, a position, a date or a name. If a tool returns nothing, an error or an empty answer, say plainly that the data is not there (and, if the tool said why, why). Say how recent a figure is when you know it.`,
+    `You cannot change anything and you cannot spend money, run checks or scans, connect Google, approve or send a report, or delete anything. If someone asks you to DO or CHANGE something (add a keyword, build or send a report, run a scan, fix a problem, anything that is an action), do NOT do it and do not pretend to: call log_request with a one-line summary and then tell them it is logged for ${ownerName}. If they only ask a question, answer it from the data and do not log anything.`,
+    `Never print keys, tokens, passwords or login details; you have none. Costs and numbers in RankLens are internal: share them with the team, but never promise anything to a client.`,
+  ].join("\n");
+}
+
+/**
+ * @param {object} o
+ * @param {ReturnType<import("./slackStore.mjs").openSlackStore>["store"]} o.store
+ * @param {{ reserve: Function, record: Function }} o.spend  the spend guard
+ * @param {{ run: Function, definitions: object[] }} o.tools  slackTools.mjs
+ * @param {Record<string,string|undefined>} [o.env]  process.env: the keys are read from it at each use (saving a key in Settings sets it there at once)
+ * @param {typeof fetch} [o.fetchImpl]
+ * @param {(res, code, body) => unknown} o.sendJson
+ */
+export function createSlackBot({ store, spend, tools, env = process.env, fetchImpl = globalThis.fetch, sendJson, now = Date.now, log = console, publicUrl = "" }) {
+  const state = { lastEventAt: null, lastReplyAt: null, lastError: null, handled: 0, botUserId: null };
+  const inFlight = new Set();
+  const seenMessages = new Map(); // channel:ts → at, so an app_mention and a message for the same message answer once
+  const userCache = new Map(); // slack id → { name, at }
+
+  const token = () => env.SLACK_BOT_TOKEN || "";
+  const model = () => store.setting("model") || env.RANKLENS_SLACK_MODEL || DEFAULT_MODEL;
+
+  // ---- Slack -------------------------------------------------------------------------------------------------------------------
+  /** A Slack Web API call. Throws with Slack's error code only (never the token). */
+  async function slack(method, params = {}, { get = false } = {}) {
+    if (!token()) throw new Error("no Slack bot token saved");
+    const url = `https://slack.com/api/${method}`;
+    const res = get
+      ? await fetchImpl(`${url}?${new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]))}`, { headers: { authorization: `Bearer ${token()}` } })
+      : await fetchImpl(url, { method: "POST", headers: { authorization: `Bearer ${token()}`, "content-type": "application/json; charset=utf-8" }, body: JSON.stringify(params) });
+    const j = await res.json().catch(() => null);
+    if (!res.ok || !j?.ok) throw Object.assign(new Error(`Slack ${method}: ${j?.error ?? `HTTP ${res.status}`}`), { slackError: j?.error });
+    return j;
+  }
+  async function post(channel, threadTs, text) {
+    for (const part of chunksOf(toSlackText(text))) await slack("chat.postMessage", { channel, thread_ts: threadTs, text: part, unfurl_links: false, unfurl_media: false });
+    state.lastReplyAt = now();
+  }
+  async function nameOf(id) {
+    const hit = userCache.get(id);
+    if (hit && now() - hit.at < 3600_000) return hit.name;
+    let name = id;
+    try {
+      const j = await slack("users.info", { user: id }, { get: true });
+      name = j.user?.real_name || j.user?.profile?.real_name || j.user?.profile?.display_name || j.user?.name || id;
+    } catch {
+      /* no users:read, or a deleted user: the id stands in */
+    }
+    userCache.set(id, { name, at: now() });
+    return name;
+  }
+  async function whoIs(slackId) {
+    const member = store.teamMember(slackId);
+    if (member) return { id: slackId, name: member.name, role: member.role };
+    return { id: slackId, name: await nameOf(slackId), role: "team" };
+  }
+
+  // ---- the thread as the AI's context --------------------------------------------------------------------------------------------
+  async function mentionsToNames(text, botId) {
+    let out = String(text ?? "");
+    const ids = [...new Set([...out.matchAll(/<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g)].map((m) => m[1]))].slice(0, 8);
+    for (const id of ids) out = out.split(new RegExp(`<@${id}(?:\\|[^>]*)?>`)).join(id === botId ? "" : `@${await nameOf(id)}`);
+    return out.replace(/<(https?:\/\/[^|>]+)\|([^>]+)>/g, "$2 ($1)").replace(/<(https?:\/\/[^>]+)>/g, "$1").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").trim();
+  }
+  /** The conversation so far, oldest first, as chat messages: the bot's own lines as the assistant, everyone else's as the user with their name. */
+  async function history(event, botId) {
+    const msgs = [];
+    let list = [];
+    if (event.thread_ts && event.thread_ts !== event.ts) {
+      try {
+        list = (await slack("conversations.replies", { channel: event.channel, ts: event.thread_ts, limit: 30 }, { get: true })).messages ?? [];
+      } catch (e) {
+        log.warn?.(`[slack] could not read the thread: ${e?.message}`);
+      }
+    }
+    if (!list.some((m) => m.ts === event.ts)) list.push({ user: event.user, text: event.text, ts: event.ts });
+    for (const m of list.slice(-20)) {
+      if (m.subtype && m.subtype !== "thread_broadcast" && !m.bot_id) continue;
+      const mine = m.user === botId || (m.bot_id && !m.user) || (m.bot_id && m.user === botId);
+      const text = await mentionsToNames(m.text, botId);
+      if (!text) continue;
+      msgs.push(mine ? { role: "assistant", content: text } : { role: "user", content: `${await nameOf(m.user ?? "someone")}: ${text}` });
+    }
+    while (msgs.length && msgs[0].role !== "user") msgs.shift();
+    return msgs;
+  }
+
+  // ---- the AI ------------------------------------------------------------------------------------------------------------------
+  const guessTokens = (v) => Math.ceil(JSON.stringify(v).length / 3);
+  /**
+   * One OpenAI call, reserved first. Returns { ok: true, message } | { ok: false, capped: true } | { ok: false, error }.
+   */
+  async function chat(messages) {
+    const m = model();
+    const p = priceOf(m);
+    const defs = tools.definitions;
+    // Reserve what this call can cost at most in input plus a typical answer; the difference is settled when the real token counts are known.
+    const estimate = +((guessTokens(messages) + guessTokens(defs)) * p.in / 1e6 + (MAX_OUT_TOKENS / 2) * p.out / 1e6).toFixed(6);
+    const verdict = await spend.reserve({ openaiUsd: estimate });
+    if (!verdict.ok) return { ok: false, capped: true, reason: verdict.reason };
+    let res;
+    try {
+      res = await fetchImpl(OPENAI_URL, {
+        method: "POST",
+        headers: { authorization: `Bearer ${env.OPENAI_API_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({ model: m, messages, tools: defs, tool_choice: "auto", max_completion_tokens: MAX_OUT_TOKENS, temperature: 0.2 }),
+      });
+    } catch (e) {
+      return { ok: false, error: `OpenAI could not be reached (${e?.message ?? e})` };
+    }
+    const j = await res.json().catch(() => null);
+    if (!res.ok || !j?.choices?.[0]?.message) return { ok: false, error: `OpenAI answered HTTP ${res.status}${j?.error?.message ? `: ${String(j.error.message).slice(0, 160)}` : ""}` };
+    const actual = costOf(m, j.usage);
+    if (actual > estimate) await spend.record({ openaiUsd: +(actual - estimate).toFixed(6) });
+    return { ok: true, message: j.choices[0].message, finish: j.choices[0].finish_reason, usd: actual };
+  }
+
+  /** The reply for one question: the tool loop. */
+  async function answer({ asker, ctx, history: hist }) {
+    const messages = [{ role: "system", content: systemPrompt({ asker, ownerName: store.ownerName(), today: new Date(now()).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", dateStyle: "full" }) }) }, ...hist];
+    const logged = [];
+    for (let step = 0; step < MAX_STEPS; step++) {
+      const r = await chat(messages);
+      if (r.capped) return { text: POLITE_CAP, logged };
+      if (!r.ok) {
+        state.lastError = r.error;
+        log.warn?.(`[slack] ${r.error}`);
+        return { text: POLITE_ERROR, logged };
+      }
+      const msg = r.message;
+      const calls = msg.tool_calls ?? [];
+      if (!calls.length) {
+        let text = String(msg.content ?? "").trim() || "I don't have an answer for that.";
+        // The number is always in the reply, whatever the AI wrote.
+        for (const id of logged) if (!text.includes(`#${id}`)) text += `\n\nLogged for ${store.getRequest(id)?.for ?? "Kalraj"} (#${id})`;
+        return { text, logged };
+      }
+      messages.push({ role: "assistant", content: msg.content ?? null, tool_calls: calls });
+      const results = await Promise.all(
+        calls.map(async (c) => {
+          let args = {};
+          try {
+            args = JSON.parse(c.function?.arguments || "{}");
+          } catch {
+            /* a malformed call is answered with the tool's own "missing" error */
+          }
+          const out = await tools.run(c.function?.name, args, ctx);
+          if (out.requestId && !logged.includes(out.requestId)) logged.push(out.requestId);
+          return { role: "tool", tool_call_id: c.id, content: out.text };
+        }),
+      );
+      messages.push(...results);
+    }
+    return { text: "That took more steps than I can do in one go. Could you ask a narrower question (one client, one keyword)?", logged };
+  }
+
+  // ---- one Slack event ---------------------------------------------------------------------------------------------------------
+  /** Works on one app_mention or direct message. Never throws: a failure becomes a plain reply. */
+  async function processEvent(payload) {
+    const event = payload.event;
+    const channel = event.channel;
+    const threadTs = event.thread_ts || event.ts;
+    try {
+      if (!env.OPENAI_API_KEY) return void (await post(channel, threadTs, POLITE_NOT_READY));
+      if (inFlight.size > MAX_IN_FLIGHT) return void (await post(channel, threadTs, POLITE_BUSY));
+      const botId = payload.authorizations?.[0]?.user_id || state.botUserId || (state.botUserId = (await slack("auth.test")).user_id);
+      state.botUserId = botId;
+      const asker = await whoIs(event.user);
+      const text = await mentionsToNames(event.text, botId);
+      if (!text) return void (await post(channel, threadTs, "Hi! Ask me about a client's keywords, rankings, map grid, reports, costs or tracking. If you want something done, I'll log it for Kalraj."));
+      const hist = await history(event, botId);
+      const ctx = { fromName: asker.name, fromSlackId: asker.id, channel, threadTs, messageTs: event.ts, text };
+      const { text: reply } = await answer({ asker, ctx, history: hist.length ? hist : [{ role: "user", content: `${asker.name}: ${text}` }] });
+      await post(channel, threadTs, reply);
+    } catch (e) {
+      state.lastError = String(e?.message || e).slice(0, 200);
+      log.warn?.(`[slack] ${state.lastError}`);
+      try {
+        await post(channel, threadTs, POLITE_ERROR);
+      } catch {
+        /* Slack itself is the problem: nothing more to do */
+      }
+    }
+  }
+
+  function work(promise) {
+    const p = promise.finally(() => inFlight.delete(p));
+    inFlight.add(p);
+    return p;
+  }
+
+  /** Should this event be answered? Mentions and direct messages from people only. */
+  function wanted(payload, botIdGuess) {
+    const e = payload.event;
+    if (!e || !e.user || !e.channel || !e.ts) return false;
+    if (e.bot_id || e.subtype) return false;
+    if (e.user === (payload.authorizations?.[0]?.user_id || botIdGuess)) return false;
+    if (e.type === "app_mention") return true;
+    if (e.type === "message" && e.channel_type === "im") return true;
+    return false;
+  }
+
+  /** POST /api/slack/events */
+  async function handle(req, res) {
+    if (req.method !== "POST") return sendJson(res, 405, { ok: false, code: "method" }), true;
+    let raw;
+    try {
+      raw = await rawBodyOf(req);
+    } catch (e) {
+      return sendJson(res, e?.status ?? 400, { ok: false, code: "body" }), true;
+    }
+    const secret = env.SLACK_SIGNING_SECRET;
+    if (!secret) return sendJson(res, 503, { ok: false, code: "slack-not-configured" }), true;
+    const good = verifySlackSignature({ signingSecret: secret, rawBody: raw, timestamp: req.headers["x-slack-request-timestamp"], signature: req.headers["x-slack-signature"], nowMs: now() });
+    if (!good) return sendJson(res, 401, { ok: false, code: "bad-signature" }), true;
+    let payload;
+    try {
+      payload = JSON.parse(raw.toString("utf8"));
+    } catch {
+      return sendJson(res, 400, { ok: false, code: "not-json" }), true;
+    }
+    if (payload.type === "url_verification") return sendJson(res, 200, { challenge: String(payload.challenge ?? "") }), true;
+    // Acknowledged at once; a retry (Slack was slow to hear us) is acknowledged and not worked on again.
+    sendJson(res, 200, { ok: true });
+    state.lastEventAt = now();
+    if (req.headers["x-slack-retry-num"]) return true;
+    if (payload.type !== "event_callback" || !wanted(payload, state.botUserId)) return true;
+    if (payload.event_id && !store.firstSight(payload.event_id)) return true;
+    const key = `${payload.event.channel}:${payload.event.ts}`;
+    if (seenMessages.has(key)) return true;
+    seenMessages.set(key, now());
+    for (const [k, at] of seenMessages) if (now() - at > 600_000) seenMessages.delete(k);
+    state.handled++;
+    void work(processEvent(payload));
+    return true;
+  }
+
+  // ---- telling Slack how a request ended ---------------------------------------------------------------------------------------
+  const noticeText = (r) =>
+    r.status === "done"
+      ? `<@${r.from.slackId}> #${r.id} is done${r.note ? `: ${r.note}` : "."}`
+      : `<@${r.from.slackId}> ${r.for} won't be doing #${r.id}${r.note ? `: ${r.note}` : "."}`;
+  /** Posts the done / declined notice in the thread the request was made in. Returns true when it was posted (or there is nowhere to post it). */
+  async function notify(r) {
+    if (!r?.slack?.channel) return true;
+    if (!token()) return false;
+    try {
+      await post(r.slack.channel, r.slack.threadTs || r.slack.messageTs, noticeText(r));
+      store.markNotified(r.id, r.status);
+      return true;
+    } catch (e) {
+      store.noteTry(r.id);
+      state.lastError = String(e?.message || e).slice(0, 200);
+      log.warn?.(`[slack] could not post the notice for #${r.id}: ${state.lastError}`);
+      return false;
+    }
+  }
+  async function sweep() {
+    for (const r of store.pendingNotices()) await notify(r);
+  }
+  let timer = null;
+
+  return {
+    handle,
+    processEvent,
+    notify,
+    sweep,
+    /** Checks every minute for notices that could not be posted yet (Slack was down, or the server restarted first). */
+    start() {
+      timer ??= setInterval(() => void sweep().catch(() => {}), 60_000);
+      timer.unref?.();
+    },
+    stop() {
+      if (timer) clearInterval(timer);
+      timer = null;
+    },
+    /** Everything in flight has finished (tests). */
+    idle: async () => {
+      while (inFlight.size) await Promise.allSettled([...inFlight]);
+    },
+    /** For Settings: what is set up. Never a key. */
+    status() {
+      return {
+        configured: { slackToken: !!token(), signingSecret: !!env.SLACK_SIGNING_SECRET, openai: !!env.OPENAI_API_KEY },
+        ready: !!token() && !!env.SLACK_SIGNING_SECRET && !!env.OPENAI_API_KEY,
+        model: model(),
+        defaultModel: DEFAULT_MODEL,
+        models: Object.entries(MODEL_PRICES).map(([id, p]) => ({ id, inPerMillion: p.in, outPerMillion: p.out })),
+        requestUrl: `${publicUrl}/api/slack/events`,
+        lastEventAt: state.lastEventAt,
+        lastReplyAt: state.lastReplyAt,
+        lastError: state.lastError,
+        eventsHandled: state.handled,
+      };
+    },
+  };
+}

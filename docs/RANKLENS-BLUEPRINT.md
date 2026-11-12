@@ -128,6 +128,7 @@ What's on, what it costs and how to switch it: `docs/SWITCHES.md`, and each page
   - [Link Marketplace (`marketplace`)](#link-marketplace-marketplace)
   - [Link spend (`linkspend`)](#link-spend-linkspend)
   - [Costs (`costs`)](#costs-costs)
+  - [Requests (`requests`)](#requests-requests)
   - [What worked (`whatworked`)](#what-worked-whatworked)
   - [Work · all clients (`workacross`)](#work--all-clients-workacross)
   - [Campaigns (`campaigns`)](#campaigns-campaigns)
@@ -184,7 +185,7 @@ and the line at the bottom of the sidebar that says whether your data is backed 
     Plan, Work Plan, Timeline); Client setup (Client, Imports). Click a group title to fold it; this browser remembers which are folded.
     The group holding the page you're on always stays open.
   - **Work Plan number**: open work items planned for this month or earlier.
-  - **All clients**: Link Marketplace, Link spend, Costs, What worked, Work · all clients, Campaigns, Issues · all clients. These do not
+  - **All clients**: Link Marketplace, Link spend, Costs, Requests, What worked, Work · all clients, Campaigns, Issues · all clients. These do not
     change when you switch client.
   - **New project** button at the bottom: same as the menu item.
 - *Sidebar: backup line (bottom)*
@@ -3323,6 +3324,24 @@ shown). Nothing here makes a paid call.
 
 **Related pages.** Link spend (the link part of the measured cost), Reports (the CEO report's "Costs and savings" section reads the
 same numbers), Imports → API connections.
+
+---
+
+## Requests (`requests`)
+**What it's for.** What the team asks for in Slack that Kalraj has to do. The RankLens Slack bot (`docs/SLACK-BOT.md`) answers questions from
+RankLens's own data, but when someone asks for a change or an action it **does nothing**: it logs a request here and replies `Logged for Kalraj (#12)`.
+*Sidebar: all clients, under Costs.*
+
+- **Filters**: Status (Open = new + accepted, New, Accepted, Done, Declined, All, each with its count), Asked by, Client.
+- **Each request**: its number, status chip, client, Claude's one-line summary, who asked and when, who it is for, the asker's own words (quoted),
+  and a **Note**.
+- **Buttons**: **Accept**, **Mark done**, **Decline**, **Reopen** (on a closed one), **Save note only**. Done and declined post to the Slack thread
+  the request was asked in (`<@asker> #12 is done: <note>`); accepted does not. If Slack can't be reached the change is saved and the server retries
+  every minute. A request is never deleted; every change is kept in its history.
+- **MCP**: `list_requests` (filter from / for / status / client), `update_request` (Kalraj's action only; `dryRun` shows the Slack message first).
+- **Settings → Slack bot**: setup steps and the request URL, the AI model (default `gpt-4.1-mini`), and **Team** (Slack member id ↔ name ↔ role owner/team;
+  an unknown Slack user is team). The keys (Slack bot token and signing secret, OpenAI) are in Settings → Keys and tokens. The bot's AI spend has its own
+  daily limit in Settings → Daily limits.
 
 ---
 
