@@ -9,7 +9,7 @@ When Kalraj marks the request done or declined (Requests screen, or Claude's `up
 | Piece | File |
 |---|---|
 | Public Slack endpoint `POST /api/slack/events`, signature check, retry/bot filtering, the AI loop, done/declined notices | `server/slackBot.mjs` |
-| The AI's tools (reads only + `log_request`) | `server/slackTools.mjs` |
+| The AI's tools (reads, `report_pdf`, `log_request`) | `server/slackTools.mjs` |
 | Requests, Team, settings, handled event ids (SQLite `STATE_DIR/slack/slack.sqlite`, in the daily off-server backup) | `server/slackStore.mjs` |
 | Signed-in routes: `/api/slack/status`, `/api/slack/settings`, `/api/slack/team`, `/api/requests*` | `server/slackApi.mjs` |
 | Requests screen (sidebar), Settings → Slack bot (setup steps, model, Team) | `src/views/Requests.tsx`, `src/components/SlackSettings.tsx` |
@@ -36,6 +36,28 @@ When Kalraj marks the request done or declined (Requests screen, or Claude's `up
 - "This month" is the current month so far. A stored monthly report covers a full month, so `monthly_report` with no month labels the last full month
   and points at the current month to date (`tracked_keywords`, `rank_positions`, `rank_changes`). A named month is answered for that month only.
 
+## Report PDFs in the thread (`report_pdf`)
+
+The team cannot open RankLens, so "send me the SoFlo Suds report" gets the **PDF as a file in the thread**.
+
+- **What it does.** `report_pdf` (client, optional month; no month = the last full month) reads the stored monthly report, prints it with the same
+  function as the app's `GET /api/reports/pdf` (`reportService.pdfFor`, in-process, no loopback), and attaches it in the same channel and thread
+  with Slack's external upload flow (`files.getUploadURLExternal` → POST the bytes → `files.completeUploadExternal`). It never builds, rebuilds,
+  approves or sends a report to a client.
+- **Approved:** `SoFlo-Suds-October-2026-SEO-Report.pdf`, comment "SoFlo Suds, October 2026 report (approved)."
+- **Draft:** `DRAFT-SoFlo-Suds-October-2026-SEO-Report.pdf`, comment "…This is a DRAFT, not approved by Kalraj yet. Don't send it to the client."
+  Settings → Slack bot → **Send draft report PDFs to the team** (default on). Off: no draft is sent; the bot says the report is waiting for Kalraj's
+  approval and logs a Request for him to approve it.
+- **No report built for that month:** the bot says so and logs a Request for Kalraj to build it.
+- **PDF maker busy** (one PDF at a time) or Chrome failed: "The PDF maker is busy, try again in a minute." The problem is kept in the bot's last
+  problem (Settings → Slack bot), with no keys in it.
+- **Needs the `files:write` bot scope** (in `docs/SLACK-APP-MANIFEST.yml`). An app installed before it was added must have the scope added in the Slack
+  app settings and be **reinstalled**; until then the bot replies "I need the files:write permission. Kalraj: add it in the Slack app settings and
+  reinstall."
+- **No links into the app for the team.** For anyone who is not the owner (Team list role, or Kalraj by first name while no owner is set),
+  `monthly_report` leaves out the RankLens link and the AI is told to offer the PDF instead. The owner still gets the link. An approved report's
+  client-facing private page link (`/r/…`) is still shown; it does not need a sign-in.
+
 ## Model
 
 OpenAI Chat Completions with tool calling. Default `gpt-4.1-mini`; change it in Settings → Slack bot (any model id; known prices in
@@ -43,4 +65,4 @@ OpenAI Chat Completions with tool calling. Default `gpt-4.1-mini`; change it in 
 
 ## Tests
 
-`node test/slack_bot_check.mjs` (fake Slack, fake OpenAI, real spend guard and store), `node test/slack_store_check.mjs`.
+`node test/slack_bot_check.mjs` (fake Slack, fake OpenAI, real spend guard and store), `node test/slack_report_pdf_check.mjs` (report PDFs; a fake PDF maker, never Chrome), `node test/slack_store_check.mjs`.

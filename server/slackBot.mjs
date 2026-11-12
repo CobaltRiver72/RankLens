@@ -15,7 +15,8 @@
 //   - the AI has no tool that spends money, connects Search Console or Analytics, approves or sends a report, changes data or deletes;
 //   - every AI call is reserved against its own daily dollar limit (the spend guard's openaiUsd) BEFORE it is made, and a refused one gets a
 //     polite reply in Slack; the cost is then settled from the token counts in OpenAI's answer;
-//   - no key, token or secret is logged, returned or put in a Slack message.
+//   - no key, token or secret is logged, returned or put in a Slack message;
+//   - the one file it sends is a stored monthly report's PDF (the report_pdf tool), into the thread it was asked in; a draft is marked DRAFT.
 // ---------------------------------------------------------------------------
 
 import crypto from "node:crypto";
@@ -96,13 +97,17 @@ const POLITE_NOT_READY = "I'm not fully set up yet (an AI key is missing in Rank
 const POLITE_BUSY = "I'm answering a few people at once. Please ask again in a minute.";
 const POLITE_ERROR = "Something went wrong on my side and I couldn't finish that. Please try again in a minute; if it keeps happening, tag Kalraj.";
 
-function systemPrompt({ asker, ownerName, nowMs }) {
+function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner" }) {
   const mc = monthContext(nowMs);
   return [
     `You are RankLens, the assistant in Slack for a small agency's SEO team. The people asking are not developers: use short, plain words, no jargon. Keep answers brief: a few lines, or a short list. Write Slack formatting (*bold* with one asterisk, - for lists), no headings and no tables.`,
     `Today is ${mc.today} (Pacific time). The current month is ${mc.thisMonthName}, still running: its data is "so far". The last full month is ${mc.lastMonthName} (${mc.lastMonthStart} to ${mc.lastMonthEnd}). You are talking with ${asker.name} (${asker.role === "owner" ? "the owner" : "team member"}).`,
     `MONTHS: when someone says "this month", they mean ${mc.thisMonthName} so far. A stored monthly report covers a FULL month, so the newest one is ${mc.lastMonthName}'s: say so ("${mc.lastMonthName} is the last full month: ...") and ALSO give ${mc.thisMonthName} to date (latest positions on computer and phone, and any change since ${mc.lastMonthName}, from tracked_keywords, rank_positions and rank_changes). Never present ${mc.lastMonthName} as this month. When they name a month, answer for that month only. Always say which month a figure belongs to.`,
     `CLIENTS: people name clients loosely ("407", "nvs", a domain). Pass the name exactly as they said it to the tool: it finds the client. If one client fits, just use it: do NOT ask "do you mean ...?". Ask only when a tool says several clients fit, and then list them.`,
+    `REPORTS AS A FILE: when someone asks for a client's report, the PDF or the file, call report_pdf (client, and the month only if they named one; no month means the last full month). It attaches the PDF in this thread. A draft goes out marked DRAFT with a warning that it is not approved: never tell anyone it is fine to send a draft to the client. If it says exactReply, post that. You never build, approve or send a report to a client.`,
+    isOwner
+      ? `${asker.name} is the owner: you may give a link into RankLens when it helps.`
+      : `${asker.name} is a team member and CANNOT open RankLens: never give a RankLens link or tell them to "open RankLens" or "check the Reports screen". For a report, offer to send the PDF ("Want me to send the PDF?") or send it with report_pdf if they asked for the file. Say "ask ${ownerName}" for anything only the app can do.`,
     `You can READ RankLens data with your tools: clients, keywords and their latest positions (computer and phone), map grid results, monthly reports, costs, tracking health, setup status. Use them; do not guess which client is meant if it is unclear: ask, or call list_clients.`,
     `NEVER invent a number, a position, a date or a name. If a tool returns nothing, an error or an empty answer, say plainly that the data is not there (and, if the tool said why, why). Say how recent a figure is when you know it.`,
     `You cannot change anything and you cannot spend money, run checks or scans, connect Google, approve or send a report, or delete anything. If someone asks you to DO or CHANGE something (add a keyword, build or send a report, run a scan, fix a problem, anything that is an action), do NOT do it and do not pretend to: call log_request with a one-line summary and then tell them it is logged for ${ownerName}. If they only ask a question, answer it from the data and do not log anything.`,
@@ -130,18 +135,33 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
 
   // ---- Slack -------------------------------------------------------------------------------------------------------------------
   /** A Slack Web API call. Throws with Slack's error code only (never the token). */
-  async function slack(method, params = {}, { get = false } = {}) {
+  async function slack(method, params = {}, { get = false, form = false } = {}) {
     if (!token()) throw new Error("no Slack bot token saved");
     const url = `https://slack.com/api/${method}`;
+    const fields = () => new URLSearchParams(Object.entries(params).map(([k, v]) => [k, typeof v === "string" ? v : typeof v === "object" ? JSON.stringify(v) : String(v)]));
     const res = get
-      ? await fetchImpl(`${url}?${new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]))}`, { headers: { authorization: `Bearer ${token()}` } })
-      : await fetchImpl(url, { method: "POST", headers: { authorization: `Bearer ${token()}`, "content-type": "application/json; charset=utf-8" }, body: JSON.stringify(params) });
+      ? await fetchImpl(`${url}?${fields()}`, { headers: { authorization: `Bearer ${token()}` } })
+      : form
+        ? await fetchImpl(url, { method: "POST", headers: { authorization: `Bearer ${token()}`, "content-type": "application/x-www-form-urlencoded" }, body: fields().toString() })
+        : await fetchImpl(url, { method: "POST", headers: { authorization: `Bearer ${token()}`, "content-type": "application/json; charset=utf-8" }, body: JSON.stringify(params) });
     const j = await res.json().catch(() => null);
     if (!res.ok || !j?.ok) throw Object.assign(new Error(`Slack ${method}: ${j?.error ?? `HTTP ${res.status}`}`), { slackError: j?.error });
     return j;
   }
   async function post(channel, threadTs, text) {
     for (const part of chunksOf(toSlackText(text))) await slack("chat.postMessage", { channel, thread_ts: threadTs, text: part, unfurl_links: false, unfurl_media: false });
+    state.lastReplyAt = now();
+  }
+  /**
+   * Attaches a file in a thread with Slack's external upload flow: ask for an upload address, send the bytes there, then complete the upload into
+   * the channel and thread with a comment. Throws with Slack's error code (slackError) only: "missing_scope" means the app lacks files:write.
+   */
+  async function uploadFile({ channel, threadTs, filename, bytes, title, comment }) {
+    const got = await slack("files.getUploadURLExternal", { filename, length: bytes.length }, { form: true });
+    if (!got.upload_url || !got.file_id) throw new Error("Slack gave no upload address");
+    const sent = await fetchImpl(got.upload_url, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: bytes });
+    if (!sent.ok) throw new Error(`Slack's upload address answered HTTP ${sent.status}`);
+    await slack("files.completeUploadExternal", { files: [{ id: got.file_id, title }], channel_id: channel, thread_ts: threadTs, initial_comment: comment }, { form: true });
     state.lastReplyAt = now();
   }
   async function nameOf(id) {
@@ -225,8 +245,9 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
 
   /** The reply for one question: the tool loop. */
   async function answer({ asker, ctx, history: hist }) {
-    const messages = [{ role: "system", content: systemPrompt({ asker, ownerName: store.ownerName(), nowMs: now() }) }, ...hist];
+    const messages = [{ role: "system", content: systemPrompt({ asker, ownerName: store.ownerName(), nowMs: now(), isOwner: ctx.isOwner }) }, ...hist];
     const logged = [];
+    const exact = []; // replies a tool wants said as they are (a refusal, a missing permission): not left to the AI's wording
     for (let step = 0; step < MAX_STEPS; step++) {
       const r = await chat(messages);
       if (r.capped) return { text: POLITE_CAP, logged };
@@ -238,7 +259,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       const msg = r.message;
       const calls = msg.tool_calls ?? [];
       if (!calls.length) {
-        let text = String(msg.content ?? "").trim() || "I don't have an answer for that.";
+        let text = exact.length ? exact.join("\n\n") : String(msg.content ?? "").trim() || "I don't have an answer for that.";
         // The number is always in the reply, whatever the AI wrote.
         for (const id of logged) if (!text.includes(`#${id}`)) text += `\n\nLogged for ${store.getRequest(id)?.for ?? "Kalraj"} (#${id})`;
         return { text, logged };
@@ -254,6 +275,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
           }
           const out = await tools.run(c.function?.name, args, ctx);
           if (out.requestId && !logged.includes(out.requestId)) logged.push(out.requestId);
+          if (out.exactReply && !exact.includes(out.exactReply)) exact.push(out.exactReply);
           return { role: "tool", tool_call_id: c.id, content: out.text };
         }),
       );
@@ -283,8 +305,22 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       if (!env.OPENAI_API_KEY) return void (await post(channel, threadTs, POLITE_NOT_READY));
       if (!text) return void (await post(channel, threadTs, "Hi! Ask me about a client's keywords, rankings, map grid, reports, costs or tracking. If you want something done, I'll log it for Kalraj."));
       const hist = await history(event, botId);
-      const ctx = { fromName: asker.name, fromSlackId: asker.id, channel, threadTs, messageTs: event.ts, text };
-      const { text: reply } = await answer({ asker, ctx, history: hist.length ? hist : [{ role: "user", content: `${asker.name}: ${text}` }] });
+      const ctx = {
+        fromName: asker.name,
+        fromSlackId: asker.id,
+        channel,
+        threadTs,
+        messageTs: event.ts,
+        text,
+        isOwner: ownerLike,
+        // What report_pdf needs from the bot: attach a file in this thread, and keep a problem for Settings (never a key).
+        uploadFile: (f) => uploadFile({ ...f, channel, threadTs }),
+        noteError: (m) => {
+          state.lastError = String(m).slice(0, 200);
+          log.warn?.(`[slack] ${state.lastError}`);
+        },
+      };
+      const { text: reply } = await answer({ asker: ownerLike ? { ...asker, role: "owner" } : asker, ctx, history: hist.length ? hist : [{ role: "user", content: `${asker.name}: ${text}` }] });
       await post(channel, threadTs, reply);
     } catch (e) {
       state.lastError = String(e?.message || e).slice(0, 200);
@@ -398,6 +434,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
         configured: { slackToken: !!token(), signingSecret: !!env.SLACK_SIGNING_SECRET, openai: !!env.OPENAI_API_KEY },
         ready: !!token() && !!env.SLACK_SIGNING_SECRET && !!env.OPENAI_API_KEY,
         model: model(),
+        sendDraftPdfs: store.setting("sendDraftPdfs") !== "0",
         defaultModel: DEFAULT_MODEL,
         models: Object.entries(MODEL_PRICES).map(([id, p]) => ({ id, inPerMillion: p.in, outPerMillion: p.out })),
         requestUrl: `${publicUrl}/api/slack/events`,

@@ -2,7 +2,8 @@
 // The app's side of the Slack bot (docs/SLACK-BOT.md). Signed-in routes only; Slack's own public endpoint is server/slackBot.mjs.
 //
 //   GET    /api/slack/status                  what is set up (never a key), the AI model, the request URL, the last event, counts of requests
-//   PUT    /api/slack/settings                { model }   the AI model the bot answers with (empty: back to the default)
+//   PUT    /api/slack/settings                { model?, sendDraftPdfs? }   the AI model the bot answers with (empty: back to the default); whether a DRAFT
+//                                             report's PDF may be sent to the team (default on; off: the bot logs a Request for Kalraj to approve it)
 //   GET    /api/slack/team                    Settings → Team: Slack user id ↔ name ↔ role
 //   PUT    /api/slack/team                    { slackId, name, role: owner|team }
 //   DELETE /api/slack/team?slackId=
@@ -41,9 +42,15 @@ export function createSlackApi({ store, bot, sendJson, log = console }) {
       if (p === "/api/slack/status" && req.method === "GET") return sendJson(res, 200, { ok: true, ...bot.status(), team: store.team(), requests: store.counts() }), true;
       if (p === "/api/slack/settings" && req.method === "PUT") {
         const b = await body(req);
-        const m = String(b.model ?? "").trim();
-        if (m && !/^[A-Za-z0-9._:-]{1,60}$/.test(m)) return sendJson(res, 400, { ok: false, code: "model", message: "That is not a model name (for example gpt-4.1-mini)." }), true;
-        store.setSetting("model", m || null);
+        if ("sendDraftPdfs" in b) {
+          if (typeof b.sendDraftPdfs !== "boolean") return sendJson(res, 400, { ok: false, code: "sendDraftPdfs", message: "sendDraftPdfs must be true or false." }), true;
+          store.setSetting("sendDraftPdfs", b.sendDraftPdfs ? null : "0"); // on is the default: nothing stored
+        }
+        if ("model" in b || !("sendDraftPdfs" in b)) {
+          const m = String(b.model ?? "").trim();
+          if (m && !/^[A-Za-z0-9._:-]{1,60}$/.test(m)) return sendJson(res, 400, { ok: false, code: "model", message: "That is not a model name (for example gpt-4.1-mini)." }), true;
+          store.setSetting("model", m || null);
+        }
         return sendJson(res, 200, { ok: true, ...bot.status() }), true;
       }
       if (p === "/api/slack/team") {

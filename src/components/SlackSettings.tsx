@@ -23,6 +23,7 @@ interface Status {
   configured: { slackToken: boolean; signingSecret: boolean; openai: boolean };
   ready: boolean;
   model: string;
+  sendDraftPdfs: boolean;
   defaultModel: string;
   models: { id: string; inPerMillion: number; outPerMillion: number }[];
   requestUrl: string;
@@ -94,7 +95,7 @@ export function SlackSettings() {
           <div className="min-w-0">
             <h3 className="text-sm font-semibold">Slack bot</h3>
             <p className="text-xs text-muted-foreground">
-              The team tags @RankLens to ask about clients, keywords, rankings, map grids, reports and costs. It only reads. When someone asks for something to be done, it logs a request for you (Requests) and tells them its number.
+              The team tags @RankLens to ask about clients, keywords, rankings, map grids, reports and costs. It only reads (it can attach a client's monthly report as a PDF). When someone asks for something to be done, it logs a request for you (Requests) and tells them its number.
             </p>
           </div>
         </div>
@@ -128,6 +129,21 @@ export function SlackSettings() {
                 {busy === "model" && <Loader2 className="animate-spin" />}Save model
               </Button>
             </div>
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={st.sendDraftPdfs}
+                disabled={!!busy}
+                onChange={(e) => void run("drafts", async () => void (await call("/api/slack/settings", "PUT", { sendDraftPdfs: e.target.checked })), e.target.checked ? "Draft report PDFs will be sent to the team." : "Draft report PDFs are held back until you approve the report.")}
+              />
+              <span>
+                Send draft report PDFs to the team
+                <span className="block text-xs text-muted-foreground">
+                  On: when the team asks for a report that is not approved yet, the bot sends the PDF marked DRAFT, with a warning not to pass it to the client. Off: it says the report is waiting for your approval and logs a request for you.
+                </span>
+              </span>
+            </label>
             <div>
               <h4 className="text-sm font-medium">Setup, step by step</h4>
               <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm text-muted-foreground">

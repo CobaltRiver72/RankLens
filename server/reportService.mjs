@@ -1194,6 +1194,28 @@ export function createReportService({ store, vault, buildFor, available = null, 
   const shareOf = (r) => (r?.shareToken ? { token: r.shareToken, path: `/r/${r.shareToken}` } : null);
   const one = (r) => r && { ...r, share: shareOf(r), shareToken: undefined };
 
+  /**
+   * A stored monthly report as PDF bytes: the one path the app's /api/reports/pdf route and the Slack bot (report_pdf) both use. It only reads a
+   * stored report and prints it; it never builds one. Throws an error with a status: 400 (bad client or month), 404 (no such client, or no report
+   * built for that month), 429 (another PDF is being made), 424 code "pdf-unavailable" (Chrome failed; carries a diagnostic for the app).
+   * @returns {Promise<{ bytes: Buffer|Uint8Array, stored: object }>}
+   */
+  async function pdfFor({ client, month }) {
+    if (!client || !MONTH_RE.test(month)) throw bad(400,"bad-request","client and month=yyyy-mm are required.");
+    await project(client);
+    const stored = await present("monthly", store.get(client,month,{body:true}));
+    if (!stored) throw bad(404,"not-found","Build this report draft first.");
+    try {
+      const {reportPdf}=await import("./reportPdf.mjs");
+      const bytes=await reportPdf(stored.html,{compactClosing:['2026-11-11-client-work-volume-r1','2026-11-11-client-report-words-r2','2026-11-11-publication-logos-r3','2026-11-11-publication-logos-r3.2'].includes(stored.report?.builtWith?.presentationVersion)});
+      return {bytes,stored};
+    } catch(error) {
+      if(error?.status===429)throw error;
+      console.error("[ranklens] report PDF:",error);
+      throw Object.assign(new Error("This server could not prepare the PDF. Try again shortly."),{status:424,code:"pdf-unavailable",diagnostic:{code:error?.code??error?.name,message:String(error?.message??error),stack:String(error?.stack??"").split("\n").slice(0,8).join("\n")}});
+    }
+  }
+
   async function handle(req, res, url) {
     const p = url.pathname;
     if (!p.startsWith("/api/reports")) return false;
@@ -1232,19 +1254,14 @@ export function createReportService({ store, vault, buildFor, available = null, 
         return sendJson(res,200,{ok:true,...reportPdfStatus()}),true;
       }
       if (req.method === "GET" && p === "/api/reports/pdf") {
-        if (!client || !MONTH_RE.test(month)) throw bad(400,"bad-request","client and month=yyyy-mm are required.");
-        await project(client);
-        const stored = await present("monthly", store.get(client,month,{body:true}));
-        if (!stored) throw bad(404,"not-found","Build this report draft first.");
-        let bytes;
+        let made;
         try {
-          const {reportPdf}=await import("./reportPdf.mjs");
-          bytes=await reportPdf(stored.html,{compactClosing:['2026-11-11-client-work-volume-r1','2026-11-11-client-report-words-r2','2026-11-11-publication-logos-r3','2026-11-11-publication-logos-r3.2'].includes(stored.report?.builtWith?.presentationVersion)});
+          made = await pdfFor({ client, month });
         } catch(error) {
-          if(error?.status===429)throw error;
-          console.error("[ranklens] report PDF:",error);
-          return sendJson(res,424,{ok:false,code:"pdf-unavailable",message:"This server could not prepare the PDF. Try again shortly.",diagnostic:{code:error?.code??error?.name,message:String(error?.message??error),stack:String(error?.stack??"").split("\n").slice(0,8).join("\n")}}),true;
+          if(error?.code==="pdf-unavailable")return sendJson(res,424,{ok:false,code:"pdf-unavailable",message:error.message,diagnostic:error.diagnostic}),true;
+          throw error;
         }
+        const {bytes,stored}=made;
         const filename = `${String(stored.report?.client?.name??"report").replace(/[^a-zA-Z0-9-]+/g,"-")}-${month}${stored.status==="draft"?"-draft":""}.pdf`;
         res.writeHead(200,{"content-type":"application/pdf","content-length":bytes.length,"content-disposition":`attachment; filename="${filename}"`,"cache-control":"no-store"});
         res.end(bytes); return true;
@@ -1422,6 +1439,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     editDraft,
     setGoals,
     shared,
+    pdfFor,
     list,
     autoBuild,
     writeBaseline,
