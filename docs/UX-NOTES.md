@@ -71,3 +71,8 @@ Ideas and friction found while using RankLens. Not built yet unless marked. Newe
 - Kalraj: "very wrong positioning of the buttons … made RankLens very hard to use". Fetching / uploading backlinks lived only on Imports → Backlinks while the links are read on Backlinks. First fix: Backlinks → "Get backlinks" opens the same card in a side panel, set to the competitor on screen.
 - Same pattern elsewhere to review in the redesign: keys and limits (now Settings), map grid settings vs Tracking setup, competitor choosing on three screens (Competitors, Keyword page, Backlinks → Compare).
 - "Which tools have we pulled for this client / competitor?" had to be read off the Competitors → Imports grid: now a strip on the card.
+
+## 2026-11-12: no way to mark a FORMER client (later, Kalraj: "leave it, we'll work on that later")
+- The Slack bot listed NVS Customs (no longer a client) in work plan answers: RankLens has no "former client" state, so every project counts as a client everywhere (bot, Portfolio, work lists, reports) and its paid checks (rank tracking, map grids, AI) may still run.
+- Proposed: a "Former client" switch in Client → Settings. Keeps all data (nothing deleted, can be switched back), hides the client from the Slack bot, Portfolio, work lists and reports, and stops every paid check for it.
+- Clients to confirm with Kalraj when it is built: NVS Customs (former); maybe Acme Plumbing (Sample), Monochrome Tattoo, Colbern Comm, EVO Solution, WeAreCarCare, Pristinedetailmn.
