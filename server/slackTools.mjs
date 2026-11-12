@@ -190,7 +190,7 @@ export const BOT_TOOLS = [
     name: "log_request",
     mcp: null,
     description:
-      "Use this when someone asks for something to be CHANGED or DONE (add a keyword, build a report, run a scan, fix something, any action). It does not do it: it logs a Request for Kalraj in RankLens and returns its number. Never use it for a question you can answer from the reads.",
+      "Use this when someone asks for something to be CHANGED or DONE (add a keyword, build a report, run a scan, fix something, any action). It does not do it: it logs a Request for Kalraj in RankLens and returns its number. Never use it for a question you can answer from the reads, and never for sending a report PDF in Slack (that is report_pdf).",
     parameters: {
       type: "object",
       properties: {

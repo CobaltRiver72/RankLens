@@ -97,6 +97,14 @@ const POLITE_NOT_READY = "I'm not fully set up yet (an AI key is missing in Rank
 const POLITE_BUSY = "I'm answering a few people at once. Please ask again in a minute.";
 const POLITE_ERROR = "Something went wrong on my side and I couldn't finish that. Please try again in a minute; if it keeps happening, tag Kalraj.";
 
+/** Is this message asking for a report as a file ("send the SoFlo Suds report PDF", "pull the 407 report")? Not "build/approve/what does it say". */
+export function wantsReportPdf(text) {
+  const t = String(text ?? "").toLowerCase();
+  if (!/\b(report|pdf)s?\b/.test(t)) return false;
+  if (/\b(build|rebuild|approve|make|create|fix|edit|change|redo|update)\b/.test(t)) return false;
+  return /\bpdf\b/.test(t) || /\b(send|pull|get|give|share|attach|download|drop|post|need|want|grab)\b/.test(t);
+}
+
 function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner" }) {
   const mc = monthContext(nowMs);
   return [
@@ -110,7 +118,7 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
       : `${asker.name} is a team member and CANNOT open RankLens: never give a RankLens link or tell them to "open RankLens" or "check the Reports screen". For a report, offer to send the PDF ("Want me to send the PDF?") or send it with report_pdf if they asked for the file. Say "ask ${ownerName}" for anything only the app can do.`,
     `You can READ RankLens data with your tools: clients, keywords and their latest positions (computer and phone), map grid results, monthly reports, costs, tracking health, setup status. Use them; do not guess which client is meant if it is unclear: ask, or call list_clients.`,
     `NEVER invent a number, a position, a date or a name. If a tool returns nothing, an error or an empty answer, say plainly that the data is not there (and, if the tool said why, why). Say how recent a figure is when you know it.`,
-    `You cannot change anything and you cannot spend money, run checks or scans, connect Google, approve or send a report, or delete anything. If someone asks you to DO or CHANGE something (add a keyword, build or send a report, run a scan, fix a problem, anything that is an action), do NOT do it and do not pretend to: call log_request with a one-line summary and then tell them it is logged for ${ownerName}. If they only ask a question, answer it from the data and do not log anything.`,
+    `You cannot change anything and you cannot spend money, run checks or scans, connect Google, approve or send a report, or delete anything. Sending a report's PDF into this Slack thread is NOT such an action: always use report_pdf for it, never log_request. If someone asks you to DO or CHANGE something (add a keyword, build or approve a report, send a report to a client, run a scan, fix a problem, anything that is an action), do NOT do it and do not pretend to: call log_request with a one-line summary and then tell them it is logged for ${ownerName}. If they only ask a question, answer it from the data and do not log anything.`,
     `Never print keys, tokens, passwords or login details; you have none. Costs and numbers in RankLens are internal: share them with the team, but never promise anything to a client.`,
   ].join("\n");
 }
@@ -218,7 +226,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
   /**
    * One OpenAI call, reserved first. Returns { ok: true, message } | { ok: false, capped: true } | { ok: false, error }.
    */
-  async function chat(messages) {
+  async function chat(messages, toolChoice = "auto") {
     const m = model();
     const p = priceOf(m);
     const defs = tools.definitions;
@@ -231,7 +239,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       res = await fetchImpl(OPENAI_URL, {
         method: "POST",
         headers: { authorization: `Bearer ${env.OPENAI_API_KEY}`, "content-type": "application/json" },
-        body: JSON.stringify({ model: m, messages, tools: defs, tool_choice: "auto", max_completion_tokens: MAX_OUT_TOKENS, temperature: 0.2 }),
+        body: JSON.stringify({ model: m, messages, tools: defs, tool_choice: toolChoice, max_completion_tokens: MAX_OUT_TOKENS, temperature: 0.2 }),
       });
     } catch (e) {
       return { ok: false, error: `OpenAI could not be reached (${e?.message ?? e})` };
@@ -249,7 +257,9 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     const logged = [];
     const exact = []; // replies a tool wants said as they are (a refusal, a missing permission): not left to the AI's wording
     for (let step = 0; step < MAX_STEPS; step++) {
-      const r = await chat(messages);
+      // "send / pull the <client> report (PDF)": the first step must be report_pdf, never log_request (the AI read "send" as an action).
+      const forced = step === 0 && wantsReportPdf(ctx.text) && tools.definitions.some((d) => d.function?.name === "report_pdf");
+      const r = await chat(messages, forced ? { type: "function", function: { name: "report_pdf" } } : "auto");
       if (r.capped) return { text: POLITE_CAP, logged };
       if (!r.ok) {
         state.lastError = r.error;
