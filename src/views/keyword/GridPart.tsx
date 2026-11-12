@@ -1,6 +1,7 @@
 // Map grid for this keyword: its latest scan (the grid picture, the four numbers, the change since the scan before, who owns the map), with
 // older scans to pick. Reads stored scans only: a new scan is bought on GMB → Map grid, which shows the price and asks twice.
 
+import { noResultsHold, noResultsPageText, noResultsRetryText } from "@/lib/grid/noResults";
 import * as React from "react";
 import type { Project } from "@/lib/db";
 import { PinMap } from "@/components/PinMap";
@@ -27,6 +28,8 @@ export function GridPart({ project, query, reads }: { project: Project; query: s
   const home = confirmedHome(project);
   const finished = React.useMemo(() => (reads.grid.data ?? []).filter((s) => s.status === "done" || s.status === "partial"), [reads.grid.data]);
   const running = (reads.grid.data ?? []).find((s) => s.status === "running");
+  // Google Maps lists no businesses for this keyword (the newest answer): a kept answer, said plainly instead of "not scanned yet".
+  const noRes = noResultsHold(reads.grid.data ?? [], Date.now());
   const [sel, setSel] = React.useState("");
   React.useEffect(() => setSel((cur) => (cur && finished.some((s) => s.id === cur) ? cur : (finished[0]?.id ?? ""))), [finished]);
   const detail = useGridScan(project.id, sel || null);
@@ -47,12 +50,13 @@ export function GridPart({ project, query, reads }: { project: Project; query: s
   const emptyLine = !home
     ? { text: "Confirm the shop's pin first: the grid is centered on it.", action: pin }
     : !finished.length
-      ? { text: running ? "A scan of this keyword is running." : "Not scanned yet: a scan costs a few cents and is started on GMB → Map grid.", action: open }
+      ? { text: running ? "A scan of this keyword is running." : noRes ? `${noResultsPageText(noRes.at)} ${noResultsRetryText(noRes.at)}` : "Not scanned yet: a scan costs a few cents and is started on GMB → Map grid.", action: open }
       : null;
   return (
     <Part id="grid" title="Map grid" description="Where the shop ranks on Google Maps from points around it, for this keyword." what="the stored map grid scans" reads={[reads.grid]} actions={open} empty={emptyLine}>
       {home && finished.length > 0 && (
         <>
+          {noRes && !running && <Note tone="info">{noResultsPageText(noRes.at)} {noResultsRetryText(noRes.at)} The scan below is the last one that did find businesses.</Note>}
           <div className="flex flex-wrap items-end gap-3">
             <Field label="Scan">
               <Select value={sel} onChange={(e) => setSel(e.target.value)}>

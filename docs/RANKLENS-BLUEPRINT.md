@@ -1127,6 +1127,14 @@ Business Profile and Maps". The old **Demand** tab (which cities search for whic
   (a warning when the spend limit stopped it), the scan's cost line includes what the re-checks cost, the scan picker says
   "· 4 widened", and each widened dot says its zoom. Claude sees the same in `grid_results` (`askedAgainWider`, `widenedPoints`,
   and the running scan's `widening`).
+- **No businesses found on Maps here.** When Google Maps lists no businesses for a keyword (at 95% or more of the points: Fick's "tesla ppf near me",
+  81 of 81 empty), the scan is kept as a real result (status `no_results`), never counted as a failure and never retried forever:
+  the schedule, **Scan now** (it asks again anyway) aside, leaves that keyword alone for 90 days, then tries once more. You see it: a note
+  "No businesses found on Maps here: Google Maps lists no businesses for this search around the shop (checked 3 Nov) … Pick another keyword for the grid"
+  (the empty state when the keyword has no real scan), the same line under **All keywords**, "no businesses on Maps (3 Nov)" in the keyword picker, and on the
+  Keyword page. A point with no businesses in an otherwise normal scan is greyed ("–") and left out of the numbers. Setup readiness counts it as
+  answered (and says "Pick a grid keyword that shows on Maps" when every scheduled keyword is empty). Claude sees `noBusinessesOnMaps: true` (and its
+  day, why and retry day) in `grid_results` / `grid_competitors`; `grid_scan` skips such a keyword unless `force: true`. Setting the scan aside releases the keyword.
 - **Scan now · $X** then **Yes, scan for $X**. (paid: $0.0006 a point: ~$0.005 for 3 × 3, ~$0.015 for 5 × 5, ~$0.03 for 7 × 7, ~$0.05 for 9 × 9, ~$0.135 for 15 × 15 (225
   points); the line under the settings gives the points, the price a check and the price a scan; asks first)
 - A bigger grid while keywords are scanned on a schedule asks first: **Yes, use 9 × 9** with the new monthly cost.

@@ -90,7 +90,7 @@ const newest = (scans: readonly ProbeScan[], keyword: string, step: GridStep): P
   scans
     .filter((s) => !s.imported && rosterKey(s.keyword) === rosterKey(keyword) && same(normalizeGrid({ size: s.size as GridConfig["size"], spacingMiles: s.spacingMiles, zoom: s.zoom }), step))
     .sort((a, b) => b.startedAt - a.startedAt)
-    .find((s) => s.status === "done" || s.status === "partial" || s.status === "running");
+    .find((s) => s.status === "done" || s.status === "partial" || s.status === "running" || s.status === "no_results"); // no_results: Maps lists nothing for it, a known answer (a probe with no share, counted 0), never bought again
 
 /**
  * Where one service's sizing stands, from the scans stored for its probe keywords, and what to do next. Pure: it reads scans, it never scans.

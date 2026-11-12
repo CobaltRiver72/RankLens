@@ -34,6 +34,19 @@ const srv = await startThrowawayServer({
     store.createScan({ id: "gs_run", client: P.id, keyword: "ppf", center: HOME, size: 5, spacing: 1, zoom: 14, device: "desktop", startedAt: now - 90_000, cost: 0.015 });
     store.addGridPoints("gs_run", gridPoints(HOME, { size: 5, spacingMiles: 1, zoom: 14 }).slice(0, 3).map((p) => ({ ...p, rank: 2, top: ["9", "42"] })), [{ key: "42", title: "So Fresh Test Detailers", domain: "sofresh.invalid" }]);
     store.addGridTasks("gs_run", gridPoints(HOME, { size: 5, spacingMiles: 1, zoom: 14 }).slice(3).map((p) => ({ row: p.row, col: p.col, taskId: `T${p.row}${p.col}` })), now - 90_000); // 22 tasks still waiting; this server has no key to read them with
+    // Google Maps lists no businesses for "tesla ppf near me" (Fick's, 3 Nov): a scan stored `no_results` — kept, an answer, not an error.
+    const FIVE = { size: 5, spacingMiles: 1, zoom: 14 };
+    const empty = (id, keyword, at) => {
+      store.createScan({ id, client: P.id, keyword, center: HOME, size: 5, spacing: 1, zoom: 14, device: "desktop", startedAt: at, cost: 0.015 });
+      store.addGridPoints(id, gridPoints(HOME, FIVE).map((p) => ({ ...p, rank: null, top: [], suspect: "Google Maps listed no businesses for this point" })), []);
+      store.finishScan(id, { status: "no_results", finishedAt: at + 60_000, error: "Google Maps listed no businesses at 25 of 25 points." });
+    };
+    empty("gs_none", "tesla ppf near me", now - 2 * DAY);
+    // A keyword with a real scan, then a newer check that found nothing.
+    store.createScan({ id: "gs_then", client: P.id, keyword: "ppf coating", center: HOME, size: 5, spacing: 1, zoom: 14, device: "desktop", startedAt: now - 20 * DAY, cost: 0.015 });
+    store.addGridPoints("gs_then", gridPoints(HOME, FIVE).map((p) => ({ ...p, rank: 2, top: ["9", "42", "5", "70", "71"] })), [{ key: "42", title: "So Fresh Test Detailers", domain: "sofresh.invalid" }, { key: "9", title: "Rival Detailing", domain: "rival.invalid" }]);
+    store.finishScan("gs_then", { status: "done", finishedAt: now - 20 * DAY + 60_000 });
+    empty("gs_then_none", "ppf coating", now - 3 * DAY);
     store.close();
   },
 });
@@ -163,7 +176,7 @@ async function main() {
   const bareGo = await call("grid_scan", { keywords: ["auto detailing"], confirm: true });
   assert.equal(bareGo.dryRun, true, "confirm: true without the token only answers with the quote");
   await call("grid_scan", { keywords: ["auto detailing"], confirm: true, confirmToken: askOne.confirmToken }, { expectError: true }); // no DataForSEO key on this server
-  assert.equal((await srv.app("GET", `/api/market/grid/scans?client=${P.id}`)).body.scans.filter((x) => !x.imported).length, 3, "no scan record for one that never started (the three are the two finished scans and the running one seeded above)");
+  assert.equal((await srv.app("GET", `/api/market/grid/scans?client=${P.id}`)).body.scans.filter((x) => !x.imported).length, 6, "no scan record for one that never started (the six are the two finished scans, the running one, a scan with a later empty check and two empty ones, seeded above)");
   log("  ok: grid_scan — the cost first; with no key on the server it refuses and nothing is recorded");
 
   // The weekly switch: OFF; cost shown; confirm to switch on; off needs none.
@@ -203,6 +216,46 @@ async function main() {
   assert.deepEqual((await vaultProject()).mapGrid.scheduled, [], "off takes it off, no confirm");
   log("  ok: set_grid_schedule — a cadence per keyword: every 2 weeks asks first, monthly and off save at once, weekly holds only the weekly ones");
 
+  // Google Maps lists no businesses for a keyword: an answer with a clear flag (added fields only), never an error and never "not scanned yet".
+  const nobiz = await call("grid_results", { keyword: "tesla ppf near me" });
+  assert.equal(nobiz.found, false, "the field LinkMap reads keeps its shape");
+  assert.equal(nobiz.noBusinessesOnMaps, true);
+  assert.equal(nobiz.noBusinessesOnMapsDetail.notAFailure, true);
+  assert.equal(nobiz.noBusinessesOnMapsDetail.scanId, "gs_none");
+  assert.equal(nobiz.noBusinessesOnMapsDetail.retryDue, false);
+  assert.match(nobiz.noBusinessesOnMapsDetail.text, /^No businesses found on Maps here: no Maps results for "tesla ppf near me" since .*do not re-scan/);
+  assert.match(nobiz.note, /No businesses found on Maps here/);
+  assert.doesNotMatch(nobiz.note, /No map grid scan for this keyword yet/, "not told to scan it again");
+  assert.equal(nobiz.history[0].status, "no_results", "the scan is in the history, as itself");
+  const nobizComp = await call("grid_competitors", { keyword: "tesla ppf near me" });
+  assert.equal(nobizComp.found, false);
+  assert.equal(nobizComp.noBusinessesOnMaps, true);
+  assert.match(nobizComp.note, /There are no competitors to list/);
+  // A real scan with a newer empty check: the numbers are the real scan's, and the newest check says so.
+  const then = await call("grid_results", { keyword: "ppf coating" });
+  assert.equal(then.status, "done");
+  assert.equal(then.you.pointsCounted, 25);
+  assert.equal(then.newestCheckNoBusinessesOnMaps.scanId, "gs_then_none");
+  assert.match(then.noBusinessesOnMapsNote, /the last scan that did find some/);
+  assert.equal(then.noBusinessesOnMaps, undefined, "the top-level flag is only for a keyword with no real scan");
+  const thenOld = await call("grid_results", { keyword: "ppf coating", date: new Date(now - 10 * DAY).toISOString().slice(0, 10) });
+  assert.equal(thenOld.newestCheckNoBusinessesOnMaps, undefined, "asked for a day before the empty check: it is not mentioned");
+  // grid_scan prices it, says it will be skipped, and never starts it silently.
+  const plan = await call("grid_scan", { keywords: ["tesla ppf near me"], size: 5 });
+  assert.equal(plan.dryRun, true);
+  assert.deepEqual(plan.noBusinessesOnMaps, ["tesla ppf near me"]);
+  assert.match(plan.noResultsNote, /not scanned again/);
+  const forcePlan = await call("grid_scan", { keywords: ["tesla ppf near me"], size: 5, force: true });
+  assert.equal(forcePlan.dryRun, true);
+  assert.match(forcePlan.noResultsNote, /Scanned anyway/);
+  // The app's own reads: the keyword list and the scan row say it too.
+  const kwl = await srv.app("GET", `/api/market/grid/keywords?client=${P.id}`);
+  assert.match(kwl.body.keywords.find((k) => k.keyword === "tesla ppf near me").noResults.text, /No businesses found on Maps here/);
+  const nobizScans = await srv.app("GET", `/api/market/grid/scans?client=${P.id}&keyword=tesla%20ppf%20near%20me`);
+  assert.equal(nobizScans.body.scans[0].status, "no_results");
+  assert.equal(nobizScans.body.scans[0].noResults, true);
+  log("  ok: no businesses on Maps: grid_results / grid_competitors say noBusinessesOnMaps: true with the day, why and the retry day (found: false and every old field unchanged); a real scan with a newer empty check says so; grid_scan skips it unless force");
+
   // LinkMap's read route.
   const T = (await srv.app("POST", "/api/settings/integration-tokens", { name: "LinkMap", scopes: ["read"] })).body.token;
   const v1 = await srv.v1(T, "GET", `/api/v1/clients/${P.id}/grid?keyword=auto%20detailing`);
@@ -216,6 +269,11 @@ async function main() {
   assert.ok(!("top" in newest.points[0]), "points carry the client's rank only");
   assert.ok(newest.leaders.some((l) => l.name === "Garage Guy") && newest.leaders[0].name === "So Fresh Test Detailers");
   assert.equal((await srv.v1(T, "GET", `/api/v1/clients/${P.id}/grid`)).body.items[0].points, undefined, "points only when a keyword is asked for");
+  const v1Empty = await srv.v1(T, "GET", `/api/v1/clients/${P.id}/grid?keyword=tesla%20ppf%20near%20me`);
+  assert.equal(v1Empty.body.items[0].status, "no_results");
+  assert.equal(v1Empty.body.items[0].noResults, true, "an added flag: the scan is an answer, not a failure");
+  assert.match(v1Empty.body.items[0].noResultsText, /No businesses found on Maps here/);
+  assert.equal(v1Empty.body.items[0].metrics.points, 0);
   assert.equal((await srv.v1(null, "GET", `/api/v1/clients/${P.id}/grid`)).status, 401);
   log("  ok: /api/v1/clients/:id/grid — scans with their numbers and change; points and leaders for one keyword; token required");
 }

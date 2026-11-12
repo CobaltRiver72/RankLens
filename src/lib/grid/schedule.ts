@@ -13,6 +13,7 @@
 
 import { rosterKey } from "../rank/types.ts";
 import { normalizeGrid, savedGrid, scanCost, spacingLabel, type GridConfig } from "./geometry.ts";
+import { NO_RESULTS_RETRY_DAYS, NO_RESULTS_STATUS } from "./noResults.ts";
 
 export type GridCadence = "weekly" | "biweekly" | "monthly";
 export const GRID_CADENCES: readonly GridCadence[] = ["weekly", "biweekly", "monthly"];
@@ -81,16 +82,21 @@ export const GRID_MAX_FAILS_IN_A_ROW = 2;
 /**
  * Is a keyword's scheduled scan due, every `everyDays` days? Reads its newest scans (newest first): nothing while one is running; not
  * within `everyDays` of the last one that worked; after a failure, not for a day; and not at all after two failures in a row (it would
- * be buying the same broken scan again).
+ * be buying the same broken scan again). A keyword whose newest answer is `no_results` (Google Maps lists no businesses for it) is not
+ * scanned again for 90 days, then once more (noResults.ts): that is an answer, not a failure, and it is never counted as one.
  */
 export function gridScanDue(
-  scans: readonly { status: string; startedAt: number }[],
+  scans: readonly { status: string; startedAt: number; setAside?: unknown }[],
   now: number,
   everyDays = 7,
-): { due: boolean; why?: "running" | "failed" | "backoff" | "fresh"; stopped?: true } {
+): { due: boolean; why?: "running" | "failed" | "backoff" | "fresh" | "no_results"; stopped?: true } {
   if (scans.some((s) => s.status === "running")) return { due: false, why: "running" };
-  const ok = scans.find((s) => s.status === "done" || s.status === "partial");
-  const failsSince = scans.filter((s) => s.status === "failed" && (!ok || s.startedAt > ok.startedAt));
+  // A no_results scan the owner set aside no longer holds the keyword back.
+  const answered = scans.find((s) => s.status === "done" || s.status === "partial" || (s.status === NO_RESULTS_STATUS && !s.setAside));
+  if (answered?.status === NO_RESULTS_STATUS && now - answered.startedAt < NO_RESULTS_RETRY_DAYS * DAY) return { due: false, why: "no_results" };
+  // After 90 days the retry is one more scan like any other: failures are counted since the last answer (a good scan, or the expired no_results one).
+  const ok = answered?.status === NO_RESULTS_STATUS ? undefined : answered;
+  const failsSince = scans.filter((s) => s.status === "failed" && (!answered || s.startedAt > answered.startedAt));
   if (failsSince.length >= GRID_MAX_FAILS_IN_A_ROW) return { due: false, why: "failed", stopped: true };
   if (failsSince.length && now - failsSince[0].startedAt < GRID_FAIL_WAIT_MS) return { due: false, why: "backoff" };
   if (ok && now - ok.startedAt < everyDays * DAY - SLACK_MS) return { due: false, why: "fresh" };

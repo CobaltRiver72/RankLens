@@ -8,6 +8,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { MapPin } from "lucide-react";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { PhoneCards } from "@/components/ui/phone-cards";
+import { Note } from "@/components/ui/note";
 import { Section } from "@/components/ui/section";
 import { TableFrame } from "@/components/ui/table-frame";
 import type { GridOverviewRow } from "@/lib/grid/client";
@@ -51,7 +52,7 @@ function Mark({ gain, unit }: { gain: number | null | undefined; unit: "rank" | 
 }
 
 /** The overview of every keyword. `selected` is the keyword on the map; `onPick` loads another. */
-export function GridOverview({ rows, loading, error, selected, onPick }: { rows: readonly GridOverviewRow[] | null; loading: boolean; error?: string; selected: string; onPick: (keyword: string) => void }) {
+export function GridOverview({ rows, loading, error, selected, onPick, noResults = [] }: { rows: readonly GridOverviewRow[] | null; loading: boolean; error?: string; selected: string; onPick: (keyword: string) => void; noResults?: readonly { keyword: string; text: string; at: number; until: number; retryDue: boolean }[] }) {
   const wide = useMediaQuery(TABLE_MEDIA);
   const order = React.useRef<GridOverviewRow[]>([]);
   const data = React.useMemo(() => [...(rows ?? [])], [rows]);
@@ -205,6 +206,16 @@ export function GridOverview({ rows, loading, error, selected, onPick }: { rows:
               openLabel="Show its map"
             />
           )}
+        </div>
+      )}
+      {/* A keyword Google Maps lists no businesses for: a real, kept answer, said in plain words (it has no row: there is no rank to show). */}
+      {noResults.length > 0 && (
+        <div className="mt-3 space-y-2">
+          {noResults.map((n) => (
+            <Note key={n.keyword} tone="info">
+              <span className="font-medium">“{n.keyword}”</span>: {n.text} {n.retryDue ? "The schedule tries it again on its next pass." : `The schedule tries it again after ${fmtDate(n.until)}.`}
+            </Note>
+          ))}
         </div>
       )}
     </Section>

@@ -49,6 +49,7 @@ import { coverageOf, pageDetail, pagesReport } from "./gscPages.mjs";
 import { foldKey } from "../src/lib/gsc/pageWindows.ts";
 import { web2Kind } from "../src/lib/backlinks/web2Hosts.ts";
 import { pageOf } from "./v1Paging.mjs";
+import { noResultsPageText } from "../src/lib/grid/noResults.ts";
 
 const SCHEMA_VERSION = 1;
 const TEXT_CAP = 200 * 1024;
@@ -607,7 +608,7 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
       const before = all.find((x) => x.keyword === sc.keyword && x.startedAt < sc.startedAt && done(x) && gridFamily(x.source) === gridFamily(sc.source) && x.size === sc.size && x.spacingMiles === sc.spacingMiles && (x.zoom ?? 0) === (sc.zoom ?? 0) && x.device === sc.device && Math.abs(x.center.lat - sc.center.lat) < 1e-5 && Math.abs(x.center.lng - sc.center.lng) < 1e-5);
       const bm = before && m ? clientMetrics(store.scanPoints(before.id).points) : null;
       const d = m && bm ? deltaOf(bm, m) : null;
-      return { id: sc.id, keyword: sc.keyword, startedAt: iso(sc.startedAt), finishedAt: iso(sc.finishedAt), status: sc.status, ...(sc.progress ? { progress: { pointsAnswered: sc.progress.answered, pointsFailed: sc.progress.failed, pointsInGrid: sc.progress.total, elapsedSeconds: Math.round(sc.progress.elapsedMs / 1000) } } : {}), size: sc.size, spacingMiles: sc.spacingMiles, zoom: sc.zoom, costUsd: sc.costUsd, ...(sc.imported ? { source: sc.source, label: importLabel(sc), ...(sc.printedAverageRank != null ? { printedAverageRank: sc.printedAverageRank } : {}) } : {}), metrics: m, ...(d ? { change: { shareTop3: d.shareTop3, avgTotalRank: d.avgTotalRank } } : {}) };
+      return { id: sc.id, keyword: sc.keyword, startedAt: iso(sc.startedAt), finishedAt: iso(sc.finishedAt), status: sc.status, ...(sc.progress ? { progress: { pointsAnswered: sc.progress.answered, pointsFailed: sc.progress.failed, pointsInGrid: sc.progress.total, elapsedSeconds: Math.round(sc.progress.elapsedMs / 1000) } } : {}), size: sc.size, spacingMiles: sc.spacingMiles, zoom: sc.zoom, costUsd: sc.costUsd, ...(sc.imported ? { source: sc.source, label: importLabel(sc), ...(sc.printedAverageRank != null ? { printedAverageRank: sc.printedAverageRank } : {}) } : {}), metrics: m, ...(sc.noResults ? { noResults: true, noResultsText: noResultsPageText(sc.startedAt) } : {}), ...(d ? { change: { shareTop3: d.shareTop3, avgTotalRank: d.avgTotalRank } } : {}) };
     });
     // With a keyword, the newest finished scan also carries its points and who owns the map.
     const newest = keyword ? all.find(done) : null;

@@ -15,6 +15,9 @@
 //   - A thin point (Google listed fewer than 5 businesses: too zoomed in for the area) is asked again, once, a step wider (zoom − 1, then
 //     − 2, never wider than 10), each re-check reserved through the spend guard ($0.0006 a point). The first answer with enough
 //     businesses is kept, marked with the zoom it used; still thin at the widest, it stays left out ("few businesses here").
+//   - "Google Maps lists no businesses here" is an answer, not a failure (src/lib/grid/noResults.ts): a scan where nearly every point listed none is
+//     stored `no_results` (kept like any scan, never counted as a failure). The schedule, the app and Claude leave a `no_results` keyword alone
+//     for 90 days (gridScanDue, noResultsHold); only `force` scans it sooner.
 // ---------------------------------------------------------------------------
 
 import crypto from "node:crypto";
@@ -29,6 +32,7 @@ import { rosterKey } from "../src/lib/rank/types.ts";
 import { GRID_CADENCE_DAYS, gridCadenceOf, gridScanDue, gridSchedule, keywordGridOf } from "../src/lib/grid/schedule.ts";
 import { runScope } from "./dfsClient.mjs";
 import { clientCid } from "../src/lib/client/listingId.ts";
+import { NO_BUSINESSES_REASON, NO_RESULTS_STATUS, isNoResultsGrid, noResultsHold, noResultsReason } from "../src/lib/grid/noResults.ts";
 
 const DAY = 86_400_000;
 const BATCH = 100;
@@ -145,7 +149,7 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
     } else if (!(r.items ?? []).some((it) => it.type === "maps")) {
       // An answer with no Maps businesses at all is not "the client isn't ranking here": it read that way on the map and in the change
       // since the last scan. Kept, marked, and counted as a point with no usable answer.
-      point = { ...p, rank: null, top: [], suspect: "Google Maps listed no businesses for this point" };
+      point = { ...p, rank: null, top: [], suspect: NO_BUSINESSES_REASON };
     } else {
       const items = (r.items ?? []).filter((it) => it.type === "maps" && it.rankGroup != null && it.rankGroup <= GRID_DEPTH).sort((a, b) => a.rankGroup - b.rankGroup);
       // top[rank - 1] is the business at that rank, so a rank read from this list is the rank Google gave (a gap or a duplicate
@@ -248,9 +252,16 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
     note({ state: "done", still: left.length });
   }
 
-  /** Close a scan from what is stored: every point saved, none, or some failed. */
+  /** Close a scan from what is stored: every point saved, none, or some failed. Maps listing nothing at nearly every point is an answer (no_results), not a failure. */
   function closeScan(scan) {
     const pr = store.scanProgress(scan);
+    const { points } = store.scanPoints(scan.id);
+    if (isNoResultsGrid(points, pr.total)) {
+      const empty = points.filter((p) => p.suspect === NO_BUSINESSES_REASON).length;
+      store.finishScan(scan.id, { status: NO_RESULTS_STATUS, finishedAt: now(), error: noResultsReason(empty, pr.total) });
+      log.info?.(`[grid] ${scan.id}: Google Maps listed no businesses at ${empty} of ${pr.total} points for "${scan.keyword ?? ""}": stored as no_results, not asked again for 90 days`);
+      return;
+    }
     const ok = pr.answered - pr.failed;
     const missing = pr.total - pr.answered;
     store.finishScan(scan.id, { status: ok === 0 ? "failed" : pr.failed || missing ? "partial" : "done", finishedAt: now(), error: pr.failed || missing ? `${pr.failed + missing} of ${pr.total} points had no usable answer` : null });
@@ -407,25 +418,32 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
    * Start scans (one per keyword), each reserved through the spend guard first. Returns at once: the scans run in the
    * background and are read back with `store.scansOf` / `scanSummary`. `source`: "manual" | "schedule" | "claude".
    */
-  async function start(project, keywords, overrides = {}, { source = "manual", device = "desktop" } = {}) {
+  async function start(project, keywords, overrides = {}, { source = "manual", device = "desktop", force = false } = {}) {
     const pl = plan(project, keywords, overrides);
     if (!pl.ok) return pl;
     if (maps.available?.() === false) return { ok: false, code: "no-key", reason: "No DataForSEO key on this server.", cfg: pl.cfg, keywords: pl.keywords, cost: pl.cost };
     const started = [];
+    const skipped = [];
     let spent = 0;
     for (const keyword of pl.keywords) {
       const key = `${project.id}|${rosterKey(keyword)}`;
       // Already scanning it: here, or a scan a restart left running that has not been picked up yet.
       if (busy.has(key) || store.recentScans(project.id, keyword).some((x) => x.status === "running")) continue;
+      // Google Maps lists no businesses for this keyword (stored in the last 90 days): buying it again gives the same nothing. Only `force` goes on.
+      const hold = noResultsHold(store.recentScans(project.id, keyword), now());
+      if (hold && !hold.expired && !force) {
+        skipped.push({ keyword, code: "no-results", at: hold.at, until: hold.until });
+        continue;
+      }
       busy.add(key); // before the reserve: two starts at once must not both pass
       const verdict = await spend.reserve({ dataforseoUsd: pl.cost.perKeywordUsd });
       if (!verdict.ok) {
         busy.delete(key);
-        return { ok: started.length > 0, code: "spend-ceiling", reason: verdict.reason || "the daily DataForSEO spend ceiling", started, costUsd: +spent.toFixed(6), cfg: pl.cfg, cost: pl.cost };
+        return { ok: started.length > 0, code: "spend-ceiling", reason: verdict.reason || "the daily DataForSEO spend ceiling", started, ...(skipped.length ? { skipped } : {}), costUsd: +spent.toFixed(6), cfg: pl.cfg, cost: pl.cost };
       }
       spent += pl.cost.perKeywordUsd;
       const startedAt = now();
-      const scan = { id: `gs_${startedAt.toString(36)}_${crypto.randomBytes(4).toString("hex")}`, center: pl.home, size: pl.cfg.size, startedAt, finishedAt: null };
+      const scan = { id: `gs_${startedAt.toString(36)}_${crypto.randomBytes(4).toString("hex")}`, keyword, center: pl.home, size: pl.cfg.size, startedAt, finishedAt: null };
       store.createScan({ id: scan.id, client: project.id, keyword, center: pl.home, size: pl.cfg.size, spacing: pl.cfg.spacingMiles, zoom: pl.cfg.zoom, device, startedAt, cost: pl.cost.perKeywordUsd, source });
       // Its own run for the spend ledger: a scan outlives the pass (or the click) that started it, so its balance is read before and after it alone.
       const asked = source === "schedule" ? "schedule" : source === "claude" ? "claude-mcp" : "person";
@@ -446,7 +464,7 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
       inflight.set(scan.id, p);
       started.push({ id: scan.id, keyword });
     }
-    return { ok: true, started, costUsd: +spent.toFixed(6), cfg: pl.cfg, cost: pl.cost };
+    return { ok: true, started, ...(skipped.length ? { skipped } : {}), costUsd: +spent.toFixed(6), cfg: pl.cfg, cost: pl.cost };
   }
 
   return {
@@ -485,6 +503,7 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
           if (out.scans >= SCANS_PER_PASS || out.stopped) break;
           const d = gridScanDue(store.recentScans(p.id, kw), now(), GRID_CADENCE_DAYS[cadence]);
           if (d.stopped) (out.gaveUp ??= []).push(kw);
+          if (d.why === "no_results") (out.noResults ??= []).push(kw);
           if (!d.due) continue;
           // One device per scan: a keyword on "both" (computer and phone) scans on the computer, as before.
           const device = (tables.trackedKeyword || []).find((k) => k.projectId === p.id && rosterKey(k.query) === rosterKey(kw))?.device === "mobile" ? "mobile" : "desktop";
@@ -498,7 +517,7 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
           if (r.code === "spend-ceiling" || r.code === "no-key") out.stopped = r.reason;
         }
       }
-      if (out.scans || out.stopped || out.gaveUp) run.grid = out;
+      if (out.scans || out.stopped || out.gaveUp || out.noResults) run.grid = out;
       if (out.costUsd) run.costUsd = +((run.costUsd ?? 0) + out.costUsd).toFixed(6);
     },
     deltaOf,

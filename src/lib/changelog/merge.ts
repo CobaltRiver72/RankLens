@@ -660,7 +660,7 @@ export function entriesFromScans(scans: readonly ScanIn[]): ChangeEntry[] {
       kind: "checks" as const,
       who: s.imported ? ("you" as const) : whoOfSource(s.source),
       title: `${s.imported ? "Imported map grid scan" : "Map grid scan"}: ${s.keyword}`,
-      detail: `${failed ? `Failed${s.error ? `: ${s.error}` : ""}` : `${size}, ${s.status}${share}`}${s.setAside ? " (set aside: kept, left out of the numbers)" : ""}`,
+      detail: `${failed ? `Failed${s.error ? `: ${s.error}` : ""}` : s.status === "no_results" ? `No businesses found on Maps here${s.error ? `: ${s.error}` : ""} (kept as an answer, not a failure)` : `${size}, ${s.status}${share}`}${s.setAside ? " (set aside: kept, left out of the numbers)" : ""}`,
       ...(s.costUsd ? { cost: { usd: s.costUsd } } : {}),
       subject: { kind: "keyword" as const, value: s.keyword },
       source: "market-scan",

@@ -304,4 +304,27 @@ console.log(`  ✓ ${BREAKS.length} broken setups each name the right item as mi
   console.log("  ✓ an empty client misses 12 required items; City keywords are not needed and Google Analytics does not block");
 }
 
+// --- 4. Google Maps lists no businesses for a grid keyword: an answer, not a wait (src/lib/grid/noResults.ts) -----------------------------------
+{
+  const T = Date.parse("2026-10-20T12:00:00Z");
+  // The ONE scheduled keyword has no businesses on Maps: nothing will ever arrive by waiting, so a person is told to pick another keyword.
+  const only = await statusOf(world({ scans: [{ keyword: "ceramic coating alpharetta", scans: 0, lastImportedAt: null, lastNoResultsAt: T }] }));
+  assert.equal(by(only, "grid").status, "missing");
+  assert.match(by(only, "grid").detail, /^Pick a grid keyword that shows on Maps: Google Maps lists no businesses for "ceramic coating alpharetta" \(checked 20 Oct\)/);
+  assert.equal(only.ready, false);
+  // One of two scheduled keywords has no businesses, the other is scanned: done, with the answer said (no "still waiting" for it).
+  const two = world({ scans: [{ keyword: "ceramic coating alpharetta", scans: 0, lastImportedAt: null, lastNoResultsAt: T }, { keyword: "window tint alpharetta", scans: 1, lastImportedAt: null }] });
+  two.project.mapGrid = { scheduled: [{ keyword: "ceramic coating alpharetta", cadence: "weekly" }, { keyword: "window tint alpharetta", cadence: "weekly" }] };
+  const mixed = await statusOf(two);
+  assert.equal(by(mixed, "grid").status, "done", by(mixed, "grid").detail);
+  assert.match(by(mixed, "grid").detail, /No Maps results for "ceramic coating alpharetta" \(checked 20 Oct\); not scanned again for 90 days\./);
+  // One with no businesses, the other not scanned yet: still waiting, but only for the other one.
+  const wait = world({ scans: [{ keyword: "ceramic coating alpharetta", scans: 0, lastImportedAt: null, lastNoResultsAt: T }] });
+  wait.project.mapGrid = { scheduled: [{ keyword: "ceramic coating alpharetta", cadence: "weekly" }, { keyword: "window tint alpharetta", cadence: "weekly" }] };
+  const w2 = await statusOf(wait);
+  assert.equal(by(w2, "grid").status, "waiting_first_data");
+  assert.match(by(w2, "grid").detail, /0 of 2 scheduled keywords have a scan \(1 with no Maps results\); window tint alpharetta still waiting/);
+  console.log("  ✓ grid: every scheduled keyword empty on Maps = pick another keyword (not a wait); some empty = answered, said in words; the rest still wait");
+}
+
 console.log("onboarding readiness checks passed");

@@ -112,6 +112,8 @@ import { ownKeyOf } from "../src/lib/grid/compare.ts";
 import { createRecommend } from "./marketRecommend.mjs";
 import { pickService } from "../src/lib/market/recommend.ts";
 import { gridConfigOut, hasOwnGrid, keywordGridOf } from "../src/lib/grid/schedule.ts";
+import { noResultsClaudeText, noResultsHold, noResultsPageText } from "../src/lib/grid/noResults.ts";
+import { rosterKey } from "../src/lib/rank/types.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
 import { importSummary, placeImportedPoints, validateGridImport } from "../src/lib/grid/import.ts";
 import { createTrackingHealthApi } from "./trackingHealthApi.mjs";
@@ -549,12 +551,17 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           // Without confirm=1: the cost only. Nothing is posted and nothing is spent.
           // The price is the whole plan's (every keyword, every grid group); the size, spacing and zoom asked for are part of what the token is for.
           const gate = { route: "POST /api/market/grid/scan", params: { client, keywords: [...keywords].sort(), size: overrides.size ?? null, spacing: overrides.spacingMiles ?? null, zoom: overrides.zoom ?? null }, priceUsd: pl.cost.usd, summary: `${keywords.length} keyword(s), ${pl.cost.checks} map check(s)` };
-          if (q("confirm") !== "1") return sendJson(res, 200, quoted(req, { ok: true, dryRun: true, ...pl }, gate)), true;
+          // Keywords Google Maps lists no businesses for (stored `no_results`, in the last 90 days): not scanned again unless force=1. A keyword with no good scan
+                    const force = q("force") === "1";
+          const holds = keywords.map((kw) => ({ kw, h: noResultsHold(store.recentScans(client, kw), now()) })).filter((x) => x.h && !x.h.expired).map((x) => ({ keyword: x.kw, at: x.h.at, until: x.h.until, text: noResultsClaudeText(x.kw, x.h.at) }));
+          const noResultsOut = holds.length ? { noResults: holds, noResultsNote: force ? "Scanned anyway: force was passed." : "Google Maps lists no businesses for these keywords (stored in the last 90 days): they are not scanned again. Pick another grid keyword, or pass force: true to scan one anyway.", wouldSkip: force ? [] : holds.map((h) => h.keyword) } : {};
+          if (q("confirm") !== "1") return sendJson(res, 200, quoted(req, { ok: true, dryRun: true, ...pl, ...noResultsOut }, gate)), true;
+          if (!force && holds.length && holds.length === keywords.length) return sendJson(res, 409, { ok: false, code: "no-results", message: `${holds.map((h) => h.text).join("; ")}. Nothing was started.`, noResults: holds }), true;
           if (held(req, res, gate)) return true;
           const device =q("device") === "mobile" ? "mobile" : "desktop";
-          const r = { ok: true, started: [], costUsd: 0 };
+          const r = { ok: true, started: [], costUsd: 0, ...(holds.length && !force ? { skipped: holds } : {}) };
           for (const g of gridGroups()) {
-            const one = await grid.start(project, g.kws, g.o, { source: q("source") === "claude" ? "claude" : "manual", device });
+            const one = await grid.start(project, g.kws, g.o, { source: q("source") === "claude" ? "claude" : "manual", device, force });
             r.started.push(...(one.started ?? []));
             r.costUsd = +(r.costUsd + (one.costUsd ?? 0)).toFixed(6);
             r.cfg ??= one.cfg;
@@ -589,7 +596,10 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           // A scheduled keyword whose scans gave up (two failed in a row) says so, with the last error: nothing else on screen did.
           const keywords = store.scanKeywords(client).map((k) => {
             const g = gaveUpOf(store, client, project, k.keyword, now());
-            return g ? { ...k, gaveUp: true, gaveUpError: g.error, gaveUpAt: g.at } : k;
+            const base = g ? { ...k, gaveUp: true, gaveUpError: g.error, gaveUpAt: g.at } : k;
+            // The newest answer is "Google Maps lists no businesses": said with its day, and the day the schedule tries again.
+            const h = noResultsHold(store.recentScans(client, k.keyword), now());
+            return h ? { ...base, noResults: { at: h.at, until: h.until, retryDue: h.expired, text: noResultsPageText(h.at), claudeText: noResultsClaudeText(k.keyword, h.at) } } : base;
           });
           return sendJson(res, 200, { ok: true, keywords }), true;
         }
@@ -606,8 +616,11 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         // same grid, a thumbnail of the grid's ranks, and who owns the map. Reads each keyword's newest two scans only.
         if (req.method === "GET" && p === "/api/market/grid/overview") {
           const rows = [];
+          const noResults = []; // keywords whose newest answer is "no businesses found on Maps": listed beside the table, with the day and the retry day
           for (const k of store.scanKeywords(client)) {
             const list = store.scansOf(client, { keyword: k.keyword, limit: 40 });
+            const h = noResultsHold(store.recentScans(client, k.keyword), now());
+            if (h) noResults.push({ keyword: k.keyword, at: h.at, until: h.until, retryDue: h.expired, text: noResultsPageText(h.at) });
             const sc = list.find((x) => x.status === "done" || x.status === "partial");
             if (!sc) continue;
             const { points, businesses } = store.scanPoints(sc.id);
@@ -643,7 +656,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
               owner,
             });
           }
-          return sendJson(res, 200, { ok: true, keywords: rows, setAsideCount: store.asideCount(client) }), true;
+          return sendJson(res, 200, { ok: true, keywords: rows, ...(noResults.length ? { noResults } : {}), setAsideCount: store.asideCount(client) }), true;
         }
         // Where the businesses of a RankLens scan are, for the map's "Show businesses": the 40 that did best on the grid, with its pin where one is known, its share of the top 3 and the points where it was #1.
         if (req.method === "GET" && p === "/api/market/grid/businesses") {

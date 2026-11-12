@@ -13,6 +13,7 @@ import { GRID_IMPORT_SOURCES, importLabel, isImportedSource, scanLabel } from ".
 import { GRID_CADENCE_LABEL, gridMonthlyCost, gridSchedule, hasOwnGrid, keywordGridOf, withClientGrid, withGridSchedule, withKeywordGrid } from "../../src/lib/grid/schedule.ts";
 import { rankIn, wideningText } from "../../src/lib/grid/metrics.ts";
 import { gaveUpText } from "../../src/lib/grid/keywordStatus.ts";
+import { NO_BUSINESSES_TEXT, NO_RESULTS_RETRY_DAYS, noResultsClaudeText, noResultsHold } from "../../src/lib/grid/noResults.ts";
 import { rosterKey } from "../../src/lib/rank/types.ts";
 import { clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
@@ -33,6 +34,21 @@ const INCLUDE_ASIDE = z.boolean().optional().describe("Also read scans that were
 const asideNote = (list, include) => (!include && list.setAsideCount > 0 ? { setAsideLeftOut: list.setAsideCount, setAsideNote: `${list.setAsideCount} scan${list.setAsideCount === 1 ? " was" : "s were"} set aside for this keyword and left out. Pass includeSetAside: true to read ${list.setAsideCount === 1 ? "it" : "them"}.` } : {});
 /** A scan that is set aside says so (and why) wherever it is listed. */
 const asideOf = (s) => (s.setAside ? { setAside: { at: iso(s.setAside.at), reason: s.setAside.reason ?? null, by: s.setAside.by } } : {});
+
+/**
+ * A keyword whose newest answer is "Google Maps lists no businesses here" (a scan stored `no_results`: kept, never a failure) says so with a clear flag
+ * wherever a scan is read: `noBusinessesOnMaps: true`, the day, why, and the day it may be scanned again. null when the newest answer is a real scan.
+ * `cut`: only scans on or before this time count (grid_results with a date). Added fields only: nothing that was there is renamed or removed.
+ */
+const noBusinessesOf = (scans, keyword, cut = Infinity) => {
+  const h = noResultsHold(scans.filter((s) => s.startedAt <= cut), Date.now());
+  if (!h) return null;
+  const sc = scans.find((s) => s.status === "no_results" && s.startedAt === h.at);
+  return {
+    noBusinessesOnMaps: true,
+    noBusinessesOnMapsDetail: { text: `${NO_BUSINESSES_TEXT}: ${noResultsClaudeText(keyword, h.at)}`, checkedAt: iso(h.at), scanId: sc?.id ?? null, why: sc?.error ?? null, scannedAgainAfter: iso(h.until), retryDue: h.expired, notAFailure: true, meaning: `Google Maps lists no businesses for this search around the shop. That is the answer (kept, ranks nothing, not an error): there are no ranks, no averages and no competitors to read for it. The schedule leaves it alone for ${NO_RESULTS_RETRY_DAYS} days; pick another grid keyword, or pass force: true to grid_scan to scan it anyway.` },
+  };
+};
 
 /** The ranks as text, north at the top: "1 2 . 3" ("." not found, "x" no usable answer). */
 const textMap = (points, size) => {
@@ -66,14 +82,17 @@ export function registerGridTools(server) {
         size: SIZE.optional().describe("Points per side: 3, 5, 7, 9, 11, 13 or 15. Default: the client's grid, else 7. A 15×15 is 225 checks, about $0.135 a keyword."),
         spacing: z.number().min(MIN_SPACING).max(MAX_SPACING).optional().describe("Miles between neighbouring points: 0.1, 0.25, 0.5, then 1 to 10. Default: the client's grid, else 1."),
         zoom: z.number().int().min(3).max(21).optional().describe("Maps zoom per point. Default 12 (at 14 Google lists only the few businesses in a small window, so ranks read wrong)."),
+        force: z.boolean().optional().describe("Scan a keyword even though Google Maps lists no businesses for it (its newest answer is stored: not scanned again for 90 days). Default false: such a keyword is skipped, because the same scan would find the same nothing."),
         confirm: z.boolean().optional().describe("Must be true to start the scans: they cost money."),
         confirmToken: CONFIRM_TOKEN,
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, keywords, size, spacing, zoom, confirm, confirmToken, dryRun }) => {
+    guarded(async ({ project, keywords, size, spacing, zoom, force, confirm, confirmToken, dryRun }) => {
       const p = await resolveProject(project);
-      const base = `grid/scan?client=${q(p)}&keywords=${encodeURIComponent(keywords.join("|"))}${opts({ size, spacing, zoom })}`;
+      const base = `grid/scan?client=${q(p)}&keywords=${encodeURIComponent(keywords.join("|"))}${opts({ size, spacing, zoom })}${force ? "&force=1" : ""}`;
+      // Keywords Google Maps lists no businesses for: said first, never scanned again silently (the server skips them unless force is passed).
+      const noResultsOut = (r) => (r.noResults?.length ? { noResults: r.noResults, noBusinessesOnMaps: r.noResults.map((x) => x.keyword), noResultsNote: r.noResultsNote } : {});
       const plan = await market(base, { method: "POST" });
       const asked = new Set(keywords.map((k) => rosterKey(k)));
       const gaveUp = (await gaveUpList(p)).filter((g) => asked.has(rosterKey(g.keyword)));
@@ -87,11 +106,12 @@ export function registerGridTools(server) {
           grid: plan.cfg,
           cost: plan.cost,
           ...tokenFields(plan),
+          ...noResultsOut(plan),
           ...gaveUpOut,
         });
       }
       const r = await market(`${base}&confirm=1&source=claude`, { method: "POST", headers: confirmHeaders(confirmToken) });
-      return json({ project: projectRef(p), dryRun: false, started: r.started, costUsd: r.costUsd, ...gaveUpOut, note: "The scans run in the background and take a few minutes. Read them with grid_results.", ...(r.code === "spend-ceiling" ? { stopped: r.reason } : {}) });
+      return json({ project: projectRef(p), dryRun: false, started: r.started, costUsd: r.costUsd, ...(r.skipped?.length ? { skipped: r.skipped, skippedNote: "Google Maps lists no businesses for these keywords (kept as an answer, not an error): they were not scanned. Pass force: true to scan one anyway." } : {}), ...gaveUpOut, note: "The scans run in the background and take a few minutes. Read them with grid_results.", ...(r.code === "spend-ceiling" ? { stopped: r.reason } : {}) });
     }),
   );
 
@@ -123,8 +143,9 @@ export function registerGridTools(server) {
         return { scanId: s.id, status: "running", pointsAnswered: pr.answered, pointsFailed: pr.failed, pointsInGrid: pr.total, percent: pr.total ? Math.round((pr.answered / pr.total) * 100) : 0, running: `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`, ...(s.widening ? { widening: { ...s.widening, text: wideningText(s.widening, s.zoom) } } : {}), text: `Scanning: ${pr.answered} of ${pr.total} points answered, running for ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}.${widen} Google Maps checks usually take 1-5 minutes and sometimes longer; a server restart does not lose them.` };
       };
       const sc = list.scans.find((s) => (s.status === "done" || s.status === "partial") && s.startedAt <= cut);
+      const nbNow = noBusinessesOf(list.scans, keyword, cut); // the newest answer (on or before the date) is "no businesses on Maps"
       if (!sc) {
-        return json({ project: projectRef(p), keyword, found: false, ...asideNote(all, includeSetAside), ...(running.length ? { scanning: running.map(progressOf), note: running.map((s) => progressOf(s).text).join(" ") } : { note: "No map grid scan for this keyword yet: grid_scan (about $0.029 for 7×7), after the user confirms the shop's pin." }), history: list.scans.map((s) => ({ id: s.id, status: s.status, startedAt: iso(s.startedAt), settings: scanLabel(s) })) });
+        return json({ project: projectRef(p), keyword, found: false, ...asideNote(all, includeSetAside), ...(running.length ? { scanning: running.map(progressOf), note: running.map((s) => progressOf(s).text).join(" ") } : nbNow ? { note: nbNow.noBusinessesOnMapsDetail.text } : { note: "No map grid scan for this keyword yet: grid_scan (about $0.029 for 7×7), after the user confirms the shop's pin." }), ...(nbNow ?? {}), history: list.scans.map((s) => ({ id: s.id, status: s.status, startedAt: iso(s.startedAt), settings: scanLabel(s) })) });
       }
       const d = await market(`grid/scan?client=${q(p)}&id=${sc.id}`);
       const m = d.metrics;
@@ -136,6 +157,7 @@ export function registerGridTools(server) {
         ...asideOf(sc),
         ...asideNote(all, includeSetAside),
         ...(running.length ? { newerScanRunning: running.map(progressOf) } : {}),
+        ...(nbNow ? { newestCheckNoBusinessesOnMaps: nbNow.noBusinessesOnMapsDetail, noBusinessesOnMapsNote: `The newest check of this keyword found no businesses on Maps (${nbNow.noBusinessesOnMapsDetail.checkedAt}); the numbers below are from the last scan that did find some.` } : {}),
         ...(sc.error ? { problem: sc.error } : {}),
         ...sourceOf(sc),
         ...(sc.imported ? { note: `Imported from ${importLabel(sc).split(" · ")[0]}: that tool's own grid (${sc.size}×${sc.size}, ${sc.spacingMiles} mi apart), read once, never paid for by RankLens. Do not compare it with a RankLens scan.`, printedAverageRank: sc.printedAverageRank ?? null } : {}),
@@ -173,7 +195,8 @@ export function registerGridTools(server) {
       const p = await resolveProject(project);
       const list = await market(`grid/scans?client=${q(p)}&keyword=${encodeURIComponent(rosterKey(keyword))}${includeSetAside ? "&includeSetAside=1" : ""}`);
       const sc = list.scans.find((s) => (s.status === "done" || s.status === "partial") && fromSource(s, source));
-      if (!sc) return json({ project: projectRef(p), keyword, found: false, ...asideNote(list, includeSetAside), note: "No finished map grid scan for this keyword: grid_scan first." });
+      const nbNow = noBusinessesOf(list.scans, keyword); // the newest answer is "no businesses on Maps": no competitors exist to list
+      if (!sc) return json({ project: projectRef(p), keyword, found: false, ...asideNote(list, includeSetAside), note: nbNow ? `${nbNow.noBusinessesOnMapsDetail.text}. There are no competitors to list.` : "No finished map grid scan for this keyword: grid_scan first.", ...(nbNow ?? {}) });
       const d = await market(`grid/scan?client=${q(p)}&id=${sc.id}`);
       if (sc.imported) {
         // The tool's own competitor table: what it printed per competitor (no per-point ranks, so no "where they beat you").
@@ -189,6 +212,7 @@ export function registerGridTools(server) {
         ...sourceOf(sc),
         ...asideOf(sc),
         ...asideNote(list, includeSetAside),
+        ...(nbNow ? { newestCheckNoBusinessesOnMaps: nbNow.noBusinessesOnMapsDetail } : {}),
         you: { shareOfTop3Percent: d.metrics.shareTop3, averageTotalRank: d.metrics.avgTotalRank, foundAtPercent: d.metrics.foundAt },
         competitors: d.leaders.slice(0, limit ?? 10).map((l) => {
           const better = used.filter((x) => {
