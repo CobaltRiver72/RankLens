@@ -36,7 +36,7 @@ export function createSlackApi({ store, bot, sendJson, log = console }) {
   return async function handle(req, res, url) {
     const p = url.pathname;
     if (!p.startsWith("/api/slack/") && !p.startsWith("/api/requests")) return false;
-    if (p === "/api/slack/events") return false; // the public endpoint, handled before sign-in
+    if (["/api/slack/events", "/api/slack/interactivity"].includes(p)) return false; // the public endpoint, handled before sign-in
     const q = (k) => url.searchParams.get(k) ?? undefined;
     try {
       if (!store) return sendJson(res, 503, { ok: false, code: "slack-unavailable", message: "The Slack store did not open on this server." }), true;

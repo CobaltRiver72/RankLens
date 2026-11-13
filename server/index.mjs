@@ -705,11 +705,11 @@ async function handleRequestInner(req, res) {
 
     // Slack's Events API (slackBot.mjs): public, because Slack cannot sign in. It is checked against the app's signing secret over the raw body and the
     // timestamp on EVERY request, or refused. A wide per-address limit keeps a flood from doing work; a wrong signature costs one HMAC.
-    if (pathname === "/api/slack/events") {
+    if (["/api/slack/events", "/api/slack/interactivity"].includes(pathname)) {
       if (!slackBot) return json(res, 503, { ok: false, code: "slack-starting" });
       const retryS = overLimit(`${ip}:slack`, 600, 60 * 1000);
       if (retryS) return rateLimited(res, retryS);
-      await slackBot.handle(req, res);
+      await (pathname.endsWith("/interactivity") ? slackBot.handleInteraction(req,res) : slackBot.handle(req,res));
       return;
     }
 
@@ -1379,9 +1379,8 @@ async function startSlack() {
   const { authedFetch } = await import("../mcp/vaultSource.mjs");
   const live = async () => (await kit.allProjects()).filter((p) => !p.trashedAt && !p.deletedAt);
   const { projectDomain } = await import("../src/lib/projectDomain.ts");
-  const {createSlackWorkflow} = await import("./slackWorkflow.mjs");
-  const {createSlackData} = await import("./slackData.mjs");
-  const {monthContext} = await import("./slackTools.mjs");
+  const {createSlackWorkflow,documentHtml} = await import("./slackWorkflow.mjs");
+  const {createSlackData,quoteSlackFresh} = await import("./slackData.mjs");
   const listClients = async () => (await live()).map(p => ({id:p.id,name:p.name,domain:projectDomain(p) ?? null}));
   const get = async path => {
     const r = await authedFetch(path);
@@ -1394,20 +1393,22 @@ async function startSlack() {
     return reportStore.get(client,month,{body:true});
   };
   let reads;
-  const readClient = createSlackData({get, reads:async()=>reads ??= await captureMcpReads(),readReport});
+  const readClient = createSlackData({get,readIssues:async id=>{const {readTables}=await import("../mcp/vaultWrite.mjs");return ((await readTables(["issue"])).tables.issue??[]).filter(i=>i.projectId===id);}, reads:async()=>reads ??= await captureMcpReads(),readReport});
   const workflow = createSlackWorkflow({store:slackStore,listClients,readClient,readReport,baseUrl:PUBLIC_BASE_URL,
+    quoteFresh:(id,text,data)=>quoteSlackFresh(get,id,text,data),
     buildReport: async (clientId,month) => {
       if (!reportsApi) throw new Error("Reports are starting up");
       return reportsApi.build({clientId,month});
     },
     makePdf: async md => {
       const {reportPdf} = await import("./reportPdf.mjs");
-      const esc = x => x.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-      const html = '<!doctype html><html><head><meta charset="utf-8"><style>@page{size:Letter;margin:18mm}body{font:11pt Arial;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}h1{font-size:18pt}p{margin:0 0 6pt;break-inside:avoid}</style></head><body>'+md.split('\n').map(line=>line.startsWith('# ') ? '<h1>'+esc(line.slice(2))+'</h1>' : '<p>'+esc(line)+'</p>').join('')+'</body></html>';
-      return reportPdf(html,{cli:process.platform !== 'darwin'});
+      return reportPdf(documentHtml(md),{cli:process.platform !== 'darwin'});
     }
   });
-  const tools = createSlackTools({handlers:async()=>reads ??= await captureMcpReads(),store:slackStore,workflow,baseUrl:PUBLIC_BASE_URL,listClients,readReport,
+  const {createSlackWork} = await import("./slackWork.mjs");
+  const {createInProcessVault} = await import("./placementMonitor.mjs");
+  const closeWork=createSlackWork({store:slackStore,vault:createInProcessVault(vault.handle,"slack-team-work")});
+  const tools = createSlackTools({closeWork,handlers:async()=>reads ??= await captureMcpReads(),store:slackStore,workflow,baseUrl:PUBLIC_BASE_URL,listClients,readReport,
     reportPdf:async(client,month)=>{
       if (!reportsApi) throw new Error("Reports are starting up");
       return reportsApi.pdfFor({client,month});
@@ -1415,7 +1416,19 @@ async function startSlack() {
   });
   const {createSlackScheduler} = await import("./slackScheduler.mjs");
   const scheduler = createSlackScheduler({store:slackStore,listClients,workflow,spend:companion.spend});
-  slackBot = createSlackBot({ scheduler, store: slackStore, spend: companion.spend, tools, workflow, sendJson: json, publicUrl: PUBLIC_BASE_URL });
+  const {createSlackCycle} = await import("./slackCycle.mjs");
+  const cycle = createSlackCycle({store:slackStore,readReport,
+    listReports:async month=>{
+      if (!reportsApi || !reportStore) throw new Error("Reports are starting up");
+      if(month)return reportsApi.list(month);
+      const names=new Map((await listClients()).map(c=>[c.id,c.name]));
+      return reportStore.months().flatMap(m=>reportStore.list(m).map(r=>({...r,name:names.get(r.client)}))).filter(r=>names.has(r.client));
+    },
+    buildReport:(clientId,month)=>reportsApi.build({clientId,month}),
+    reportPdf:(client,month)=>reportsApi.pdfFor({client,month}),
+    approveReport:(client,month,expectedBuiltAt)=>reportsApi.approveMonthly({client,month,expectedBuiltAt})
+  });
+  slackBot = createSlackBot({ cycle, scheduler, store: slackStore, spend: companion.spend, tools, workflow, sendJson: json, publicUrl: PUBLIC_BASE_URL });
   slackApi = createSlackApi({ store: slackStore, bot: slackBot, sendJson: json });
   slackBot.start();
   console.log("[ranklens] slack      bot ready (answers once the Slack and OpenAI keys are saved)");

@@ -1340,15 +1340,9 @@ export function createReportService({ store, vault, buildFor, available = null, 
       }
       if (req.method === "POST" && p === "/api/reports/approve") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
-        await requireEligible(await project(client),month);
         const b = await readJsonBody(req, 10_000);
-        // Approving locks the report for good: it takes an explicit confirm.
         if (b.confirm !== true) throw bad(409, "confirm-required", "Approving locks this report for good. Send confirm: true to approve it.");
-        await syncPublicationDraft(client,month);
-        const current=store.get(client,month,{body:true});
-        if(current?.report && decorate(current.report,client,month).readiness.state==="invalid")throw bad(422,"report-invalid","Resolve invalid report measurements before approval.");
-        const r = store.approve({ client, month, by: "owner", now: now() });
-        if (!r) throw bad(404, "not-found", "That report hasn't been built yet.");
+        const r = await approveMonthly({client,month});
         return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) }), true;
       }
       if (req.method === "POST" && p === "/api/reports/share") {
@@ -1420,7 +1414,22 @@ export function createReportService({ store, vault, buildFor, available = null, 
     }
   }
 
+  // Shared by the app and the signed, Kalraj-only Slack button. The AI has no reference to it.
+  async function approveMonthly({client,month,expectedBuiltAt}) {
+    await requireEligible(await project(client),month);
+    const before=store.get(client,month,{body:true});
+    if (!before) throw bad(404,"not-found","That report hasn't been built yet.");
+    if (expectedBuiltAt !== undefined && before.builtAt !== expectedBuiltAt) throw bad(409,"draft-changed","The draft changed. Review it again before approval.");
+    if (building.has(`${client}|${month}`)) throw bad(409,"draft-building","The draft is being updated. Review it after the update.");
+    await syncPublicationDraft(client,month);
+    const current=store.get(client,month,{body:true});
+    if(expectedBuiltAt !== undefined && (current.builtAt !== expectedBuiltAt || building.has(`${client}|${month}`)))throw bad(409,"draft-changed","The draft changed. Review it again before approval.");
+    if(current?.report && decorate(current.report,client,month).readiness.state==="invalid")throw bad(422,"report-invalid","Resolve invalid report measurements before approval.");
+    return store.approve({client,month,by:"owner",now:now()});
+  }
+
   return {
+    approveMonthly,
     build,
     fleetMigration,
     classificationMigration,

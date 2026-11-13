@@ -1,0 +1,69 @@
+import {randomUUID} from 'node:crypto';
+import {monthContext,monthName} from './slackTools.mjs';
+// No model can approve. A signed Slack action names an issued, version-bound button.
+export function createSlackCycle({store,listReports,readReport,buildReport,reportPdf,approveReport,now=Date.now}) {
+  let running;
+  if(store.setting("approvedHandoffSince")===null)store.setSetting("approvedHandoffSince",now());
+  async function tick(transport) {
+    if(running)return running;
+    running=once(transport).finally(()=>running=null);return running;
+  }
+  async function once({dm,uploadToUser,approvalButton}) {
+    const mc=monthContext(now());
+    const kalraj=store.team().find(m=>m.slackId===store.kalrajId());
+    const ali=store.team().find(m=>/^ali\b/i.test(m.name));
+    let since=store.setting('approvedHandoffSince');
+    if(since===null){since=String(now());store.setSetting('approvedHandoffSince',since);}
+    const activeKey=`monthly-active:${mc.lastMonth}`;
+    if(mc.today.endsWith('-01') && !store.hasDelivery(`monthly-summary:${mc.lastMonth}`))store.setSetting(activeKey,'1');
+    if(kalraj && store.setting(activeKey)==='1') {
+      const rows=await listReports(mc.lastMonth);
+      const drafts=[];let failed=0;
+      for(const r of rows.filter(r=>r.eligibility?.included!==false)){
+        try {
+          let current=await readReport(r.client,mc.lastMonth);
+          if(current?.status==='approved')continue;
+          const key=`monthly-built:${mc.lastMonth}:${r.client}`;
+          if(!store.hasDelivery(key)){
+            await buildReport(r.client,mc.lastMonth);
+            store.claimDelivery(key);
+          }
+          current=await readReport(r.client,mc.lastMonth);
+          if(current?.status==='draft')drafts.push({...r,builtAt:current.builtAt});
+        } catch {failed++;}
+      }
+      if(failed && store.claimDelivery(`monthly-failed:${mc.today}`))await dm(kalraj.slackId,`${failed} drafts could not be built for ${monthName(mc.lastMonth)}. I will retry the free build. Please check the report setup.`);
+      if(!failed && store.claimDelivery(`monthly-summary:${mc.lastMonth}`))await dm(kalraj.slackId,`${drafts.length} drafts ready for ${monthName(mc.lastMonth)}. Please review before you approve.`);
+      for(const r of drafts){
+        const key=`approval-button:${r.client}:${mc.lastMonth}:${r.builtAt}`;
+        if(store.hasDelivery(key))continue;
+        const nonce=randomUUID();
+        store.issueApproval(nonce,{client:r.client,month:mc.lastMonth,builtAt:r.builtAt});
+        if(store.claimDelivery(key))await approvalButton(kalraj.slackId,{nonce,client:r.client,name:r.name,month:mc.lastMonth,builtAt:r.builtAt});
+      }
+      if(!failed)store.setSetting(activeKey,'0');
+    }
+    if(ali){
+      for(const r of await listReports()){
+        if(r.status!=='approved' || !Number.isFinite(r.approvedAt) || r.approvedAt<Number(since))continue;
+        const key=`approved-handoff:${r.client}:${r.month}:${r.approvedAt}`;
+        if(store.hasDelivery(key))continue;
+        const made=await reportPdf(r.client,r.month);
+        if(made.stored?.status!=='approved')continue;
+        const name=`${r.name??made.stored.report?.client?.name??r.client}-${r.month}-approved.pdf`.replace(/[^a-zA-Z0-9.-]/g,'-');
+        if(store.claimDelivery(key))await uploadToUser(ali.slackId,{bytes:made.bytes,filename:name,title:name,comment:`${r.name??r.client}, ${monthName(r.month)} — approved by Kalraj.\nClient message draft: “Your ${monthName(r.month)} SEO report is ready. Please see the attached report. Let me know if you have any questions.”\nAli: please review and send it yourself.`});
+      }
+    }
+  }
+  async function approve(nonce,slackId) {
+    if(!store.kalrajId() || slackId!==store.kalrajId())return {ok:false,text:'Only Kalraj can approve.'};
+    const action=store.approval(nonce);
+    if(!action)return {ok:false,text:'That approval button is not valid. Ask for the latest draft.'};
+    const current=await readReport(action.client,action.month);
+    if(current?.status==='approved')return {ok:true,text:'This report is already approved.'};
+    if(!current || current.builtAt!==action.builtAt)return {ok:false,text:'The draft changed. Review the latest draft before you approve.'};
+    await approveReport(action.client,action.month,action.builtAt);
+    return {ok:true,text:'Approved. Ali will get the approved PDF and a message draft. Nothing was sent to the client.'};
+  }
+  return {tick,approve};
+}

@@ -57,7 +57,7 @@ const tools = createSlackTools({
   listClients: async () => CLIENTS,
   readReport: async (c, m) => (reportCalls.push(`${c}|${m}`), reports[`${c}|${m}`] ?? null),
 });
-const ctx = { fromName: "Carlos", fromSlackId: "UCARLOS01", channel: "C1", threadTs: "1.1", messageTs: "1.1", text: "t" };
+const ctx = { isOwner: true, fromName: "Carlos", fromSlackId: "UCARLOS01", channel: "C1", threadTs: "1.1", messageTs: "1.1", text: "t" };
 {
   const r = await tools.run("tracked_keywords", { project: "407" }, ctx);
   assert.equal(r.isError, false);

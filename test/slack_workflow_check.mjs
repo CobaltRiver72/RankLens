@@ -13,8 +13,8 @@ const clients=[{id:'c1',name:'SoFlo Suds',domain:'soflosuds.com'}];
 let data={setup:{summary:'9 of 14 done',missing:['GBP access']},website:{cards:[{url:'https://soflosuds.com/',priority:'high',title:'Fix title',proposedTitle:'Auto detailing in Miami',scoredAt:'2026-11-12'}]},gbp:{items:[]},rankings:{rows:[{keyword:'car detailing',position:3,checkedAt:'2026-11-12'}]},grids:{scans:[]},tasks:[{id:'wi1',kind:'title-meta',title:'Fix homepage title',status:'planned',dueOn:'2026-11-15'}],report:{month:'2026-10',status:'draft'},gbpLink:null,gbpAccess:false};
 let report={status:'draft'},builds=0,pdfs=0,busy=false;
 const attachments=[],copies=[],notices=[];
-const ctx={fromName:'Ali Asghar',fromSlackId:'UALI00001',channel:'C1',threadTs:'1',messageTs:'1',text:'fix the website title',uploadFile:async x=>attachments.push(x),copyOwner:async x=>copies.push(x)};
-const opts=()=>({store,listClients:async()=>clients,readClient:async()=>structuredClone(data),readReport:async()=>report,buildReport:async()=>{builds++;if(report?.status==='approved')throw new Error('locked');},makePdf:async text=>{pdfs++;if(busy)throw Object.assign(new Error('busy'),{status:429});assert.match(text,/Data and dates used/);return Buffer.from('%PDF-fake');},now:()=>time});
+const ctx={fromName:'Ali Asghar',fromSlackId:'UALI00001',channel:'C1',threadTs:'1',messageTs:'1',text:'fix the website title',uploadFile:async x=>attachments.push(x),copyOwner:async x=>{copies.push(x);return true;}};
+const opts=()=>({quoteFresh:async()=> 'A full saved rank refresh costs $0.20',store,listClients:async()=>clients,readClient:async()=>structuredClone(data),readReport:async()=>report,buildReport:async()=>{builds++;if(report?.status==='approved')throw new Error('locked');},makePdf:async text=>{pdfs++;if(busy)throw Object.assign(new Error('busy'),{status:429});assert.match(text,/Data and dates used/);return Buffer.from('%PDF-fake');},now:()=>time});
 let flow=createSlackWorkflow(opts());
 const tools=()=>createSlackTools({store,handlers:new Map(),listClients:async()=>clients,readReport:async()=>report,workflow:flow,reportPdf:async()=>({bytes:Buffer.from('%PDF'),stored:report}),now:()=>time});
 const intake=await tools().run('log_request',{summary:'Fix the homepage title',client:'suds'},ctx);
@@ -27,6 +27,8 @@ await tools().run('log_request',{summary:'Fix the homepage title',client:'suds'}
 assert.equal(attachments.length,1);assert.equal(copies.length,1);
 assert.equal(routeRequest(store.team(),'which keywords for the website?',store.ownerName()),'Kalraj');
 assert.equal(routeRequest(store.team(),'fix title',store.ownerName()),'Naveed Ahmad');
+assert.equal(routeRequest([...store.team(),{name:'Carlos',role:'owner',does:'sales, approvals'}],'sales follow-up',store.ownerName()),'Carlos');
+assert.equal(routeRequest([...store.team(),{name:'Carlos',role:'owner',does:'sales, approvals'}],'client update draft',store.ownerName()),'Ali Asghar');
 const absent=await flow.run('log_request',{summary:'Audit Executive ENM',client:'Executive ENM'},{...ctx,messageTs:'2',text:'Audit Executive ENM'});
 assert.match(absent.exactReply,/client not in RankLens; website; GBP link; GBP access/);
 const mine=JSON.parse((await flow.run('waiting_for_me',{}, {...ctx,fromSlackId:'UNAVEED01',fromName:'Naveed Ahmad'})).text);
@@ -43,5 +45,15 @@ store.close();({store}=await openSlackStore(file,{now:()=>time}));flow=createSla
 store.updateRequest(absent.requestId,{status:'done'});
 data={...data,gbpAccess:true,gbpLink:'https://maps.google.com/x',setup:{summary:'Ready',missing:[]}};
 const filled=await flow.run('log_request',{summary:'Fix a page',client:'suds'},{...ctx,messageTs:'3'});assert.deepEqual(store.getRequest(filled.requestId).missing,[]);
+// The asker supplies a missing item from Slack; invented or other-thread details are refused.
+data={...data,gbpAccess:false,gbpLink:null};
+const supplied=await flow.run('log_request',{summary:'Fix homepage',client:'suds'},{...ctx,messageTs:'4'});
+const info=await flow.run('request_info',{item:'GBP link',detail:'https://maps.google.com/proof'},{...ctx,text:'GBP link: https://maps.google.com/proof'});
+assert.match(info.exactReply,/Saved GBP link/);
+assert.equal(store.getRequest(supplied.requestId).supplied['GBP link'].detail,'https://maps.google.com/proof');
+assert.ok(!store.getRequest(supplied.requestId).missing.includes('GBP link'));
+const refused=await flow.run('request_info',{item:'GBP access',detail:'invented words'},ctx);assert.match(refused.exactReply,/Please give/);
+const price=await flow.run('log_request',{summary:'Run a rank check',client:'suds'},{...ctx,messageTs:'5',text:'run a rank check'});
+assert.match(price.exactReply,/\$0.20/);assert.match(price.exactReply,/Nothing paid has started/);assert.match(store.getRequest(price.requestId).summary,/Kalraj’s yes/);
 store.close();fs.rmSync(path.dirname(file),{recursive:true,force:true});
 console.log('slack_workflow_check: all passed (intake, routing, missing list, 5 reminders, restart, documents, refresh lock)');

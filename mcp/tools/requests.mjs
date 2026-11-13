@@ -23,6 +23,8 @@ const view = (r) => ({
   for: r.for,
   client: r.client?.name ?? null,
   summary: r.summary,
+  missing: r.missing ?? [],
+  supplied: r.supplied ?? {},
   theirWords: r.what,
   note: r.note,
   asked: new Date(r.createdAt).toISOString(),

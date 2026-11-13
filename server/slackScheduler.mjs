@@ -15,7 +15,7 @@ export function rowsOf(data) {
   return list(data?.rankings?.rows ?? data?.rankings?.keywords).map(r=>Array.isArray(r)?Object.fromEntries(data.rankings.columns.map((k,i)=>[k,r[i]])):r);
 }
 function rankValue(v) {return typeof v==='number' && v>0 ? v : /^not in top (\d+)$/.test(v??'') ? Number(v.match(/\d+/)[0])+1 : null;}
-function gridKey(s) {return `${s.keyword}|${s.source??'ranklens'}|${s.size}|${s.spacingMiles}|${s.zoom}|${JSON.stringify(s.center??null)}`;}
+function gridKey(s) {return `${s.keyword}|${['manual','schedule','claude'].includes(s.source)?'ranklens':(s.source??'ranklens')}|${s.size}|${s.spacingMiles}|${s.zoom}|${s.device??'desktop'}|${JSON.stringify(s.center??null)}`;}
 export function alertsFrom(before,after,client) {
   const out=[], prefix=client.name;
   const oldRanks=new Map(rowsOf(before).map(r=>[`${r.keyword}|${r.device??''}`,r]));
@@ -51,7 +51,11 @@ export function createSlackScheduler({store,listClients,workflow,spend,now=Date.
   }
   async function once({post,dm}) {
     const time=now(),day=monthContext(time).today,settings=settingsFor(store),team=store.team();
-    const due=team.filter(m=>localClock(time,m.timeZone||defaultZone(m.name)).hour===9);
+    const due=team.filter(m=>{
+      const local=localClock(time,m.timeZone||defaultZone(m.name));
+      const key=/^kalraj\b/i.test(m.name)?'ownerDigest':/^carlos\b/i.test(m.name)?'carlosDigest':'teamDigest';
+      return settings[key] && local.hour===9 && (key!=='carlosDigest'||local.weekday==='Mon');
+    });
     const watchDue=time-Number(store.setting('watchAt')||0)>=15*60_000;
     const digestDue=due.some(m=>!store.hasDelivery(`digest:${m.slackId}:${localClock(time,m.timeZone||defaultZone(m.name)).day}`));
     if(!watchDue&&!digestDue)return;
@@ -92,6 +96,7 @@ export function createSlackScheduler({store,listClients,workflow,spend,now=Date.
       const fresh=store.listRequests({status:['new','accepted'],limit:500}).requests.filter(r=>r.createdAt>=lastDay && (r.for===m.name||r.from.slackId===m.slackId));
       lines.push(`New since yesterday: ${fresh.length} requests.`);
       if(kalraj){
+        lines.push(...store.recentCompletions(time-86400_000).map(c=>`${c.by_name} marked done: ${c.title}. Proof: ${c.proof}`));
         const drafts=snapshots.filter(s=>s.data.report?.status==='draft');
         lines.push(`Reports ready to review: ${drafts.length}.`,...drafts.map(s=>`${s.client.name}: ${s.data.report.month??monthContext(time).lastMonth} draft.`));
         for(const a of recent.filter(a=>a.kind!=='alertWins' && a.at>=time-86400_000))lines.push(a.message);

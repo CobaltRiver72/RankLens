@@ -7,12 +7,13 @@
 //           paid one, can be reached from Slack whatever the AI asks for.
 //           work_items lists the real work items (title, client, kind, due, overdue, assignee, done date) by running the MCP's own list_work_items
 //           for one client or for every client, then filtering, sorting (most overdue first) and capping the answer here. It only reads.
-//   Writes  exactly one: log_request, which only adds a row to the Requests inbox (slackStore.mjs). It changes nothing about any client.
+//   Writes  scoped workflows only: request intake/supplied details, a free draft refresh, and explicit own website/content task closure.
+//           None can reach an arbitrary MCP write. Signed owner approval is separate from the AI tool table.
 //
 // report_pdf prints a STORED monthly report to PDF (the same function as the app's /api/reports/pdf route) and hands it to the bot to attach in the
 // Slack thread; it never builds, rebuilds, approves or sends one to a client.
 //
-// No tool spends money, connects Google, approves or sends a report, or deletes anything. The Slack user who asked (their name and Slack id)
+// No AI tool spends money, connects Google, approves or sends a report to a client, or deletes anything. The Slack user who asked (their name and Slack id)
 // comes from Slack's event, never from the AI's arguments.
 // ---------------------------------------------------------------------------
 
@@ -85,6 +86,8 @@ const MONTH_PROP = { type: "string", description: "yyyy-mm" };
  * nothing else gets through.
  */
 export const BOT_TOOLS = [
+  {name:"request_info",mcp:null,description:"Save missing info supplied by the asker in this thread. item must be a named missing item from their request. detail must be copied exactly from their current message. No client facts or credentials are changed.",parameters:{type:"object",properties:{item:{type:"string"},detail:{type:"string"}},required:["item","detail"],additionalProperties:false},pick:["item","detail"]},
+  {name:"close_work",mcp:null,description:"For an explicit done: message with an exact task title or id and proof URL. Only the asker's own website/content work fitting Does may close. SEO, keywords, tracking and reports stay locked.",parameters:{type:"object",properties:{project:PROJECT_PROP,task:{type:"string"},proof:{type:"string"}},required:["project","task","proof"],additionalProperties:false},pick:["project","task","proof"]},
   {name: "waiting_for_me", mcp: null, description: "My own open requests and tasks: use for what is waiting for me.", parameters: {type:"object",properties:{},additionalProperties:false},pick:[]},
   {name: "client_document", mcp: null, description: "Make and attach a document from stored client data. Types: client snapshot, audit summary, action plan, web task sheet, content brief, client update, free-form. Dates and facts come only from stored data. PDF by default; md when asked.", parameters:{type:"object",properties:{project:PROJECT_PROP,type:{type:"string"},topic:{type:"string"},format:{type:"string",enum:["pdf","md"]}},required:["project"],additionalProperties:false},pick:["project","type","topic","format"]},
   {name: "refresh_report", mcp: null, description: "Refresh a monthly DRAFT from stored data using the free app build; attach its DRAFT PDF. Never touches approved reports.", parameters:{type:"object",properties:{project:PROJECT_PROP,month:MONTH_PROP},required:["project"],additionalProperties:false},pick:["project","month"]},
@@ -307,7 +310,7 @@ const lastMonthOf = (now) => {
  * @param {(client: string, month: string) => Promise<{ bytes: Uint8Array, stored: { status: string, report?: { client?: { name?: string } } } }>} [o.reportPdf]  prints a stored monthly report (reportService.pdfFor); throws with a status (404 no report, 429 busy, 424 Chrome failed)
  * @param {string} [o.baseUrl]
  */
-export function createSlackTools({ handlers, store, listClients, readReport, reportPdf = null, baseUrl = "", now = Date.now, workflow = null }) {
+export function createSlackTools({ handlers, store, listClients, readReport, reportPdf = null, baseUrl = "", now = Date.now, workflow = null, closeWork = null }) {
   let loaded = null;
   // The client list, kept half a minute: a question can name a client several times.
   let clientsAt = 0;
@@ -479,7 +482,8 @@ export function createSlackTools({ handlers, store, listClients, readReport, rep
         if (r.answer) return r.answer;
         args.project = r.client.id;
       }
-      if (workflow && ["log_request", "waiting_for_me", "client_document", "refresh_report"].includes(name)) {
+      if (name === "close_work" && closeWork) return await closeWork(args,ctx);
+      if (workflow && ["request_info", "log_request", "waiting_for_me", "client_document", "refresh_report"].includes(name)) {
         const result = await workflow.run(name,args,ctx);
         if (!result?.reportReady) return result;
         return await run("report_pdf",{project:result.client,month:result.month},ctx);
@@ -511,7 +515,7 @@ export function createSlackTools({ handlers, store, listClients, readReport, rep
             builtAt: r.builtAt ? new Date(r.builtAt).toISOString() : null,
             approvedAt: r.approvedAt ? new Date(r.approvedAt).toISOString() : null,
             headline: (r.report?.headline ?? []).slice(0, 6),
-            link: approved && r.share?.path ? `${baseUrl}${r.share.path}` : null,
+            link: ctx?.isOwner && approved && r.share?.path ? `${baseUrl}${r.share.path}` : null,
             note: approved ? "Approved by Kalraj. The link is the client's private page." : "A DRAFT: not approved and not sent. Kalraj reviews and approves it in RankLens.",
           };
         };

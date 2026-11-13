@@ -3337,22 +3337,40 @@ same numbers), Imports → API connections.
 ---
 
 ## Requests (`requests`)
-**What it's for.** What the team asks for in Slack that Kalraj has to do. The RankLens Slack bot (`docs/SLACK-BOT.md`) answers questions from
-RankLens's own data, but when someone asks for a change or an action it **does nothing**: it logs a request here and replies `Logged for Kalraj (#12)`.
+**What it's for.** The team's requests and handoffs from @RankLens in Slack. Slack is their
+window into RankLens; they do not need app access. See `docs/SLACK-BOT.md` and
+`docs/SLACK-BOT-PLAN.md` for the full workflow and setup.
 *Sidebar: all clients, under Costs.*
 
-- **Filters**: Status (Open = new + accepted, New, Accepted, Done, Declined, All, each with its count), Asked by, Client.
-- **Each request**: its number, status chip, client, Claude's one-line summary, who asked and when, who it is for, the asker's own words (quoted),
-  and a **Note**.
-- **Buttons**: **Accept**, **Mark done**, **Decline**, **Reopen** (on a closed one), **Save note only**. Done and declined post to the Slack thread
-  the request was asked in (`<@asker> #12 is done: <note>`); accepted does not. If Slack can't be reached the change is saved and the server retries
-  every minute. A request is never deleted; every change is kept in its history.
-- **MCP**: `list_requests` (filter from / for / status / client), `update_request` (Kalraj's action only; `dryRun` shows the Slack message first).
-- **Settings → Slack bot**: setup steps and the request URL, the AI model (default `gpt-4.1-mini`), and **Team** (Slack member id ↔ name ↔ role owner/team ↔
-  **Does**, optional free text such as "link building, citations": the bot reads it to suggest tasks; **Edit** loads a person into the row below,
-  **Add or update** saves; there is no Remove; an unknown Slack user is team). The bot can list real tasks (title, client, kind, due, overdue, done) for
-  "what's on X's plate", "what's overdue" and "what should Naveed do", and only suggests: changes are Requests. The keys (Slack bot token and signing secret, OpenAI) are in Settings → Keys and tokens. The bot's AI spend has its own
-  daily limit in Settings → Daily limits.
+- **Intake:** log a Request, summarize stored client data, attach a draft snapshot and save a
+  named missing list. Ask once a day, at most five times; stop when filled or closed. Details
+  supplied by the asker in the thread are saved for Kalraj to check and shown in this screen.
+- **Routing:** Does notes pick routine website/content/client handoffs; SEO decisions stay
+  with Kalraj. Kalraj gets a DM copy. “What's waiting for me?” reads the asker's requests and work.
+- **Documents:** snapshot, audit, action plan/timeline, exact page task sheet, content brief,
+  client update draft or a topic, as PDF/.md. Stored facts and dates only. Draft reports can
+  be refreshed free through the same build path as the app; approved reports stay locked.
+- **Digests and alerts:** local 9 AM DMs (Karachi defaults for Ali/Naveed), Kalraj's Pacific
+  morning review queue and Carlos's Monday queue. Stored ranking/grid wins and drops, GBP
+  changes, failed tracking and spend alerts go to #ranklens-alerts by default. Settings has
+  each switch, the channel and a time zone per person. SQLite prevents repeated sends.
+- **Monthly:** on the 1st Pacific, build eligible clients' prior-month drafts free. Kalraj gets
+  a count and review/approve buttons. Signed interactivity allows only his pinned Slack id;
+  it uses the app's approval checks and refuses changed drafts. App or Slack approvals send
+  the approved PDF plus a message draft to Ali, once. The bot never sends to a client.
+- **Own work:** explicit “done: exact task, proof link” may close the person's own website or
+  content item when it fits Does. SEO data, keywords, tracking and reports remain locked.
+  Proof is self-reported; Kalraj sees it in his queue.
+- **Requests screen:** Status / Asked by / Client filters, status counts, original words,
+  missing/supplied details and notes. Accept, Mark done, Decline, Reopen and Save note only
+  preserve history; done/declined are posted in the original Slack thread. No delete.
+- **MCP:** `list_requests` keeps its existing fields and adds missing/supplied details;
+  `update_request` stays Kalraj's action only, with a dry-run preview.
+- **Settings → Slack bot:** setup URLs, model, draft-PDF switch, digest/alert switches,
+  alerts channel, Team ids/names/roles/Does/time zones. Add or update only; unknown people
+  are team. Keys stay in Keys and tokens. OpenAI usage stays under the existing daily guard
+  and is recorded in `slack_ai_usage`. No paid tool, Google connection or arbitrary write is
+  reachable. Owners may receive app links; the team receives files.
 
 ---
 

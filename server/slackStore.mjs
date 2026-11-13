@@ -85,13 +85,14 @@ CREATE TABLE IF NOT EXISTS slack_setting (
 );
 `;
 
-const text = (v, max = MAX_TEXT) => String(v ?? "").trim().slice(0, max);
+const text = (v, max = MAX_TEXT) => String(v ?? "").replace(/xox[a-z]-[A-Za-z0-9-]+|sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+/gi,"[removed]").trim().slice(0, max);
 const bad = (message) => Object.assign(new Error(message), { status: 400 });
 
 const rowOut = (r) =>
   r && {
     id: r.id,
     missing: JSON.parse(r.missing_json ?? "[]"),
+    supplied: JSON.parse(r.supplied_json ?? "{}"),
     reminderCount: r.reminder_count ?? 0,
     from: { name: r.from_name, slackId: r.from_slack_id },
     for: r.for_name,
@@ -119,9 +120,11 @@ export async function openSlackStore(file, { now = Date.now } = {}) {
     db.exec(SCHEMA);
     // Older databases have no "does" column: add it (add-only; existing rows keep working, with nothing in it).
     if (!db.prepare("PRAGMA table_info(slack_team)").all().some((c) => c.name === "does")) db.exec("ALTER TABLE slack_team ADD COLUMN does TEXT");
-    for (const [name, type] of [['missing_json', "TEXT NOT NULL DEFAULT '[]'"], ['reminder_count', 'INTEGER NOT NULL DEFAULT 0'], ['reminder_day', 'TEXT']]) {
+    for (const [name, type] of [['missing_json', "TEXT NOT NULL DEFAULT '[]'"], ['reminder_count', 'INTEGER NOT NULL DEFAULT 0'], ['reminder_day', 'TEXT'], ['supplied_json', "TEXT NOT NULL DEFAULT '{}'"]]) {
       if (!db.prepare("PRAGMA table_info(slack_request)").all().some(c => c.name === name)) db.exec(`ALTER TABLE slack_request ADD COLUMN ${name} ${type}`);
     }
+    db.exec("CREATE TABLE IF NOT EXISTS slack_completion (task TEXT PRIMARY KEY, client TEXT NOT NULL, title TEXT NOT NULL, by_name TEXT NOT NULL, proof TEXT NOT NULL, at INTEGER NOT NULL)");
+    db.exec("CREATE TABLE IF NOT EXISTS slack_approval (nonce TEXT PRIMARY KEY, client TEXT NOT NULL, month TEXT NOT NULL, built_at INTEGER NOT NULL)");
     db.exec("CREATE TABLE IF NOT EXISTS slack_alert (alert_key TEXT PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL)");
     db.exec("CREATE TABLE IF NOT EXISTS slack_delivery (delivery_key TEXT PRIMARY KEY, at INTEGER NOT NULL)");
     if (!db.prepare("PRAGMA table_info(slack_team)").all().some(c => c.name === "time_zone")) db.exec("ALTER TABLE slack_team ADD COLUMN time_zone TEXT");
@@ -170,9 +173,24 @@ function create(db, now) {
       return { request: get(id), created: true };
     },
     getRequest: get,
+    supplyInfo(id,item,detail) {
+      const current=get(id),supplied={...current.supplied,[item]:{detail,at:now(),source:'Slack; needs Kalraj to check'}};
+      q("UPDATE slack_request SET supplied_json = ?, missing_json = ? WHERE id = ?").run(JSON.stringify(supplied),JSON.stringify(current.missing.filter(m=>m!==item)),id);
+    },
     setIntake(id, missing) { q("UPDATE slack_request SET missing_json = ? WHERE id = ?").run(JSON.stringify(missing),id); },
     reminderRequests(day) { return q("SELECT * FROM slack_request WHERE status IN ('new','accepted') AND missing_json <> '[]' AND reminder_count < 5 AND (reminder_day IS NULL OR reminder_day < ?) AND created_at < ? AND channel IS NOT NULL").all(day,now()-86400_000).map(rowOut); },
     noteReminder(id,day) { q("UPDATE slack_request SET reminder_count = reminder_count + 1, reminder_day = ? WHERE id = ?").run(day,id); },
+    recordCompletion({task,client,title,by,proof}) { q("INSERT INTO slack_completion VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(task) DO UPDATE SET by_name=excluded.by_name, proof=excluded.proof, at=excluded.at").run(task,client,title,by,proof,now()); },
+    recentCompletions(since) { return q("SELECT * FROM slack_completion WHERE at >= ? ORDER BY at DESC").all(since); },
+    kalrajId() {
+      const pinned=this.setting('kalrajSlackId');
+      if (pinned) return this.teamMember(pinned)?.role === 'owner' ? pinned : null;
+      const member=this.team().find(m=>m.role==='owner' && /^kalraj\b/i.test(m.name));
+      if(member)this.setSetting('kalrajSlackId',member.slackId);
+      return member?.slackId ?? null;
+    },
+    issueApproval(nonce, {client,month,builtAt}) { q("INSERT INTO slack_approval VALUES (?, ?, ?, ?)").run(nonce,client,month,builtAt); },
+    approval(nonce) { const r=q("SELECT * FROM slack_approval WHERE nonce = ?").get(String(nonce));return r ? {client:r.client,month:r.month,builtAt:r.built_at} : null; },
     saveAlert(key,kind,message) { q("INSERT OR IGNORE INTO slack_alert VALUES (?, ?, ?, ?)").run(key,now(),kind,message); },
     recentAlerts(since) { return q("SELECT kind,message,at FROM slack_alert WHERE at >= ? ORDER BY at DESC LIMIT 100").all(since); },
     hasDelivery(key) { return !!q("SELECT 1 FROM slack_delivery WHERE delivery_key = ?").get(key); },

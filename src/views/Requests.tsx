@@ -25,6 +25,8 @@ interface RequestRow {
   client: { id: string | null; name: string | null } | null;
   what: string;
   summary: string;
+  missing?: string[];
+  supplied?: Record<string,{detail:string;source:string}>;
   status: Status;
   note: string | null;
   slack: { channel: string | null; threadTs: string | null };
@@ -81,6 +83,8 @@ function RequestCard({ r, onChanged }: { r: RequestRow; onChanged: () => void })
             {r.client?.name && <Chip variant="tag">{r.client.name}</Chip>}
           </div>
           <p className="mt-1 text-sm font-medium [overflow-wrap:anywhere]">{r.summary}</p>
+          {!!r.missing?.length && <p className="mt-1 text-xs text-muted-foreground">Still needed: {r.missing.join("; ")}</p>}
+          {Object.entries(r.supplied ?? {}).map(([item,value])=><p key={item} className="mt-1 text-xs text-muted-foreground">{item}: {value.detail} (from Slack; please check)</p>)}
           <p className="mt-0.5 text-xs text-muted-foreground">
             {r.from.name} asked {fmtAgo(r.createdAt)} ({fmtDateTime(r.createdAt)}) · for {r.for}
             {inSlack ? " · in Slack" : ""}

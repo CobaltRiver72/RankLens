@@ -1,0 +1,481 @@
+RankLens Slack bot next version — validation output
+Branch: codex/slack-bot-next-20261113
+Base: 2bcbfefc (the supplied Slack plan and AI usage records)
+All 12 Slack checks, all 3 required server/MCP checks and npm run build passed.
+Slack/OpenAI/PDF tests used fakes. No deployment or client delivery was performed.
+
+Phase 0: 7 Slack checks passed before commit 7522c95.
+Phase 1: 8 Slack checks passed before commit 0d44b16.
+Phase 2: 9 Slack checks and npm run build passed before commit 0fdb7df.
+Phase 3: final validation output follows.
+
+$ node test/slack_ai_spend_check.mjs
+Exit: 0
+  ✓ each call's cost is added to its day; today, this month, last month and since add up
+  ✓ bot_ai_spend answers with the bot's own cost, says it is not DataForSEO, writes nothing
+  ✓ a ChatGPT / OpenAI cost question forces bot_ai_spend; the DataForSEO ChatGPT checker and other questions do not
+  ✓ a month before counting started says 'not counted', not $0
+slack_ai_spend_check: all passed
+(node:14328) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+$ node test/slack_approval_service_check.mjs
+Exit: 0
+slack_approval_service_check: all passed (real shared approval path, version refusal, approved freeze)
+(node:14329) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+$ node test/slack_bot_check.mjs
+Exit: 0
+  ✓ signature: valid accepted; changed body, wrong secret, stale timestamp, missing or short signature refused
+(node:14330) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓ endpoint: a wrong secret and a replay are refused (401), a signed non-JSON body is 400, and nothing runs
+  ✓ endpoint: with no signing secret saved it refuses everything (503)
+  ✓ url_verification: the challenge is answered
+  ✓ a question: the tool runs in-process, the answer is posted in the thread, the asker is a team member by default
+  ✓ retries (X-Slack-Retry-Num) and repeated event ids answer once; bot messages, edits and chatter are ignored
+  ✓ untagged follow-ups: our threads only, including older replies; other threads, failed reads, bots and edits ignored
+  ✓ a direct message: replies in its thread, the earlier messages are the AI's context
+  ✓ a request: logged with the real name, Slack id, client, their words, channel and thread; the reply says Logged for Kalraj (#1)
+  ✓ the same message does not log a second request
+  ✓ no write tool reachable: write and paid tool names refused; the 10 MCP functions kept are all reads
+  ✓ done: posted in the original thread with the note, once; accepted stays quiet; unknown id 404, bad status 400; history kept
+  ✓ declined: Slack down → saved and retried by the sweep, then posted once
+  ✓ team: Slack id ↔ name ↔ role; unknown users are team; the status never shows a key
+  ✓ daily limit: reserved before the call, settled from the token counts, and at the limit the bot stops with a polite reply
+  ✓ no OpenAI key: a plain 'not set up' reply, no call
+  ✓ pricing: from the model's token counts; an unknown model is priced high
+slack bot checks passed
+
+
+$ node test/slack_clients_months_check.mjs
+Exit: 0
+  ✓ matching: number, nickname, partial name, run-together, domain (www/protocol/path), id; two fits are listed; none is none
+  ✓ tools: one loose match is used (exact id passed on), several are listed to ask about, none lists the clients, 'all' is untouched
+  ✓ log_request: a loose client name is filed under the right client; an ambiguous one asks first
+  ✓ month context: this and last month in Pacific time, across a year end and UTC midnight
+  ✓ 'this month': the report is labelled October (the last full month) and November so far is pointed at, with the dates to compare
+  ✓ a named month: that month's report, nothing else
+  ✓ rank_changes: the tracked keywords' movement between this month so far and last month (a read of rank_movers)
+  ✓ the AI's instructions: this month = November so far, October is the last full month, and do not ask when one client fits
+slack clients and months checks passed
+(node:14333) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+$ node test/slack_cycle_check.mjs
+Exit: 0
+(node:14334) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+slack_cycle_check: all passed (monthly, restart, signed approval, Kalraj only, stale draft, Ali handoff, allowed/refused task closure)
+
+
+$ node test/slack_data_check.mjs
+Exit: 0
+slack_data_check: all passed (stored source shapes, exact page changes, fixed free price reads, safe document HTML)
+
+
+$ node test/slack_love_check.mjs
+Exit: 0
+  ✓ love, miss, thanks, praise, morning, night and how-are-you are recognised, with pet names, emoji and any case
+  ✓ a question or request that says love / thanks / morning goes to the AI, not the sweet reply
+  ✓ the owner is Sir, anyone else their first name; replies vary; every line names the person
+slack_love_check: all passed
+
+
+$ node test/slack_report_pdf_check.mjs
+Exit: 0
+(node:14337) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓ approved: the PDF is rendered, uploaded in three steps to the same thread as SoFlo-Suds-October-2026-SEO-Report.pdf, with the approved comment
+  ✓ a month with no report: said plainly, nothing built, a Request for Kalraj is logged
+  ✓ a report that disappears between the look and the print: still 'no report', no crash
+  ✓ draft, setting on: sent as DRAFT-….pdf, and the comment says it is not approved and not for the client
+  ✓ draft, setting off (saved through the Settings route): not printed, not sent, 'waiting for Kalraj's approval' and a Request is logged; approved still goes
+  ✓ PDF busy (429): a polite 'try again in a minute', logged to lastError, no crash
+  ✓ Chrome failed: a polite reply, the problem kept in lastError with the token and key blanked
+  ✓ missing files:write: the exact permission message, even though the AI wrote something else
+  ✓ an upload that fails (bad upload address, or Slack refusing the last step): a polite reply, the problem kept
+  ✓ links: no RankLens link for team (and the AI is told to offer the PDF); the owner (Team role, or Kalraj by name with no owner set) still gets it
+  ✓ report_pdf: a client and a month only; no tool builds, approves or sends a report; without its parts it errors politely
+slack report pdf check: ok
+  ✓ asking for a report file forces report_pdf; build / approve / questions about a report do not
+
+
+$ node test/slack_requests_mcp_check.mjs
+Exit: 0
+  ✓ list_requests: filters by who asked, who it is for, status and client
+(node:14338) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓ update_request: dry run shows the Slack message and changes nothing; the real call marks done, tells Slack once; unknown id and empty call are errors
+slack requests MCP checks passed
+
+
+$ node test/slack_scheduler_check.mjs
+Exit: 0
+slack_scheduler_check: all passed (Karachi, Pacific, DST, Monday, restart, alert sources, spend and switches)
+(node:14339) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+$ node test/slack_work_items_check.mjs
+Exit: 0
+  ✓ one client by a loose name: open work, most overdue first, with kind, due day, days overdue, assignee and 'in progress'
+  ✓ all clients: every client is read, most overdue first, capped at 25 with '11 more', and a per-client summary
+  ✓ the limit is held between 1 and 40; a client with more than one page is read in full
+  ✓ only overdue: the reader is asked for overdue work, and a client with one gets just that
+  ✓ done this month: by day, or by month when only the month is known; older finishes are left out
+  ✓ kind (loosely), assignee (@name, first name), search: each narrows; with no assignees the AI is told so
+  ✓ no assignees anywhere is said plainly; an unreadable client is named; an unknown client lists the names
+  ✓ work_items is a read: update, complete and create of work items are refused, and nothing was ever called
+  ✓ 'does': saved (whitespace tidied), kept when an update leaves it out, replaced, cleared, capped at 300, and the store cannot remove anyone
+  ✓ an old database (no 'does' column) is upgraded on open, keeps its rows, and opening it again changes nothing
+(node:14340) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓ PUT /api/slack/team takes 'does' (kept when left out, 400 when not text); status shows it; DELETE is 405 and removes no one
+  ✓ the bot is told each person's role and 'does' (no Slack ids), gets '@Naveed Ahmad' as a name, runs work_items and nothing is logged
+  ✓ assign / mark done from Slack: only a Request is logged for the owner; no task is changed
+  ✓ a change to 'does' is in the very next question's context
+slack_work_items_check: all passed
+  ✓ requests stay for the first owner added, after edits
+  ✓ no assignees anywhere: the person filter is ignored and said so; with assignees it still filters
+  ✓ task questions force a fresh work_items read; reports, rankings and chat do not
+
+
+$ node test/slack_workflow_check.mjs
+Exit: 0
+slack_workflow_check: all passed (intake, routing, missing list, 5 reminders, restart, documents, refresh lock)
+(node:14637) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+$ node test/healthz_up_check.mjs
+Exit: 0
+  ✓ /healthz reports the market store, the LinkMap read routes and queue, and the AI tracker as up
+healthz_up_check: all passed
+
+
+$ node test/offsite_server_check.mjs
+Exit: 0
+(node:14030) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓ status: on, 5 GB cap, no credentials in it
+  ✓ waits for today's local GSC backup
+  ✓ set 2026-11-13 in R2: every store with its integrity check and row counts, the vault, the registry (no token), the file key list; the GSC copy opens and reads
+  ✓ restore test over HTTP: the set was brought back, opened and matched, and the scratch folder deleted
+  ✓ size check runs; the cap is changed only with confirm, within 1–20 GB
+  ✓ archive over HTTP: saved to archive/<client>/<date>.tar.gz before a delete; unknown project 404; refused unless the server's copy is trashed and due
+  ✓ verify over HTTP: every file matches
+  ✓ cross-site run refused
+offsite_server_check: passed
+
+
+$ node test/mcp_instructions_check.mjs
+Exit: 0
+  ✓ all 131 tools the instructions name exist
+  ✓ the 12 Search Console tools it sends a start date to all take one
+  ✓ gsc_status gives firstDay; the spend and dry-run rules are there
+mcp instructions checks passed
+
+
+$ node test/report_publication_highlights_check.mjs
+Exit: 0
+(node:14009) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+report_publication_highlights_check: client isolation, real evidence, older URL/release, future exclusion, draft preview, owner notes and approved freeze passed
+
+
+$ npm run build
+Exit: 0
+
+> ranklens@0.1.0 build
+> node --max-old-space-size=1536 node_modules/vite/bin/vite.js build
+
+vite v6.4.5 building for production...
+transforming...
+✓ 3200 modules transformed.
+rendering chunks...
+[plugin vite:reporter] 
+(!) /private/tmp/ranklens-slack-next/src/lib/html/exportDoc.ts is dynamically imported by /private/tmp/ranklens-slack-next/src/components/editor/ExportBar.tsx but also statically imported by /private/tmp/ranklens-slack-next/src/components/editor/ExportBar.tsx, dynamic import will not move module into another chunk.
+
+[plugin vite:reporter] 
+(!) /private/tmp/ranklens-slack-next/src/lib/gsc/live.ts is dynamically imported by /private/tmp/ranklens-slack-next/src/lib/rules.ts, /private/tmp/ranklens-slack-next/src/lib/useData.ts but also statically imported by /private/tmp/ranklens-slack-next/src/App.tsx, /private/tmp/ranklens-slack-next/src/components/DetailDrawer.tsx, /private/tmp/ranklens-slack-next/src/components/GscConnect.tsx, /private/tmp/ranklens-slack-next/src/components/GscReadError.tsx, /private/tmp/ranklens-slack-next/src/components/SyncGscButton.tsx, /private/tmp/ranklens-slack-next/src/components/layout/DateRangePicker.tsx, /private/tmp/ranklens-slack-next/src/components/layout/Sidebar.tsx, /private/tmp/ranklens-slack-next/src/components/layout/Topbar.tsx, /private/tmp/ranklens-slack-next/src/lib/integrity/check.ts, /private/tmp/ranklens-slack-next/src/lib/local/useLocalGrid.ts, /private/tmp/ranklens-slack-next/src/lib/useData.ts, /private/tmp/ranklens-slack-next/src/store/appState.tsx, /private/tmp/ranklens-slack-next/src/views/Cannibalisation.tsx, /private/tmp/ranklens-slack-next/src/views/Keywords.tsx, /private/tmp/ranklens-slack-next/src/views/Pages.tsx, /private/tmp/ranklens-slack-next/src/views/RankTracker.tsx, /private/tmp/ranklens-slack-next/src/views/TodaysFocus.tsx, /private/tmp/ranklens-slack-next/src/views/backlinks/Anchors.tsx, /private/tmp/ranklens-slack-next/src/views/backlinks/InjectedSpam.tsx, /private/tmp/ranklens-slack-next/src/views/ga4/usePeriod.ts, /private/tmp/ranklens-slack-next/src/views/issues/IssueAfter.tsx, /private/tmp/ranklens-slack-next/src/views/keyword/KeywordPage.tsx, /private/tmp/ranklens-slack-next/src/views/keyword/PositionOverTime.tsx, /private/tmp/ranklens-slack-next/src/views/keyword/SearchConsolePart.tsx, /private/tmp/ranklens-slack-next/src/views/keyword/period.ts, /private/tmp/ranklens-slack-next/src/views/rank/CompetitorsSheet.tsx, /private/tmp/ranklens-slack-next/src/views/rank/TrackedPanel.tsx, /private/tmp/ranklens-slack-next/src/views/work/DidItWork.tsx, dynamic import will not move module into another chunk.
+
+[plugin vite:reporter] 
+(!) /private/tmp/ranklens-slack-next/src/lib/backlinks/importer.ts is dynamically imported by /private/tmp/ranklens-slack-next/src/lib/backlinks/companionSync.ts but also statically imported by /private/tmp/ranklens-slack-next/src/lib/backlinks/apiImport.ts, /private/tmp/ranklens-slack-next/src/lib/backlinks/entitySync.ts, /private/tmp/ranklens-slack-next/src/lib/backlinks/manualLinks.ts, /private/tmp/ranklens-slack-next/src/lib/backlinks/sampleData.ts, /private/tmp/ranklens-slack-next/src/lib/backlinks/verify.ts, /private/tmp/ranklens-slack-next/src/views/Backlinks.tsx, /private/tmp/ranklens-slack-next/src/views/backlinks/ImportBacklinksDialog.tsx, /private/tmp/ranklens-slack-next/src/views/backlinks/ImportsTab.tsx, dynamic import will not move module into another chunk.
+
+computing gzip size...
+dist/index.html                                     0.73 kB │ gzip:   0.40 kB
+dist/assets/parse.worker-BdGSSc6U.js              467.88 kB
+dist/assets/backlinks.worker-BE9iP_Vs.js          608.76 kB
+dist/assets/leaflet-Dgihpmma.css                   15.04 kB │ gzip:   6.38 kB
+dist/assets/index-mOAhDtJD.css                     57.68 kB │ gzip:  11.45 kB
+dist/assets/types-CHAQFIL3.js                       0.10 kB │ gzip:   0.09 kB
+dist/assets/openLinksToPage-Bu88nJXw.js             0.27 kB │ gzip:   0.23 kB
+dist/assets/listingId-G34b783Q.js                   0.28 kB │ gzip:   0.20 kB
+dist/assets/LineChart-BzrPKl5s.js                   0.29 kB │ gzip:   0.22 kB
+dist/assets/chevron-right-B0nb1_tb.js               0.30 kB │ gzip:   0.25 kB
+dist/assets/arrow-left-jJAqrnal.js                  0.33 kB │ gzip:   0.26 kB
+dist/assets/arrow-up-right-BuaaXjl8.js              0.33 kB │ gzip:   0.26 kB
+dist/assets/ban-BdjyoCdW.js                         0.34 kB │ gzip:   0.27 kB
+dist/assets/Activity-BsunDF84.js                    0.35 kB │ gzip:   0.28 kB
+dist/assets/gauge-DwuhUGpC.js                       0.35 kB │ gzip:   0.27 kB
+dist/assets/serviceName-DMoOote1.js                 0.36 kB │ gzip:   0.27 kB
+dist/assets/safeHref-Btp3HOi-.js                    0.36 kB │ gzip:   0.27 kB
+dist/assets/smartphone-CiwMcOfM.js                  0.37 kB │ gzip:   0.29 kB
+dist/assets/info-DkeNpgXa.js                        0.37 kB │ gzip:   0.28 kB
+dist/assets/move-Dm30YGQT.js                        0.37 kB │ gzip:   0.31 kB
+dist/assets/trending-up-DtL16hm2.js                 0.37 kB │ gzip:   0.28 kB
+dist/assets/lock-WDkDzp3E.js                        0.38 kB │ gzip:   0.29 kB
+dist/assets/undo-2-iCusIKQt.js                      0.38 kB │ gzip:   0.28 kB
+dist/assets/star-B-LScDPy.js                        0.38 kB │ gzip:   0.29 kB
+dist/assets/PositionBadge-CgxwicWa.js               0.38 kB │ gzip:   0.28 kB
+dist/assets/ellipsis-9-W_IIW1.js                    0.39 kB │ gzip:   0.26 kB
+dist/assets/copy-Cm4GH8f9.js                        0.40 kB │ gzip:   0.31 kB
+dist/assets/circle-help-BNq9DiGq.js                 0.40 kB │ gzip:   0.30 kB
+dist/assets/globe-uKHo9xy5.js                       0.41 kB │ gzip:   0.29 kB
+dist/assets/circle-alert-Dd8gLIJR.js                0.42 kB │ gzip:   0.29 kB
+dist/assets/chart-column-DgZIg4s2.js                0.42 kB │ gzip:   0.30 kB
+dist/assets/external-link-CoPauE9p.js               0.42 kB │ gzip:   0.30 kB
+dist/assets/eye-CO1kj9XO.js                         0.42 kB │ gzip:   0.30 kB
+dist/assets/archive-DiJwdFpW.js                     0.42 kB │ gzip:   0.31 kB
+dist/assets/message-square-text-DrojwdFE.js         0.42 kB │ gzip:   0.30 kB
+dist/assets/KeywordLink-D9lefiGU.js                 0.44 kB │ gzip:   0.33 kB
+dist/assets/message-square-quote-CqBpRzvB.js        0.46 kB │ gzip:   0.31 kB
+dist/assets/link-2-off-HyFT5Fx3.js                  0.46 kB │ gzip:   0.32 kB
+dist/assets/clipboard-check-DxazG8FR.js             0.47 kB │ gzip:   0.33 kB
+dist/assets/users-BMcBsxF9.js                       0.47 kB │ gzip:   0.32 kB
+dist/assets/shield-check-D6YW0wZ2.js                0.49 kB │ gzip:   0.35 kB
+dist/assets/refresh-cw-BogctY29.js                  0.49 kB │ gzip:   0.33 kB
+dist/assets/channels-cJsH5fY_.js                    0.49 kB │ gzip:   0.33 kB
+dist/assets/api-CupYES6u.js                         0.50 kB │ gzip:   0.29 kB
+dist/assets/RangeButtons-B-bAfKEh.js                0.52 kB │ gzip:   0.35 kB
+dist/assets/key-round-Dg58Ju5B.js                   0.52 kB │ gzip:   0.36 kB
+dist/assets/image-plus-DncclN62.js                  0.53 kB │ gzip:   0.35 kB
+dist/assets/GscReadError-Cy0jC0u3.js                0.53 kB │ gzip:   0.38 kB
+dist/assets/file-spreadsheet-sxZY2znf.js            0.54 kB │ gzip:   0.33 kB
+dist/assets/calendar-clock-BOyH1PL8.js              0.55 kB │ gzip:   0.36 kB
+dist/assets/usePeriod-B3LWsxGA.js                   0.56 kB │ gzip:   0.35 kB
+dist/assets/mouse-pointer-click-DnZla53_.js         0.58 kB │ gzip:   0.39 kB
+dist/assets/tabs-Df9kRFtV.js                        0.58 kB │ gzip:   0.37 kB
+dist/assets/sizes-Bp69plxt.js                       0.60 kB │ gzip:   0.42 kB
+dist/assets/eye-off-s7fP1axv.js                     0.60 kB │ gzip:   0.38 kB
+dist/assets/arrow-up-BCEyDd_X.js                    0.61 kB │ gzip:   0.31 kB
+dist/assets/ChartLegend-VDXtTjKl.js                 0.61 kB │ gzip:   0.39 kB
+dist/assets/section-CS0vrvjk.js                     0.61 kB │ gzip:   0.34 kB
+dist/assets/files-CIIHaw5m.js                       0.64 kB │ gzip:   0.46 kB
+dist/assets/EmptyState-N9XaKuot.js                  0.65 kB │ gzip:   0.37 kB
+dist/assets/wand-sparkles-kcVyv3tU.js               0.68 kB │ gzip:   0.40 kB
+dist/assets/TrackingBanner-DAS_cp32.js              0.76 kB │ gzip:   0.45 kB
+dist/assets/pageOwner-bK2S58rb.js                   0.79 kB │ gzip:   0.50 kB
+dist/assets/ScopeToggle-Omd8bHWt.js                 0.83 kB │ gzip:   0.49 kB
+dist/assets/circle-x-fGOkjTSz.js                    0.83 kB │ gzip:   0.41 kB
+dist/assets/AddToPlanButton-DJIzLb5p.js             0.86 kB │ gzip:   0.56 kB
+dist/assets/Chips-BK_1qouI.js                       0.87 kB │ gzip:   0.52 kB
+dist/assets/ViewContainer-Bp3mRBOz.js               0.92 kB │ gzip:   0.44 kB
+dist/assets/gameplan-QAErb-0Q.js                    0.93 kB │ gzip:   0.46 kB
+dist/assets/card-Cm3JWVtL.js                        0.97 kB │ gzip:   0.35 kB
+dist/assets/model-C6RvR6Py.js                       1.00 kB │ gzip:   0.58 kB
+dist/assets/toolbar-CYELGsf2.js                     1.04 kB │ gzip:   0.54 kB
+dist/assets/sheet-CgFZaicN.js                       1.09 kB │ gzip:   0.55 kB
+dist/assets/client-D9_B_LD6.js                      1.11 kB │ gzip:   0.66 kB
+dist/assets/recordNav-Cf-vcL9d.js                   1.12 kB │ gzip:   0.64 kB
+dist/assets/itemNote-DCXY5QH3.js                    1.15 kB │ gzip:   0.55 kB
+dist/assets/stat-card-DmBr4Pvr.js                   1.16 kB │ gzip:   0.60 kB
+dist/assets/channelsClient-3VvdWq_q.js              1.30 kB │ gzip:   0.69 kB
+dist/assets/segmented-DWthvPDF.js                   1.37 kB │ gzip:   0.64 kB
+dist/assets/evidence-v54s799V.js                    1.39 kB │ gzip:   0.82 kB
+dist/assets/setting-row-I1VHJR_c.js                 1.41 kB │ gzip:   0.73 kB
+dist/assets/client-rNc8tpAR.js                      1.51 kB │ gzip:   0.64 kB
+dist/assets/useCompetitorMap-OaWEiCJ2.js            1.51 kB │ gzip:   0.82 kB
+dist/assets/bits-DhPeQHUD.js                        1.54 kB │ gzip:   0.82 kB
+dist/assets/useGa4Read-B-4gZb61.js                  1.59 kB │ gzip:   0.84 kB
+dist/assets/Provenance-CB_z4pWv.js                  1.59 kB │ gzip:   0.81 kB
+dist/assets/format-BcKjsawU.js                      1.70 kB │ gzip:   0.90 kB
+dist/assets/client-C-JuZID7.js                      1.74 kB │ gzip:   0.81 kB
+dist/assets/client-BJP7RXmF.js                      1.75 kB │ gzip:   0.78 kB
+dist/assets/client-BAGW8Rt_.js                      1.81 kB │ gzip:   0.84 kB
+dist/assets/platforms-Daw8CcZp.js                   1.90 kB │ gzip:   0.70 kB
+dist/assets/trackedPositions-Bz2Ykefs.js            1.91 kB │ gzip:   0.90 kB
+dist/assets/store-B-RKE7hC.js                       1.94 kB │ gzip:   1.07 kB
+dist/assets/monthly-BkCZSoIe.js                     2.09 kB │ gzip:   0.94 kB
+dist/assets/startDate-h69yVNhZ.js                   2.18 kB │ gzip:   1.04 kB
+dist/assets/DeviceSplit-DKa0we9n.js                 2.18 kB │ gzip:   1.14 kB
+dist/assets/pullSchedule-BNZHfie6.js                2.24 kB │ gzip:   1.07 kB
+dist/assets/model-oP-RC2rn.js                       2.31 kB │ gzip:   1.08 kB
+dist/assets/TrackingHealth-Oloh_77t.js              2.35 kB │ gzip:   1.10 kB
+dist/assets/costs-DOV1ckFh.js                       2.36 kB │ gzip:   1.36 kB
+dist/assets/usStates-D-92tl__.js                    2.41 kB │ gzip:   1.08 kB
+dist/assets/useMediaQuery-ChRCSZEP.js               2.54 kB │ gzip:   1.13 kB
+dist/assets/competitors-BZdqh5Vv.js                 2.66 kB │ gzip:   1.25 kB
+dist/assets/WorkAcross-CbpyGBEt.js                  2.81 kB │ gzip:   1.48 kB
+dist/assets/copy-BOEA3pkw.js                        3.13 kB │ gzip:   1.26 kB
+dist/assets/parts-N9jiMJad.js                       3.26 kB │ gzip:   1.23 kB
+dist/assets/client-DAAvBBG0.js                      3.53 kB │ gzip:   1.62 kB
+dist/assets/cannibalisation-DdZA0pct.js             3.59 kB │ gzip:   1.61 kB
+dist/assets/linkVisitors-CqcWmXze.js                3.70 kB │ gzip:   1.63 kB
+dist/assets/keywordService-CjU7hygS.js              3.70 kB │ gzip:   1.66 kB
+dist/assets/SourcePlanSection-5kz7ZuOH.js           3.80 kB │ gzip:   1.70 kB
+dist/assets/PageKeywords-8MFYiVuN.js                4.02 kB │ gzip:   1.91 kB
+dist/assets/client-_xxGvyof.js                      4.14 kB │ gzip:   1.74 kB
+dist/assets/backlinks-e-g4y0Rb.js                   4.16 kB │ gzip:   1.77 kB
+dist/assets/ChangeLeads-x2-ncPFx.js                 4.32 kB │ gzip:   1.92 kB
+dist/assets/badges-CaEojHxe.js                      4.32 kB │ gzip:   1.67 kB
+dist/assets/store-BzK4ljaB.js                       4.54 kB │ gzip:   1.85 kB
+dist/assets/CategoryBySearch-BSVOwMGL.js            4.66 kB │ gzip:   1.82 kB
+dist/assets/mapsPosition-BLpAY5Cy.js                4.86 kB │ gzip:   2.14 kB
+dist/assets/keywords-ByTZVb76.js                    4.98 kB │ gzip:   2.33 kB
+dist/assets/recommendedChoose-Ce1FJ8Lw.js           5.29 kB │ gzip:   2.35 kB
+dist/assets/results-DDt2afJP.js                     5.68 kB │ gzip:   2.33 kB
+dist/assets/store-Cm8ccn_h.js                       6.02 kB │ gzip:   2.28 kB
+dist/assets/LinkResults-C6tiQ-OC.js                 6.13 kB │ gzip:   2.42 kB
+dist/assets/LinkSpend-CVMVn6ZE.js                   6.37 kB │ gzip:   2.64 kB
+dist/assets/ResearchRead-Dm3XHg5n.js                6.45 kB │ gzip:   2.87 kB
+dist/assets/DifficultyControl-DXDRgPPT.js           6.47 kB │ gzip:   2.84 kB
+dist/assets/plain-DZuFBp2k.js                       6.58 kB │ gzip:   2.90 kB
+dist/assets/Requests-Dy2qZ0I6.js                    6.68 kB │ gzip:   2.56 kB
+dist/assets/columns-IlND-o0P.js                     6.72 kB │ gzip:   1.96 kB
+dist/assets/client-q_tLRPAE.js                      6.93 kB │ gzip:   2.91 kB
+dist/assets/useBacklinks-BLkxthq4.js                7.06 kB │ gzip:   2.85 kB
+dist/assets/price-D0SsYP6-.js                       7.25 kB │ gzip:   2.69 kB
+dist/assets/CheckAgain-CC4ZtSf-.js                  7.69 kB │ gzip:   3.45 kB
+dist/assets/client-Hpi3mYYl.js                      8.00 kB │ gzip:   3.31 kB
+dist/assets/PinMap-_2qKriCm.js                      8.45 kB │ gzip:   3.53 kB
+dist/assets/DecisionActions-CZh3kdJk.js             8.84 kB │ gzip:   3.18 kB
+dist/assets/decisions-ulTKra4T.js                  10.14 kB │ gzip:   4.35 kB
+dist/assets/VerifySettings-C9iP00XL.js             10.17 kB │ gzip:   3.66 kB
+dist/assets/backlinkGap-2M4P6jJs.js                10.21 kB │ gzip:   3.89 kB
+dist/assets/GamePlan-BBhXHJL_.js                   10.71 kB │ gzip:   4.13 kB
+dist/assets/PlanLinkForm-CHL8O9Nd.js               10.92 kB │ gzip:   4.40 kB
+dist/assets/WorkRow-BjgXX150.js                    11.24 kB │ gzip:   4.00 kB
+dist/assets/Campaigns-1R0SIzuy.js                  12.22 kB │ gzip:   4.71 kB
+dist/assets/Pages-BwvholZN.js                      12.37 kB │ gzip:   4.97 kB
+dist/assets/DidItWork-Bvd4OYqt.js                  12.94 kB │ gzip:   4.65 kB
+dist/assets/WhatWorked-StqpoZeR.js                 12.97 kB │ gzip:   4.33 kB
+dist/assets/Package-BUwWPL86.js                    13.40 kB │ gzip:   4.18 kB
+dist/assets/LinkmapScore-xgz719Dg.js               13.70 kB │ gzip:   4.54 kB
+dist/assets/lsa-CF6zkDHA.js                        14.05 kB │ gzip:   5.24 kB
+dist/assets/derive-BoGQRjUU.js                     14.36 kB │ gzip:   5.93 kB
+dist/assets/checks-o1z0r7JW.js                     14.74 kB │ gzip:   6.36 kB
+dist/assets/KitData-C4XQEnn8.js                    14.91 kB │ gzip:   5.56 kB
+dist/assets/Settings-BGFkYRDB.js                   15.60 kB │ gzip:   5.77 kB
+dist/assets/DetailDrawer-BY4wJmfu.js               15.84 kB │ gzip:   6.18 kB
+dist/assets/CommandBar-DZtY644r.js                 16.05 kB │ gzip:   6.16 kB
+dist/assets/KeywordLocation-WL2zqo9F.js            16.77 kB │ gzip:   6.27 kB
+dist/assets/Cannibalisation-CsWMiUxx.js            18.32 kB │ gzip:   6.34 kB
+dist/assets/SourceGapRow-DwBF8cgG.js               22.31 kB │ gzip:   5.98 kB
+dist/assets/Keywords-BQ3-68xs.js                   24.00 kB │ gzip:   8.43 kB
+dist/assets/NoteMarkers-BZTwUZH4.js                25.30 kB │ gzip:   8.94 kB
+dist/assets/Portfolio-XOxsJwmr.js                  25.72 kB │ gzip:   8.52 kB
+dist/assets/Issues-C71uluwx.js                     27.24 kB │ gzip:   8.84 kB
+dist/assets/TimeZoneCard-DMyW3DTt.js               27.44 kB │ gzip:   9.28 kB
+dist/assets/HistoryGroups-sv5LK58s.js              32.60 kB │ gzip:  10.39 kB
+dist/assets/Anchors-CyNGd8TC.js                    33.53 kB │ gzip:  11.39 kB
+dist/assets/SerpTracker-CpXngCFY.js                34.21 kB │ gzip:  11.85 kB
+dist/assets/WorkPlan-eQijls-b.js                   35.83 kB │ gzip:  11.92 kB
+dist/assets/BacklinkImports-CNQThOiY.js            36.53 kB │ gzip:  12.94 kB
+dist/assets/Keywords-B8VhaRpA.js                   41.99 kB │ gzip:  14.09 kB
+dist/assets/TodaysFocus-CGYEKWSm.js                43.27 kB │ gzip:  14.48 kB
+dist/assets/PrReleases-dDCQz0t7.js                 45.98 kB │ gzip:  15.33 kB
+dist/assets/richCopy-C-gN7sqo.js                   49.58 kB │ gzip:  17.82 kB
+dist/assets/Timeline-C8qX8oEj.js                   50.05 kB │ gzip:  15.48 kB
+dist/assets/KeywordPage-BBLNzYWd.js                51.66 kB │ gzip:  17.12 kB
+dist/assets/Market-DQtVG5nb.js                     52.61 kB │ gzip:  16.28 kB
+dist/assets/LinkPlan-auhOJkFp.js                   60.03 kB │ gzip:  19.64 kB
+dist/assets/Imports-B6ou3ygm.js                    61.51 kB │ gzip:  19.95 kB
+dist/assets/Schema-Ct0Yycy3.js                     64.16 kB │ gzip:  22.46 kB
+dist/assets/CadenceSelect-C_ExxdS4.js              69.73 kB │ gzip:  22.54 kB
+dist/assets/Costs-S8CNvHRX.js                      77.41 kB │ gzip:  23.17 kB
+dist/assets/AiVisibility-DiQik_AI.js               77.53 kB │ gzip:  23.51 kB
+dist/assets/DataTable-DeLzj44F.js                  91.42 kB │ gzip:  26.34 kB
+dist/assets/Reports-CTRBbWT8.js                    96.11 kB │ gzip:  30.29 kB
+dist/assets/jszip.min-Dn1BACB3.js                  97.54 kB │ gzip:  30.32 kB
+dist/assets/RankTracker-9_jJ9Ro4.js               102.41 kB │ gzip:  32.38 kB
+dist/assets/Locations-C59hln2H.js                 119.82 kB │ gzip:  36.49 kB
+dist/assets/Competitors-EzeeDeMs.js               121.44 kB │ gzip:  35.85 kB
+dist/assets/LinkMarketplace-Drv6KoxG.js           130.27 kB │ gzip:  42.01 kB
+dist/assets/generateCategoricalChart-BAyjK-L8.js  134.55 kB │ gzip:  33.12 kB
+dist/assets/leaflet-src-CMWNhUup.js               150.05 kB │ gzip:  43.59 kB
+dist/assets/Client-DzXccEyO.js                    182.90 kB │ gzip:  57.00 kB
+dist/assets/ReferenceDot-CAsMJ_9f.js              260.14 kB │ gzip:  77.45 kB
+dist/assets/RichEditor-DpQW4uN6.js                407.94 kB │ gzip: 128.77 kB
+dist/assets/Backlinks-CRpY6xAR.js                 457.28 kB │ gzip: 159.49 kB
+dist/assets/index-C-hvmZxl.js                     859.81 kB │ gzip: 287.98 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 8.00s
+
+
+Additional baseline comparison (not a required Slack check):
+$ node test/reports_check.mjs
+Exit: 1 — same failure on this branch and the unchanged 2bcbfefc baseline.
+The old test expects a report client without the newer reporting classification to appear in the included roster. No production eligibility rule or old test was changed for this task.
+
+  ✓ store: a draft is rebuilt in place; approve locks it for good (rebuild and edit refused, the page unchanged); a 192-bit private link that can be replaced or revoked; a draft is never served
+  ✓ service: no draft before the 4th, then one per active client (a failure doesn't stop the rest, the next pass retries it, unchanged drafts keep their version after a late-data re-read); evidence runs first; headline edits pass the hard rules and survive a rebuild; an approved report refuses everything; no network was touched
+(node:14035) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
++ actual - expected
+
++ []
+- [
+-   [
+-     'Report Test Shop',
+-     'none'
+-   ]
+- ]
+
+    at file:///private/tmp/ranklens-slack-next/test/reports_check.mjs:148:10
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: [],
+  expected: [ [ 'Report Test Shop', 'none' ] ],
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v22.22.3
+
+Unchanged baseline output:
+  ✓ store: a draft is rebuilt in place; approve locks it for good (rebuild and edit refused, the page unchanged); a 192-bit private link that can be replaced or revoked; a draft is never served
+  ✓ service: no draft before the 4th, then one per active client (a failure doesn't stop the rest, the next pass retries it, unchanged drafts keep their version after a late-data re-read); evidence runs first; headline edits pass the hard rules and survive a rebuild; an approved report refuses everything; no network was touched
+(node:14240) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
++ actual - expected
+
++ []
+- [
+-   [
+-     'Report Test Shop',
+-     'none'
+-   ]
+- ]
+
+    at file:///private/tmp/ranklens-slack-baseline/test/reports_check.mjs:148:10
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: [],
+  expected: [ [ 'Report Test Shop', 'none' ] ],
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v22.22.3
