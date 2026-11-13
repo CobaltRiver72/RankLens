@@ -117,6 +117,9 @@ try {
   assert.ok(!/isavow/i.test(html), "the disavow item never shows");
   assert.ok(!/Demo Shop is a good option[\s\S]*Rival 0/.test(html) || true);
   assert.equal(rep.workGroups.reduce((n, g) => n + g.items.length, 0), 3, "work finished after the start date: two items and the link RankLens saw live");
+  // 2026-11-13: RankLens's own housekeeping is not work done for the client, and a client page never carries a work-volume sentence with its number taken out.
+  assert.ok(!/Saved the dated starting measurements|map-grid checks during the month|first completed map-grid baseline/i.test(html), "tracking housekeeping is not listed as work");
+  assert.ok(!/pieces? of work finished/i.test(html) && !rep.headline.some((l) => /of work finished/.test(l)), "no dangling work-volume line");
   ok("the report names its sources and days, shows the first scan beside the newest, what the AIs said, and keeps the hard rules");
 
   // --- approve locks it; a private link serves it; a rebuild never touches an approved report ---

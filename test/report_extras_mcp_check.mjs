@@ -14,8 +14,8 @@ const now = Date.now();
 const NAPLES = "Naples,Florida,United States";
 const DAY = 86_400_000;
 const HOME = { lat: 26.1421, lng: -81.7948 };
-const P = { id: "p-rx", name: "So Fresh Test Detailers", client: "https://sofresh.invalid/", domain: "sofresh.invalid", createdAt: 1, updatedAt: 1, rankSchedule: { cadence: "daily", depth: 20 }, business: { gmbName: "So Fresh Test Detailers", telephone: "(239) 555-0111" } };
-const P2 = { id: "p-rx2", name: "Nothing Set Up", client: "https://nothing.invalid/", domain: "nothing.invalid", createdAt: 1, updatedAt: 1 };
+const P = { id: "p-rx", name: "So Fresh Test Detailers", client: "https://sofresh.invalid/", domain: "sofresh.invalid", createdAt: 1, updatedAt: 1, rankSchedule: { cadence: "daily", depth: 20 }, business: { gmbName: "So Fresh Test Detailers", telephone: "(239) 555-0111" }, reportingClassification: { status: "seo", source: "test" } };
+const P2 = { id: "p-rx2", name: "Nothing Set Up", client: "https://nothing.invalid/", domain: "nothing.invalid", createdAt: 1, updatedAt: 1, reportingClassification: { status: "seo", source: "test" } };
 const kw = (query, location = "Naples, FL") => ({ id: `${P.id}|${query}`, projectId: P.id, query, status: "active", addedAt: 1, location });
 const lsaItems = [
   { type: "local_services", rankGroup: 1, title: "Rival Detailing", domain: "rival.invalid", ratingValue: 4.9, ratingVotes: 300 },

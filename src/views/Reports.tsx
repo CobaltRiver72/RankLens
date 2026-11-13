@@ -13,11 +13,10 @@ import * as React from "react";
 import { Check, FileText, Loader2, Lock, RefreshCw } from "lucide-react";
 import { db } from "@/lib/db";
 import { flushSync } from "@/lib/vault";
-import { isoDay } from "@/lib/placement/results";
 import { lineProblem } from "@/lib/report/evidence";
 import { monthLabel, prevMonth } from "@/lib/report/monthly";
 import { reportFileName, withHtmlTitle } from "@/lib/reports/fileName";
-import { reportApprove, reportBuildBackground, reportHeadline, reportList, reportOne, reportReopen, reportVersion, reportSection, reportShare, type ReportListRow, type StoredReport } from "@/lib/reports/client";
+import { pageNowWithAssets, withPageAssets, reportApprove, reportBuildBackground, reportClassifyApply, reportClassifyPreview, reportHeadline, reportList, reportOne, reportReopen, reportVersion, reportSection, reportShare, type ReportListRow, type StoredReport } from "@/lib/reports/client";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollView } from "@/components/ViewContainer";
@@ -31,18 +30,22 @@ import { Note } from "@/components/ui/note";
 import { Section } from "@/components/ui/section";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
 import { Toolbar } from "@/components/ui/toolbar";
-import { fmtDate, fmtDateTime } from "@/lib/ui/format";
+import { dayInZone, fmtDate, fmtDateTime } from "@/lib/ui/format";
 import { useAppState, useScreenTab } from "@/store/appState";
 import { SinceReports } from "@/views/reports/Since";
 import { PortfolioReport } from "@/views/reports/PortfolioReport";
 import { ReportSettings } from "@/views/reports/Settings";
 import { BrandDiffNote, BrandSelect } from "@/views/reports/BrandPicker";
 import { Customise } from "@/views/reports/Customise";
+import { ReadinessCard } from "@/views/reports/ReadinessCard";
 import { ClientList, ErrorNote, FullScreenReport, PrivateLink, ReportFrame, ReportViewButtons, Reading, fail, usePreparedBy, type Failure, type StatusSpec } from "@/views/reports/parts";
+
+/** The month it is now for the owner (their time zone, the one the server builds and approves by), not the browser's UTC day. */
+const ownerMonth = () => dayInZone(Date.now()).slice(0, 7);
 
 function lastMonths(n: number): string[] {
   const out: string[] = [];
-  let m = isoDay(Date.now()).slice(0, 7);
+  let m = ownerMonth();
   for (let i = 0; i < n; i++) {
     m = prevMonth(m);
     out.push(m);
@@ -93,7 +96,7 @@ export function Reports() {
 
 function MonthlyReports({ onSettings, onDirtyChange }: { onSettings: () => void; onDirtyChange: (value: boolean) => void }) {
   // The month still running comes first as a preview ("so far"): it can be read and rebuilt, not approved; the finished one builds itself on the 4th.
-  const current = React.useMemo(() => isoDay(Date.now()).slice(0, 7), []);
+  const current = React.useMemo(() => ownerMonth(), []);
   const months = React.useMemo(() => [current, ...lastMonths(12)], [current]);
   const [month, setMonth] = React.useState(months[1]);
   // The default "Prepared by" is set in Settings.
@@ -215,6 +218,8 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
   const buildPoll=React.useRef<AbortController|null>(null);
   React.useEffect(()=>()=>buildPoll.current?.abort(),[]);
   const [error, setError] = React.useState<Failure | null>(null);
+  // A plain sentence that is not a failure (the draft was rebuilt elsewhere while it was open).
+  const [notice, setNotice] = React.useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = React.useState(0);
   // Edits still in the editor (headline or a work line): Approve would lock the page without them, so it waits until they are saved or undone.
   const [unsaved, setUnsaved] = React.useState(false);
@@ -238,6 +243,25 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
       controller.abort();
     };
   }, [row.client, month, brandVersion, loadAttempt]);
+  // The list was read again (the tab was shown) and says something else about this report than the panel does: it was built, rebuilt or approved elsewhere
+  // (the automatic pass, Slack, another tab). Read the report again instead of leaving "not built yet" beside a "Needs review" chip.
+  React.useEffect(() => {
+    if (rep === undefined || busy) return;
+    if ((rep?.status ?? "none") !== row.status) setLoadAttempt((v) => v + 1);
+  }, [row.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The page arrives without its fonts and logos (they are ~250 KB and the same every time): they are read once and put back.
+  const [fetchedPage, setFetchedPage] = React.useState<{ of: StoredReport; html: string } | null>(null);
+  const pageNow = rep ? pageNowWithAssets(rep) : null;
+  React.useEffect(() => {
+    if (!rep || pageNowWithAssets(rep) !== null) return;
+    const controller = new AbortController();
+    withPageAssets(rep, controller.signal).then(
+      (html) => !controller.signal.aborted && setFetchedPage({ of: rep, html }),
+      (e) => !controller.signal.aborted && setError(fail(e, "load the report page")),
+    );
+    return () => controller.abort();
+  }, [rep]);
+  const pageHtml = pageNow ?? (fetchedPage && fetchedPage.of === rep ? fetchedPage.html : null);
   // Unsaved lines are asked about before the screen, the client or the month changes (the sidebar goes through the nav guard).
   React.useLayoutEffect(() => {
     onDirty(unsaved);
@@ -251,11 +275,17 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
   async function act(name: string, fn: () => Promise<{ report: StoredReport }>, doing: string) {
     setBusy(name);
     setError(null);
+    setNotice(null);
     try {
       setRep((await fn()).report);
       await onChanged();
     } catch (e) {
-      setError(fail(e, doing));
+      const code = (e as { code?: string }).code;
+      if (code === "draft-changed" || code === "draft-building") {
+        // Approve names the draft that was reviewed; it was rebuilt or edited elsewhere since. Nothing was approved: show the current draft again.
+        setNotice(code === "draft-building" ? "This draft is being updated on the server. Nothing was approved. Read it again when the update is done, then approve." : "This draft changed after you opened it (it was rebuilt or edited elsewhere). Nothing was approved. It is shown again now: read it, then approve.");
+        setLoadAttempt((v) => v + 1);
+      } else setError(fail(e, doing));
     } finally {
       setBusy(null);
     }
@@ -265,11 +295,11 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
     setBusy('build');setError(null);setBuildMessage('Updating this draft from saved evidence. Your edits stay in place.');
     void reportBuildBackground(row.client,month,preparedBy,{signal:controller.signal}).then(async result=>{
       if('pending' in result){setBuildMessage('This update is still running on the server. Rebuild draft reconnects to the same update; your saved draft remains available.');return;}
-      setRep(result.report);setBuildMessage('Draft updated.');await onChanged();
+      setRep(result.report);setBuildMessage(result.interrupted?'The update was cut off because the server restarted. This is the saved draft from before. Press Rebuild draft to run the update again.':'Draft updated.');await onChanged();
     }).catch(e=>{if(!controller.signal.aborted){setBuildMessage(null);setError(fail(e,'check the report update'));}}).finally(()=>{if(!controller.signal.aborted)setBusy(null);});
   };
   if (rep === undefined) return <Card className="space-y-3 p-4"><h2 className="text-base font-semibold">{row.name} · {monthLabel(month)}</h2>{error ? <ErrorNote error={error} onRetry={() => setLoadAttempt((v) => v + 1)} /> : <Reading label={`Opening ${row.name}’s report…`} />}</Card>;
-  if (rep === null && row.eligibility?.included === false) return <Card className="p-4 text-sm">Excluded from SEO reporting: {row.eligibility.reason}. No stored report for this month.</Card>;
+  if (rep === null && row.eligibility?.included === false) return <ClassifyCard row={row} onDone={onChanged} />;
   if (rep === null)
     return (
       <Card className="space-y-3 p-4">
@@ -285,11 +315,13 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
     );
   const approved = rep.status === "approved";
   // A month still running is a preview: readable and rebuildable, never approved.
-  const running = month >= isoDay(Date.now()).slice(0, 7);
+  const running = month >= ownerMonth();
   const link = rep.share ? `${window.location.origin}${rep.share.path}` : null;
   // The report page's title is the PDF's file name: "NVS-Customs-October-2026-SEO-Report".
-  const fileName = reportFileName({ kind: "monthly", client: row.name, month });
-  const html = withHtmlTitle(rep.html, fileName);
+  // A draft (a reopened report included) is saved under a name that says so, so it is never mistaken for the approved file.
+  const baseName = reportFileName({ kind: "monthly", client: row.name, month });
+  const fileName = approved ? baseName : `${baseName}-DRAFT`;
+  const html = withHtmlTitle(pageHtml ?? "", fileName);
   const heading = `${row.name} · ${monthLabel(month)}`;
   return (
     <Section
@@ -320,7 +352,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
             if (window.confirm("Reopen this report? It becomes a draft again so you can rebuild and edit it. The client's link keeps showing the approved version until you approve again.")) void act("reopen", () => reportReopen(row.client, month), "reopen the report");
           }}>{busy === "reopen" && <Loader2 className="animate-spin" aria-hidden />}Reopen</Button>}
           <ReportViewButtons downloading={busy === "pdf"} disabled={!!busy} onDownload={() => { setBusy("pdf"); void downloadMonthlyPdf(row.client,month,fileName).catch(e=>setError(fail(e,"download the PDF"))).finally(()=>setBusy(null)); }} onFull={() => setFull(true)} />
-          {!approved && row.eligibility?.included !== false && <ConfirmCost label="Approve" variant="outline" icon={<Check aria-hidden />} disabled={!!busy || unsaved || running || rep.report?.readiness?.state==="invalid"} busy={busy === "approve"} onConfirm={() => void act("approve", () => reportApprove(row.client, month), "approve the report")} />}
+          {!approved && row.eligibility?.included !== false && <ConfirmCost label="Approve" variant="outline" icon={<Check aria-hidden />} disabled={!!busy || unsaved || running || rep.report?.readiness?.state==="invalid"} busy={busy === "approve"} onConfirm={() => void act("approve", () => reportApprove(row.client, month, rep.builtAt), "approve the report")} />}
         </>
       }
     >
@@ -332,6 +364,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
       {!approved && !running && <p className="text-xs text-muted-foreground">Approving locks this version. You can reopen it later to rebuild or edit. Its private link shows the approved version. RankLens never sends it to anyone: sending stays your action.</p>}
       {unsaved && !approved && <Note tone="warning">You have edits that aren't saved. Save or undo them before you approve: approving locks the page as it is now.</Note>}
       {buildMessage && <Note tone="info"><span role="status">{buildMessage}</span></Note>}
+      {notice && <Note tone="warning"><span role="status">{notice}</span></Note>}
       <ErrorNote error={error} />
       {!approved && (rep.approvedVersions?.length ?? 0) > 0 && <Note tone="info">This is a draft again. The client's private link keeps showing the last approved version until you approve again. Download PDF gives this draft.</Note>}
       {(rep.approvedVersions?.length ?? 0) > 0 && <Card className="space-y-3 p-4">
@@ -344,7 +377,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
           }}>Open read-only</Button>
         </div>)}
       </Card>}
-      {earlier && <FullScreenReport open onClose={() => setEarlier(null)} title={`${heading} · Earlier approved version (read-only)`} html={earlier.html} fileName={`${fileName}-version-${earlier.id}`} />}
+      {earlier && <FullScreenReport open onClose={() => setEarlier(null)} title={`${heading} · Earlier approved version (read-only)`} html={earlier.html} fileName={`${baseName}-approved-version-${earlier.id}`} />}
       {(approved || (rep.approvedVersions?.length ?? 0) > 0) && (
         <PrivateLink
           link={link}
@@ -366,15 +399,53 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
           />
         </Card>
       )}
-      {!approved && rep.report?.readiness && <Card className="space-y-2 p-4"><h3 className="font-semibold">Report readiness: {rep.report.readiness.state}</h3><p className="text-sm">Shared standard: {rep.report.policy?.name} ({rep.report.policy?.version})</p>{rep.report.readiness.exceptions.map(e=><Note key={e.id} tone="warning">{e.message} {e.action}</Note>)}<details><summary className="text-sm">Sources and dates</summary>{rep.report.readiness.dataHealth.map(d=><p key={d.source} className="text-sm">{d.source}: {d.state}. {d.reason}</p>)}</details></Card>}
-      {!approved && row.eligibility?.included !== false && rep.report && <IdentityReview client={rep.client} rows={(rep.report.search?.queryRows??[]).filter(q=>q.brandClass==="unclassified")} onSaved={()=>void onChanged()} />}
+      {!approved && rep.report?.readiness && <ReadinessCard readiness={rep.report.readiness} standard={rep.report.policy} />}
+      {!approved && row.eligibility?.included !== false && rep.report && <IdentityReview client={rep.client} month={rep.month} total={rep.report.identityReview?.total ?? 0} rows={rep.report.identityReview?.rows ?? []} onSaved={()=>void onChanged()} />}
       {!approved && row.eligibility?.included !== false && <GbpPerformance clientId={rep.client} month={month} />}
       {!approved && row.eligibility?.included !== false && rep.report && <Customise rep={rep} onReport={(r) => (setRep(r), void onChanged())} />}
       {!approved && row.eligibility?.included !== false && rep.report && <Editor rep={rep} locked={!!busy} onUnsaved={setUnsaved} onSaved={(r) => (setRep(r), void onChanged())} onRebuild={build} />}
       <BrandDiffNote clientId={row.client} shown={rep.brand} />
-      <ReportFrame ref={frame} title={`${row.name} — ${monthLabel(month)}`} html={html} />
-      <FullScreenReport onDownload={() => { void downloadMonthlyPdf(row.client,month,fileName).catch(e=>setError(fail(e,"download the PDF"))); }} open={full} onClose={() => setFull(false)} title={heading} html={html} fileName={fileName} />
+      {pageHtml === null ? <Reading label="Loading the report page…" /> : <ReportFrame ref={frame} title={`${row.name} — ${monthLabel(month)}`} html={html} />}
+      {pageHtml !== null && <FullScreenReport onDownload={() => { void downloadMonthlyPdf(row.client,month,fileName).catch(e=>setError(fail(e,"download the PDF"))); }} open={full} onClose={() => setFull(false)} title={heading} html={html} fileName={fileName} />}
     </Section>
+  );
+}
+
+/**
+ * A client left out of the monthly SEO reports. Most are left out on purpose (offboarded, website only, a sample). A client that is simply new has no decision
+ * yet ("Reporting classification required"): it is never reported until the owner says yes, and this is where the owner says it.
+ */
+function ClassifyCard({ row, onDone }: { row: ReportListRow; onDone: () => Promise<void> }) {
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<Failure | null>(null);
+  const undecided = /classification required/i.test(row.eligibility?.reason ?? "");
+  async function include() {
+    if (!window.confirm(`Include ${row.name} in the monthly SEO reports? Its draft is then built on the 4th of each month, like the other clients. Nothing is sent to the client.`)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { reviewToken } = await reportClassifyPreview(row.client);
+      await reportClassifyApply(row.client, reviewToken);
+      await onDone();
+    } catch (e) {
+      setError(fail(e, "include this client"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card className="space-y-3 p-4 text-sm">
+      <p>Excluded from SEO reporting: {row.eligibility?.reason}. No stored report for this month.</p>
+      {undecided && (
+        <>
+          <p className="text-xs text-muted-foreground">This client has not been set up for monthly reports yet, so none is built. Include it when it should get one.</p>
+          <Button variant="outline" disabled={busy} onClick={() => void include()}>
+            {busy && <Loader2 className="animate-spin" aria-hidden />}Include in monthly SEO reports
+          </Button>
+        </>
+      )}
+      <ErrorNote error={error} />
+    </Card>
   );
 }
 
@@ -385,7 +456,16 @@ function Editor({ rep, locked, onUnsaved, onSaved, onRebuild }: { rep: StoredRep
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState<Failure | null>(null);
   const [workEdits, setWorkEdits] = React.useState<Record<string, string>>({});
-  React.useEffect(() => setLines(report.headline), [report.headline]);
+  // The lines follow the report's headline only when it really changed and the owner has not typed over the old one: a new report object (a rebuild, a picture
+  // choice, a section toggle) with the same headline must not throw away what is being typed.
+  const shownHeadline = JSON.stringify(report.headline);
+  const lastShown = React.useRef(shownHeadline);
+  React.useEffect(() => {
+    if (lastShown.current === shownHeadline) return;
+    const untouched = JSON.stringify(lines) === lastShown.current;
+    lastShown.current = shownHeadline;
+    if (untouched) setLines(report.headline);
+  }, [shownHeadline]); // eslint-disable-line react-hooks/exhaustive-deps
   const problems = lines.map((l) => (l.trim() ? lineProblem(l) : null));
   const dirty = JSON.stringify(lines) !== JSON.stringify(report.headline);
   const workDirty = workLinesDirty(report, workEdits);

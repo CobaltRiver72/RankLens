@@ -67,7 +67,8 @@ const readLocal = (client, extra = {}) =>
     { month: MONTH, ...extra },
   );
 const readiness = (local) => reportReadiness(buildReport({ ...monthlyInput(), month: MONTH, local }));
-const messages = (r) => r.exceptions.filter((e) => /hidden/.test(e.message)).map((e) => e.message);
+/** The hidden-grid lines of the readiness: one item that says the line itself, or (several) a count with each keyword's line under it (the shared readiness shape). */
+const messages = (r) => r.exceptions.filter((e) => e.id === "map-grid-hidden").flatMap((e) => e.details ?? [e.message]);
 
 try {
   const p = project();
@@ -93,7 +94,7 @@ try {
     assert.ok(r.notes.includes(local.notes[0]), "the report carries the note for whoever reviews it");
     const ready = readiness(local);
     assert.deepEqual(messages(ready), [local.notes[0]], "readiness lists the hidden keyword by name");
-    assert.equal(ready.exceptions.find((e) => /hidden/.test(e.message)).level, "review");
+    assert.equal(ready.exceptions.find((e) => e.id === "map-grid-hidden").level, "review");
     assert.doesNotMatch(JSON.stringify(ready.exceptions.map((e) => [e.message, e.action])), /map-identity|Map identity/i);
     ok("one bad grid, one good grid: the good grids show, the bad one is hidden and named in plain words");
   }
@@ -122,6 +123,8 @@ try {
       'Map grid for "ppf miami" hidden: the October scan found the shop nowhere, but a later scan found it. Check that scan.',
       'Map grid for "tint miami" hidden: the October scan found the shop nowhere, but a later scan found it. Check that scan.',
     ], "each hidden keyword is named");
+    const item = readiness(local).exceptions.find((e) => e.id === "map-grid-hidden");
+    assert.equal(item.message, '2 map grids are hidden: "ppf miami", "tint miami". Check those scans.', "one readiness item with the keywords in its words, a line for each under it");
     ok("every grid bad: no map section, each keyword named in readiness");
   }
 

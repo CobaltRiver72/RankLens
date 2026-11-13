@@ -5,6 +5,7 @@ import {Card} from '@/components/ui/card';
 import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
 import type {GbpPerformancePart} from '@/lib/report/gbpPart';
+import {plainSourceStatus} from '@/lib/report/readinessWords';
 
 const LABEL:Record<string,string>={CALL_CLICKS:'Call-button taps',BUSINESS_DIRECTION_REQUESTS:'Direction requests',WEBSITE_CLICKS:'Website-link clicks',BUSINESS_IMPRESSIONS_DESKTOP_MAPS:'Profile appearances on Maps, computer',BUSINESS_IMPRESSIONS_DESKTOP_SEARCH:'Profile appearances on Search, computer',BUSINESS_IMPRESSIONS_MOBILE_MAPS:'Profile appearances on Maps, phone',BUSINESS_IMPRESSIONS_MOBILE_SEARCH:'Profile appearances on Search, phone'};
 async function api(path:string,body?:unknown){const r=await fetch('/api/reports/gbp-performance'+path,{cache:'no-store',...(body!==undefined?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});const b=await r.json();if(!r.ok||b.ok===false)throw Error(b.message??`Could not read profile performance (${r.status}).`);return b;}
@@ -21,7 +22,7 @@ export function GbpPerformance({clientId,month}:{clientId:string;month:string}){
   return <Card className="space-y-3 p-4">
     <h3 className="font-semibold">Google listing actions</h3>
     {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
-    <p className="text-sm">{part?.state??'Reading source status'}{part?.reason?`: ${part.reason}`:''}</p>
+    <p className="text-sm">{part?plainSourceStatus('Google Business Profile',part.state,part.reason??''):'Reading source status…'}</p>
     {part?.source&&<p className="text-xs text-muted-foreground">{part.source}; {part.period.start} to {part.period.end}; {part.timeZone??'source time zone not recorded'}. {part.exportedAt?`Exported ${new Date(part.exportedAt).toISOString()}.`:part.fetchedAt?`Read ${new Date(part.fetchedAt).toISOString()}.`:''}</p>}
     {!!part&&Object.entries(part.metrics).length>0&&<table className="w-full text-sm"><thead><tr><th className="text-left">Native action</th><th>Recorded count</th><th>Days covered</th></tr></thead><tbody>{Object.entries(part.metrics).map(([metric,m])=><tr key={metric}><td>{LABEL[metric]??metric}</td><td className="text-center">{m.value??'Unavailable'}</td><td className="text-center">{m.days} of {m.expectedDays}; {m.state}</td></tr>)}</tbody></table>}
     <p className="text-xs text-muted-foreground">Call-button taps are not answered calls. Direction requests are not confirmed visits. Profile actions can include organic and advertising exposure. They remain separate from Analytics website sessions and recorded lead events.</p>

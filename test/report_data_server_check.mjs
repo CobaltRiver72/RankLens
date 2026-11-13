@@ -2,6 +2,7 @@
 // Run: node test/report_data_server_check.mjs
 import assert from "node:assert/strict";
 import path from "node:path";
+import { REPORT_RELEASE_ID } from "../server/reportPolicy.mjs";
 import { openMarketStore } from "../server/marketStore.mjs";
 import { startThrowawayServer } from "./lib/throwawayServer.mjs";
 
@@ -27,10 +28,10 @@ const srv = await startThrowawayServer({
   },
 });
 try {
-  assert.equal((await srv.putVault({ project: [{ id: "c1", name: "Demo Shop", client: "https://demo-shop.invalid/", createdAt: 1, updatedAt: 1 }], trackedKeyword: [{id:"tk",projectId:"c1",query:"ceramic coating naples",status:"active",location:"Naples,Florida,United States",addedAt:1}], servicePage: [{id:"core-tint",projectId:"c1",name:"Window Tinting",url:"https://demo-shop.invalid/window-tinting/",core:true,keywords:["ceramic coating naples"]}], workItem: [], annotation: [], issue: [], "~tombstones": [] })).status, 200);
+  assert.equal((await srv.putVault({ project: [{ id: "c1", name: "Demo Shop", client: "https://demo-shop.invalid/", createdAt: 1, updatedAt: 1, reportingClassification: { status: "seo", source: "test" } }], trackedKeyword: [{id:"tk",projectId:"c1",query:"ceramic coating naples",status:"active",location:"Naples,Florida,United States",addedAt:1}], servicePage: [{id:"core-tint",projectId:"c1",name:"Window Tinting",url:"https://demo-shop.invalid/window-tinting/",core:true,keywords:["ceramic coating naples"]}], workItem: [], annotation: [], issue: [], "~tombstones": [] })).status, 200);
   assert.equal((await srv.app("POST","/api/reports/prefs?client=c1",{prefs:{settings:{device:"desktop"}}})).status,200,"fixture explicitly selects its recorded Computer source");
   const built = (await srv.app("POST", "/api/reports/build?client=c1&month=2026-09", {})).body;
-  assert.equal(built.ok,true,JSON.stringify(built));assert.equal(built.report.report.builtWith.release,'report-polish-2026-11-10-r2');assert.equal(built.report.report.setup.services.length,1,"Default server builder reads every actual core service, not an empty MCP-only inventory");assert.match(built.report.report.setup.cohort,/core-tint/);
+  assert.equal(built.ok,true,JSON.stringify(built));assert.equal(built.report.report.builtWith.release,REPORT_RELEASE_ID);assert.equal(built.report.report.setup.services.length,1,"Default server builder reads every actual core service, not an empty MCP-only inventory");assert.match(built.report.report.setup.cohort,/core-tint/);
   const d = (await srv.app("GET", "/api/market/report-data?client=c1&month=2026-09")).body;
   assert.equal(d.ok, true, JSON.stringify(d));
   const k = d.rankings.keywords.find((x) => x.keyword === "ceramic coating naples");

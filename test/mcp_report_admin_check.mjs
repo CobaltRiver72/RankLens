@@ -57,7 +57,7 @@ const srv = await startThrowawayServer({
   },
 });
 try {
-  const mk = (id, name, extra = {}) => ({ id, name, client: `${id}.invalid`, domain: `${id}.invalid`, createdAt: 1, updatedAt: 1, ...extra });
+  const mk = (id, name, extra = {}) => ({ id, name, client: `${id}.invalid`, domain: `${id}.invalid`, createdAt: 1, updatedAt: 1, reportingClassification: { status: "seo", source: "test" }, ...extra });
   const A = mk("p-a", "Alpha Detail", { domain: "alpha.invalid", client: "alpha.invalid", gscProperty: SITE, aiTracking: { on: true, tier: "core", platforms: ["chatgpt"], cadence: "weekly", starredDaily: false, apiPromptLimit: 10 } });
   const B = mk("p-b", "Bravo Tint");
   const empty = { trackedKeyword: [], linkPlanItem: [], placementKit: [], placementVersion: [], authorProfile: [], workItem: [], annotation: [], issue: [], "~tombstones": [] };

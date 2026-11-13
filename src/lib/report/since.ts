@@ -17,7 +17,7 @@ import { esc } from "./monthly.ts";
 import { COVER_EYEBROW, renderBrandDoc, type BrandSection } from "./brand/skin.ts";
 import { bullet, honestBlock, indexedBars, kpiThen, statRow } from "./brand/parts.ts";
 import { TO_CONFIRM, plainText as P } from "./brand/plain.ts";
-import { buildWorkGroups, type GroupWork, type WorkGroup } from "./workGroups.ts";
+import { buildWorkGroups, defaultLine, internalSetupLine, TRACKING_KINDS, type GroupWork, type WorkGroup } from "./workGroups.ts";
 import { changeRatio } from "../ga4/numbers.ts";
 import { matchedRanks, sameScanGrid, type Snapshot, type SnapGridScan } from "./snapshot.ts";
 
@@ -144,7 +144,7 @@ export function sinceHeadline(f: SinceFigures, name: string): string[] {
   if (f.gridTop3.base != null && f.gridTop3.now != null) out.push(`On the map, the shop is in the top 3 at ${f.gridTop3.base}% of the spots scanned around it at the start, ${f.gridTop3.now}% now (${f.gridTop3.keywords} keyword${f.gridTop3.keywords === 1 ? "" : "s"}).`);
   if (f.aiNamed.baseOf && f.aiNamed.nowOf) out.push(`AI answers naming ${name}: ${f.aiNamed.baseHits} of ${f.aiNamed.baseOf} in the first round, ${f.aiNamed.nowHits} of ${f.aiNamed.nowOf} now.`);
   if (both(f.reviews)) out.push(`Google reviews: ${f.reviews.base} at the start, ${f.reviews.now} now${both(f.rating) ? `; rating ${f.rating.base} then, ${f.rating.now} now` : ""}.`);
-  if (f.workDone.now != null && f.workDone.base != null && f.workDone.now > f.workDone.base) out.push(`${f.workDone.now - f.workDone.base} piece${f.workDone.now - f.workDone.base === 1 ? "" : "s"} of work finished since the start.`);
+  // No "N pieces of work finished" line: a client page never states work volumes (clientWorkVolumeHtml takes the number out and leaves a sentence with no subject), and the on-page and off-page work are listed below.
   const found = f.issuesFound;
   const fixed = f.issuesFixed;
   if (found && fixed && found.now != null && found.base != null && fixed.now != null && fixed.base != null && found.now > 0) {
@@ -173,7 +173,7 @@ export interface SinceReport {
 
 /** Finished work since the start, as the client reads it (the same grouping and lines as the monthly report). */
 export function sinceWork(items: readonly (GroupWork & { status: string; kind: string; title: string })[], startedOn: string, asOf: string): WorkGroup[] {
-  const done = items.filter((w) => w.status === "done" && w.doneOn && w.doneOn >= startedOn && w.doneOn <= asOf && w.kind !== "disavow" && !/disavow/i.test(w.title));
+  const done = items.filter((w) => w.status === "done" && w.doneOn && w.doneOn >= startedOn && w.doneOn <= asOf && w.kind !== "disavow" && !/disavow/i.test(w.title) && !TRACKING_KINDS.has(w.kind) && !internalSetupLine(w.clientLine || defaultLine(w)));
   return buildWorkGroups(done);
 }
 

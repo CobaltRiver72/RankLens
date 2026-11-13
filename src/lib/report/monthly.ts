@@ -46,7 +46,7 @@ import { explainRankingCoverage } from "./headlineNumbers.ts";
 import { renderGbpHtml, gbpHeadline, gbpDeclines, type GbpReportPart } from "./gbpPart.ts";
 import { renderAiSearchHtml, renderAiKeywordsHtml, aiHeadline, aiDeclines, type AiKeywordsPart } from "./aiSearch.ts";
 import { TO_CONFIRM, figure, pageName, plainText as P, prettyLocation } from "./brand/plain.ts";
-import { buildDidItWork, buildWorkGroups, defaultLine, groupPhrase, type DidItWork, type WorkGroup } from "./workGroups.ts";
+import { buildDidItWork, buildWorkGroups, defaultLine, groupPhrase, internalSetupLine, TRACKING_KINDS, type DidItWork, type WorkGroup } from "./workGroups.ts";
 import { safeLine } from "./evidence.ts";
 import { reportMonthOf, showsInReport } from "../work/months.ts";
 import { isReviewReplyLine, suppressNewReviews } from "./reviewQuality.ts";
@@ -479,7 +479,14 @@ export function buildReport(i: ReportInput): ClientReport {
   const monthEnd = monthRange(i.month).end;
   const recentDone = work.filter((w) => w.status === "done" && w.doneOn && w.doneOn <= monthEnd && w.doneOn >= addDays(monthEnd, -100));
   const didItWork = buildDidItWork(recentDone, i.workNotes, monthEnd);
-  if (done.length) head(40, `${done.length} piece${done.length === 1 ? "" : "s"} of work finished${workGroups.length > 1 ? `: ${workGroups.slice(0, 4).map((g) => groupPhrase(g.key, g.items.length)).join(", ")}` : ""}.`);
+  // The headline counts what the page lists. RankLens's own tracking housekeeping (a baseline saved, a first scan received, monitoring stored) is not work done for
+  // the client: the page says it in ONE line, in the client's starting month only, so the headline counts it once there and never in later months.
+  const isHousekeeping = (w: ReportWork) => TRACKING_KINDS.has(w.kind) || internalSetupLine((w as { clientLine?: string }).clientLine || defaultLine(w));
+  const clientDone = done.filter((w) => !isHousekeeping(w));
+  const trackingLine = !!i.startedOn && i.startedOn.slice(0, 7) === i.month && done.some((w) => TRACKING_KINDS.has(w.kind));
+  const pieces = clientDone.length + (trackingLine ? 1 : 0);
+  const pieceGroups = [...buildWorkGroups(clientDone).slice(0, 4).map((g) => groupPhrase(g.key, g.items.length)), ...(trackingLine ? ["1 tracking setup"] : [])];
+  if (pieces) head(40, `${pieces} piece${pieces === 1 ? "" : "s"} of work finished${pieceGroups.length > 1 ? `: ${pieceGroups.join(", ")}` : ""}.`);
 
   // --- links: plan/budget month and dated live evidence are distinct ---
   const validDay=(raw:string|undefined)=>{const day=String(raw??'').slice(0,10);return /^\d{4}-\d{2}-\d{2}$/.test(day)&&Number.isFinite(Date.parse(day+'T00:00:00Z'))&&new Date(day+'T00:00:00Z').toISOString().slice(0,10)===day?day:null;};
@@ -625,7 +632,8 @@ const DIP = 2;
 /** What names a page: its name ("the home page"), or its address when it has no readable name (so unreadable pages are never merged into one). */
 const nameKey = (u: string) => {
   const n = pageName(u);
-  return n === "a page on your site" ? pageKey(u) : n;
+  // An address with no readable name is "the website page" (it was "a page on your site"): either way it keeps its own key.
+  return n === "the website page" || n === "a page on your site" ? pageKey(u) : n;
 };
 const FEATURE_WORDS: Record<string, string> = { ai_overview: "an AI answer box", local_pack: "the map results", people_also_ask: "People also ask", video: "videos", featured_snippet: "a featured answer", knowledge_graph: "a knowledge panel", top_stories: "top stories", images: "images", shopping: "shopping results", popular_products: "popular products", twitter: "tweets", discussions_and_forums: "discussions and forums", perspectives: "perspectives" };
 /**

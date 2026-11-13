@@ -17,18 +17,18 @@ const catalog = reportCopy(auto).items;
 assert.equal(new Set(catalog.map(i=>i.id)).size,catalog.length,"ids unique");
 const find = (fn:(i:typeof catalog[number])=>boolean) => { const i = catalog.find(fn); assert.ok(i,"editable item exists"); return i!; };
 const targets = [
- find(i=>i.kind==="text" && i.auto.startsWith("Strongest:")),
- find(i=>i.id.startsWith("marketShare/") && i.kind==="text" && i.auto==="out of 100"),
+ find(i=>i.kind==="text" && i.auto==="Strongest"),
+ find(i=>i.id.startsWith("marketShare/") && i.kind==="text" && i.auto==="Results by service and city"),
  find(i=>i.kind==="label" && i.auto.startsWith("Map grid for")),
  find(i=>i.id.startsWith("honest/") && i.kind==="text" && i.auto.includes("Nothing")===false),
  find(i=>i.id.startsWith("overview/") && i.auto === "Search visibility"),
  find(i=>i.id==="closing"),
  find(i=>i.id.startsWith("gbp/") && i.kind==="column" && i.auto==="Posts"),
- find(i=>i.kind==="column" && i.auto === "Google (phone)"),
- find(i=>i.kind==="text" && i.auto.includes("Starting point")),
+ find(i=>i.id.startsWith("rankings/") && i.kind==="column" && i.auto === "Google map"),
+ find(i=>i.id.startsWith("mapGrid/") && i.kind==="text" && i.auto==="Starting point"),
  find(i=>i.id.includes("work.w4") && i.kind==="text" && i.auto.includes("Got a link")),
  find(i=>i.id.startsWith("gbp/") && i.kind==="text" && i.auto === "Rival One"),
- find(i=>i.id.startsWith("ai/") && i.kind==="text" && i.auto.includes("Who AI names instead")),
+ find(i=>i.id.startsWith("ai/") && i.kind==="text" && i.auto==="Other shops AI tools mention"),
 ];
 for (const item of targets) {
  for(const change of [{text:"Words chosen for this client."},{hidden:true}]) {
@@ -42,17 +42,17 @@ for (const item of targets) {
  }
 }
 // Column hide removes the entire column, across all rows, while retaining other cells.
-const column=find(i=>i.kind==="column" && i.auto==="Google (phone)");
+const column=find(i=>i.id.startsWith("rankings/") && i.kind==="column" && i.auto==="Google map");
 const colHtml=reportCopy(auto,{}, {[column.id]:{hidden:true}}).html;
-const beforeTable=/<table[^>]*><thead><tr><th>Search[\s\S]*?<\/table>/.exec(original)![0];
-const afterTable=/<table[^>]*><thead><tr><th>Search[\s\S]*?<\/table>/.exec(colHtml)![0];
+const beforeTable=/<table[^>]*><thead><tr><th[^>]*>Search<\/th><th[^>]*>Google<\/th>[\s\S]*?<\/table>/.exec(original)![0];
+const afterTable=/<table[^>]*><thead><tr><th[^>]*>Search<\/th><th[^>]*>Google<\/th>[\s\S]*?<\/table>/.exec(colHtml)![0];
 assert.equal((beforeTable.match(/<td\b/g)??[]).length-(afterTable.match(/<td\b/g)??[]).length,(beforeTable.match(/<tr>/g)??[]).length-1);
 const label=targets[1];
 const prefs=normalisePrefs({content:{[label.id]:{text:"Searches on Google's first page"}}});
 let edits=applyPatch(EMPTY_EDITS,{content:{[label.id]:{text:"Tracked searches on the first page"}}});
 assert.match(renderReportHtml({...report,custom:resolveCustom(prefs,edits)!}),/Tracked searches on the first page/);
 edits=applyPatch(edits,{content:{[label.id]:{auto:true}}});
-assert.match(renderReportHtml({...report,custom:resolveCustom(prefs,edits)!}),/out of 100/);
+assert.match(renderReportHtml({...report,custom:resolveCustom(prefs,edits)!}),/Results by service and city/);
 edits=applyPatch(edits,{content:{[label.id]:null}});
 assert.match(renderReportHtml({...report,custom:resolveCustom(prefs,edits)!}),/Searches on Google&#39;s first page/);
 for(const bad of ["Shop Positioner wrote this.","A long — dash.","SERP authority.","We guarantee you will rank.","<img src=x onerror=bad>"]) assert.throws(()=>applyPatch(EMPTY_EDITS,{content:{[label.id]:{text:bad}}}));
@@ -70,7 +70,7 @@ assert.doesNotMatch(renderReportHtml(r),/the detail is under Did it work\? below
 const lines=["2 of the 20 searches we track are now on page 1. Spots in the map's top 3 (99 searches, 12 at the start)."];
 report.builtHeadline=report.headline;report.headline=lines;
 assert.ok(headlineNumberWarnings(report).length);
-assert.match(syncHeadlineNumbers(lines,report)[0],new RegExp(`${report.rankings!.summary.googlePage1Now} of the ${report.rankings!.summary.tracked}`));
+assert.match(syncHeadlineNumbers(lines,report)[0],new RegExp(`${report.rankings!.summary.googlePage1Now} of your ${report.rankings!.summary.tracked}`));
 console.log(`report copy: ${catalog.length} unique editable ids; all G1-G10 categories, edit/hide/revert, client inheritance, column removal, rich copy, review suppression, pre-start work and number sync passed`);
 
 const startLine="5 of the 20 searches we track are now on page 1 (999 at the start).";

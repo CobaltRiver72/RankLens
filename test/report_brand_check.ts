@@ -246,7 +246,7 @@ ok("the wording filter turns jargon into plain words (and is safe to run twice);
   assert.equal(pageName("https://shop.example/ceramic-coating/", { cap: true }), "Ceramic coating page");
   assert.equal(pageName("https://shop.example/"), "the home page");
   assert.equal(pageName("shop.example/area/naples-fl.html?x=1"), "the naples fl page");
-  assert.equal(pageName("/p/48213"), "a page on your site");
+  assert.equal(pageName("/p/48213"), "the website page"); // 2026-11-13 (Fix 9): an address with no readable name is "the website page"
   assert.equal(pageName(null, { cap: true }), "Page");
   for (const [name, html] of Object.entries({ ...pages, ...{ monthly2: renderReportHtml(monthlyReport(), acmeBrand()) } })) {
     assert.doesNotMatch(visible(html), /\/(?:ceramic-coating|window-tint|ppf|naples|estero)\/?(?:\s|$|,|\.)/, `${name}: no raw page address in client text`);

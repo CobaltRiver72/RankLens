@@ -15,7 +15,7 @@ const yesterday = NOW - DAY;
 const month = new Date(yesterday).toISOString().slice(0, 7);
 const monthStart = Date.parse(`${month}-01T00:00:00Z`);
 const inMonth = (n) => Math.min(yesterday, monthStart + n * DAY);
-const P = { id: "p-sec", name: "Sections Detailer", domain: "sections-detailer.invalid", cities: ["Naples"], homePoint: { cid: "me", lat: 26.1, lng: -81.8 }, startedOn: new Date(monthStart - 60 * DAY).toISOString().slice(0, 10), createdAt: 1, updatedAt: 1 };
+const P = { id: "p-sec", name: "Sections Detailer", domain: "sections-detailer.invalid", cities: ["Naples"], homePoint: { cid: "me", lat: 26.1, lng: -81.8 }, startedOn: new Date(monthStart - 60 * DAY).toISOString().slice(0, 10), createdAt: 1, updatedAt: 1, reportingClassification: { status: "seo", source: "test" } };
 const KW = ["ceramic coating naples", "window tint naples"];
 const biz = (rank, title, cid, o = {}) => ({ type: "maps", rankGroup: rank, title, cid, category: "Auto detailing service", ratingValue: 4.8, ratingVotes: 100, totalPhotos: 40, ...o });
 const items = [biz(1, "Rival One", "r1", { domain: "rival1.invalid" }), biz(2, "Rival Two", "r2", { domain: "rival2.invalid" }), biz(3, "Rival Three", "r3", { domain: "rival3.invalid" }), biz(4, "Sections Detailer", "me", { domain: "sections-detailer.invalid" })];
@@ -82,8 +82,10 @@ try {
   assert.equal(ceramic.tier, 1, "a money search is a main search");
   assert.equal(rk.keywords.find((k) => k.keyword === "window tint naples").tier, 2);
   assert.equal(rk.summary.phone.tracked, 2);
-  assert.match(rep.html, /Google \(computer\)/,"v2 labels the recorded Computer source");
-  assert.match(rep.html,/Google \(phone\)/,"Both preference visibly renders the separate Phone source");
+  // Plain-words layout (2026-11-09): one "Google" column and one "Google map" column, no device-labelled columns. Here the recorded Computer check (#6) is the number shown, and the phone check (#9) never stands in for it.
+  const rankSec = rep.html.match(/<section id="rank-sec"[\s\S]*?<\/section>/)?.[0] ?? "";
+  assert.match(rankSec.replace(/<[^>]+>/g, " "), /Search\s+Google\s+Google map\s+Note[\s\S]*ceramic coating naples\s+#6\s+#4/, "the rankings table shows the computer position and the map position for the main search");
+  assert.doesNotMatch(rankSec, /#9\b/, "the phone position is not shown as the Google number");
 
   // the Business Profile: the client against the top 3, from the stored reviews and posts
   const g = rep.report.gbp;

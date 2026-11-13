@@ -135,7 +135,7 @@ const section = (h: string) => {
   assert.deepEqual(withGaps.gaps, gaps, "the report says why a part is missing (for the person building it, never printed)");
   assert.ok(!visible(renderReportHtml(withGaps)).includes("No start date is set"), "the reasons are never in the client's page");
   const started = visible(renderReportHtml(buildReport({ ...thinInput(), startedOn: "2026-03-02" })));
-  assert.match(started, /SEO work began March 2, 2026/, "with a start date the cover says when the work began");
+  assert.match(started, /March 2026 is your starting month/, "with a start date the cover says when the work began (the month only, 2026-11-11)");assert.doesNotMatch(started, /SEO work began|March 2, 2026/, "the exact start day is never printed");
   ok("a thin report: no empty sections, the cover line only with a start date, the missing parts explained in `gaps`");
 }
 

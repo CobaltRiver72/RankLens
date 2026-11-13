@@ -13,7 +13,7 @@ await svc.build(id);await svc.build({...id,month:'2026-11'});
 const html=()=>store.get('one',id.month,{body:true}).html;
 const before=html();
 const november=store.get("one","2026-11",{body:true}).html;
-for(const [key,value,words] of [['wins',[{number:'2',title:'A saved gain',sentence:'The checks show the change.'}],'A saved gain'],['drops',[{title:'A dip',why:'The cause is not known.',whatWeDo:'Check the next reading.'}],'We do not know the reason yet.'],['priorities',Array.from({length:3},()=>({text:'Check the page.',date:'November 20'})),'November']]) {
+for(const [key,value,words] of [['wins',[{number:'2',title:'A saved gain',sentence:'The checks show the change.'}],'A saved gain'],['drops',[{title:'A dip',why:'The shop-name searches lost clicks.',whatWeDo:'We will check the pages again in November.'}],'The shop-name searches lost clicks.'],['priorities',Array.from({length:3},()=>({text:'Check the page.',date:'November 20'})),'November']]) {
  const patch={[key]:value};
  await svc.editDraft({...id,patch,dryRun:true});assert.equal(html(),before,'dry run is read-only');
  await svc.editDraft({...id,patch});assert.ok(html().includes(words));
@@ -23,6 +23,9 @@ for(const [key,value,words] of [['wins',[{number:'2',title:'A saved gain',senten
  const layout=await svc.layoutRead(id);assert.deepEqual(layout.cards.draft[key],value);
  await svc.editDraft({...id,patch:{[key]:null}});assert.equal(html(),before,`${key} revert`);
 }
+await svc.editDraft({...id,patch:{drops:[{title:'A dip',why:'The cause is not known.',whatWeDo:'Check the next reading.'}]}});
+assert.ok(!/cause is not known|do not know the reason/i.test(html()),'a placeholder reason is never shown to the client (a measured comparison is shown instead)');
+await svc.editDraft({...id,patch:{drops:null}});assert.equal(html(),before,'drops revert');
 await assert.rejects(()=>svc.editDraft({...id,patch:{wins:[{number:'999999',title:'A made-up gain',sentence:'We saw a gain.'}]}}),/number absent/);
 const fetch=createInProcessFetch(async(req,res)=>{if(!await svc.handle(req,res,new URL(req.url,'http://test')))sendJson(res,404,{ok:false})});
 const pdfStatus=await fetch('/api/reports/pdf/status');
