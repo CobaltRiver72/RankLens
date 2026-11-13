@@ -103,7 +103,10 @@ try {
   assert.deepEqual(g.history.map((h) => h.reviews), [90, 100], "the profile's history, one point per month");
   assert.match(rep.html, /Your Google listing/);
   assert.match(rep.html, /Business[\s\S]*Rating[\s\S]*Reviews/,"the v2 listing comparison is visibly rendered");
-  assert.match(rep.html, /Not available/, "a figure the reads did not give is said, never a zero");
+  // Fix 15: a figure the reads did not give is left blank (never a zero, never "Not available yet"); a column nobody has data for is not printed.
+  assert.doesNotMatch(rep.html, /Not available yet/);
+  assert.match(rep.html, /<th class="n">Reviews you replied to<\/th>/, "Fix 13: the owner's replies, named as the owner's");
+  assert.doesNotMatch(rep.html, /<th[^>]*>(?:Posts|Photos added)<\/th>/, "the work-volume guard empties every post and photo number, so the two columns are not printed (never a column of blanks)");
   assert.ok(!rep.html.includes("—"));
   assert.doesNotMatch(rep.html.replace(/<style[\s\S]*?<\/style>/g, ""), /\bcid\b|SERP|\bCTR\b/);
   ok("a monthly report built on the server from real stores: computer and phone positions, main search first, the Business Profile against the top 3 (reviews, replies as X of Y, posts), history; a read with nothing behind it is left out, never zero");

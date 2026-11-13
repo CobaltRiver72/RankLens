@@ -210,7 +210,7 @@ export function plannedPhrase(kind: string, n: number): string | null {
     case "gmb-photos":
       return "Adding photos to your Google profile";
     case "gmb-reviews":
-      return "Review requests and replies";
+      return "Review requests";
     case "gmb-categories":
     case "gmb-services":
     case "gmb-hours":

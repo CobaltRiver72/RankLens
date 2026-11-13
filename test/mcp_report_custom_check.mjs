@@ -115,8 +115,9 @@ try {
   const lay = await call("report_layout", base);
   assert.equal(lay.status, "draft");
   const ids = lay.sections.map((s) => s.id);
-  assert.ok(ids.includes("marketShare") && ids.includes("honest"), ids.join(","));
-  assert.equal(lay.sections.find((s) => s.id === "honest").pinned, true);
+  // Fix 15: a section with no data this month is left out (this draft has no drop to report, so no "honest" section), and the layout lists no section the page does not print.
+  assert.ok(ids.includes("marketShare"), ids.join(","));
+  assert.ok(!ids.includes("honest"), "no confirmed drop: the honest part is not printed");
   assert.ok(lay.outline.length >= 2 && lay.outline.every((o) => o.heading));
   assert.ok(lay.goals.suggested.overall.target > 0 && lay.goals.suggested.places, "a suggestion, from where the client stands");
   assert.equal(lay.goals.shown, null, "a suggestion is not a goal");
@@ -125,8 +126,9 @@ try {
   assert.match((await call("report_layout", { ...base, includeHtml: true })).html, /Results by service and city/);
   assert.match(lay.how, /Approving stays the owner's click/);
   assert.ok(lay.editable.length > 20, "all copy ids are discoverable through MCP");
-  const item = lay.editable.find(i => i.id.startsWith("honest/") && i.kind === "text" && i.auto.includes("No confirmed drop"));
-  assert.ok(item, JSON.stringify(lay.editable.filter(i=>i.id.startsWith("honest")).map(i=>[i.id,i.kind,i.auto])));
+  // Fix 15: this draft has no drop, so the honest part is not printed; the edit/hide/revert round trip runs on a section that is.
+  const item = lay.editable.find(i => i.id.startsWith("marketShare/") && i.kind === "text" && i.auto.length > 8);
+  assert.ok(item, JSON.stringify(lay.editable.filter(i=>i.id.startsWith("marketShare")).map(i=>[i.id,i.kind,i.auto])));
   const content = {[item.id]:{text:"These results help us see what changed."}};
   const preview = await call("edit_report_draft", {...base,content,dryRun:true});
   assert.equal(preview.wrote,false);
@@ -135,7 +137,7 @@ try {
   await call("edit_report_draft", {...base,content:{[item.id]:{hidden:true}}});
   assert.doesNotMatch((await call("report_layout", {...base,includeHtml:true})).html,/These results help us see what changed/);
   await call("edit_report_draft", {...base,content:{[item.id]:null}});
-  assert.match((await call("report_layout", {...base,includeHtml:true})).html,/No confirmed drop/);
+  assert.match((await call("report_layout", {...base,includeHtml:true})).html, new RegExp(item.auto.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   await call("edit_report_draft", {...base,content:{[item.id]:{text:"We promise more customers."}}},true);
   await call("edit_report_draft", {...base,numberStrip:[],resyncNumbers:true});
   await call("edit_report_draft", {...base,numberStrip:null});

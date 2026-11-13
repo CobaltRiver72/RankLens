@@ -111,7 +111,7 @@ assert.match(text(l2Html), /Blends your Google and map results/);
 assert.match(text(l2Html), /Search visibility 45 \/100/, "the tile shows the score worked out without AI (45), not the one with AI (47)");
 // A report built before this rule has a score with AI in it: the page waits for the rebuild instead of showing it.
 const stale = renderReportHtml(withPkg(base, "a"));
-assert.match(text(stale), /Search visibility Not available yet/);
+assert.doesNotMatch(text(stale), /Search visibility \d|Not available yet/, "Fix 15: a score that is not ready is left out, not printed as 'Not available yet'");
 assert.deepEqual(hits(stale), []);
 assert.doesNotMatch(text(l2Html), /map and AI/);
 assert.ok(!/<th[^>]*>AI answers/.test(l2Html), "no 'AI answers' column");

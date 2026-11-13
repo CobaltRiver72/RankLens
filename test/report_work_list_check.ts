@@ -171,11 +171,12 @@ const headings = (html: string) => [...html.matchAll(/<div class="ey">(\d+) · [
   assert.equal(html.split(CLOUD_WORK).length - 1, 1, "the cloud sentence is printed once in the whole report");
   const h = headings(html);
   console.log("\n--- headings ---\n" + h.map((x) => "  " + x).join("\n"));
-  assert.deepEqual(h.map((x) => x.replace(/^\d+\. /, "")).slice(0, 8), ["This month at a glance", "Progress We Made For You", "Our next priorities", "Visits and leads from Google", "What Google sent you", "What went down, and what we are doing", "What got better", "Your core services"].map((t, i) => (i === 6 && !h[6].includes("What got better") ? "Where you are winning" : t)));
+  assert.deepEqual(h.map((x) => x.replace(/^\d+\. /, "")).slice(0, 7), ["This month at a glance", "Progress We Made For You", "Our next priorities", "Visits and leads from Google", "What Google sent you", "What went down, and what we are doing", "What got better"].map((t, i) => (i === 6 && !h[6].includes("What got better") ? "Where you are winning" : t)));
   assert.deepEqual(h.map((x) => Number(x.split(".")[0])), h.map((_, i) => i + 1), "numbers run 1, 2, 3 with no gap or repeat");
   assert.equal((html.match(/class="part/g) ?? []).length, 2, "one Part 1 band and one Part 2 band");
   const partTwo = html.indexOf('class="part two"');
-  assert.ok(html.indexOf("Your core services") < partTwo && partTwo < html.indexOf("Results by service and city"), "the Part 2 band sits between the core services and the first detail section");
+  // Fix 15: this fixture has no service results, so there is no core services section; the Part 2 band sits between the last Part 1 section and the first detail section.
+  assert.ok(html.indexOf("What got better") < partTwo && partTwo < html.indexOf("Where you show up on Google"), "the Part 2 band sits between Part 1 and the first detail section");
   // the plan: next month's list respects the switch
   const nextText = text(/id="next"[\s\S]*?<\/section>/.exec(html)![0]);
   assert.ok(!/internal-only/i.test(nextText));
@@ -282,9 +283,9 @@ const headings = (html: string) => [...html.matchAll(/<div class="ey">(\d+) · [
   assert.ok(h[0].endsWith("Where you show up on Google") && h[1].match(/What got better|Where you are winning/) && h[2].endsWith("This month at a glance"));
   assert.ok(!h.some((x) => x.includes("What Google sent you")), "a hidden section leaves no gap");
   assert.equal((html.match(/class="part two"/g) ?? []).length, 1, "the Part 2 band prints once");
-  // seven core sections remain (search is hidden): positions 1 to 7 are Part 1, so the band comes right before the 8th numbered section
+  // six core sections remain (search is hidden; this data has no core services, which Fix 15 leaves out): positions 1 to 6 are Part 1, so the band comes right before the 7th numbered section
   const band = html.indexOf('class="part two"');
-  assert.equal([...html.slice(band).matchAll(/<div class="ey">(\d+) · /g)][0][1], "8", "Part 2 starts at position 8");
+  assert.equal([...html.slice(band).matchAll(/<div class="ey">(\d+) · /g)][0][1], "7", "Part 2 starts at position 7");
   assert.deepEqual(numberSections([{ html: '<div class="ey">9 · A</div>' }, { html: "<p>block</p>" }, { html: '<div class="ey">4 · B</div>' }]).map((s) => s.html), ['<div class="ey">1 · A</div>', "<p>block</p>", '<div class="ey">2 · B</div>']);
   assert.equal(V2_ORDER.slice(0, 9).join(), V2_PART1.join());
   ok("custom order and a hidden section: numbers 1..n without gaps or repeats, one Part 2 band");

@@ -11,7 +11,7 @@ const r=buildReport(monthlyInput());
 r.client.cities=['Naples'];
 const auto=renderReportHtml(r), sections=v2Sections(r);
 assert.deepEqual(sections.map(s=>s.id),V2_ORDER.filter(id=>sections.some(s=>s.id===id)),'sections come in the default order');
-assert.deepEqual(sections.map(s=>s.id).slice(0,9),['overview','platformCards','onpageWork','next','analytics','search','honest','wins','baselineSetup']);
+assert.deepEqual(sections.map(s=>s.id).slice(0,8),['overview','platformCards','onpageWork','next','analytics','search','honest','wins'],'Fix 15: this fixture has no service results, so there is no core services section');
 assert.ok(auto.indexOf('id="note"')<auto.indexOf('class="part"'));
 assert.ok(auto.indexOf('id="glossary"')<auto.indexOf('class="end"'));
 assert.match(auto,/content: "Page " counter\(page\) " of " counter\(pages\)/);
@@ -28,9 +28,9 @@ assert.doesNotMatch(auto,/—|&mdash;|Checked from|\[object Object\]|example\.co
 assert.equal(htmlRuleProblem(auto),null);
 const blank=buildReport({...monthlyInput(),gsc:null,ai:null,analytics:null,rankings:null,marketShare:null,local:undefined,gbp:null,prReleases:[],links:[],work:[]});
 const empty=renderReportHtml(blank);
-assert.deepEqual(v2Sections(blank).map(s=>s.id),V2_ORDER.filter(id=>id!=='aiKeywords'),'every section has an honest empty state (the keyword AI section is left out when there are too few answers)');
+assert.ok(v2Sections(blank).every(s=>V2_ORDER.includes(s.id)),'Fix 15: a report with almost no data prints only the sections that have data (none of them empty)');assert.doesNotMatch(renderReportHtml(blank),/class="empty"/);
 assert.ok(V2_ORDER.includes("aiKeywords")&&V2_ORDER.includes("baselineSetup"),"restored keyword AI and generated setup sections are real display paths");
-for(const words of ['press release is being prepared','No eligible Google Analytics source period is available','No AI answers are saved','rank tracking has no results for'])assert.ok(empty.includes(words),words);
+for(const words of ['press release is being prepared','No eligible Google Analytics source period is available','No AI answers are saved','rank tracking has no results for'])assert.ok(!empty.includes(words),`Fix 15: "${words}" is no longer printed`);
 const scan={day:'2026-10-29',size:2,spacingMiles:1,shareTop3:25,foundAt:100,cells:[[1,4],[7,14]],depth:20};
 assert.equal(comparableGrids(scan,{...scan,day:'2026-10-01'}),true);
 for(const change of [{size:3},{spacingMiles:2},{source:'brightlocal'},{depth:100}])assert.equal(comparableGrids(scan,{...scan,day:'2026-10-01',...change}),false);
@@ -54,7 +54,9 @@ const catalog=reportCopy(renderReportHtml(r,undefined,true)).items;
 assert.equal(new Set(catalog.map(i=>i.id)).size,catalog.length);
 // 'sources' is gone on purpose: the 'Source: Google Search Console, ...' lines are no longer printed (layoutV2 source() returns '', plain-words rounds of 2026-11-09)
 for(const scope of ['overview','wins','honest','next','marketShare','rankings','mapGrid','analytics','search','pr','gbp','ai','cover','closing','glossaryTitle','glossaryLabel','glossaryEntry.ranking']) {
- const item=catalog.find(i=>i.id.startsWith(scope+'/')&&i.kind==='text'&&i.editable);assert.ok(item,scope);
+ const item=catalog.find(i=>i.id.startsWith(scope+'/')&&i.kind==='text'&&i.editable);
+ // Fix 15: a section with no data this month is not printed, so it has no words to edit (this fixture has no market comparison, no AI answers and no map).
+ if(!item){assert.ok(sections.every(x=>x.id!==scope)&&['marketShare','mapGrid','ai','honest'].includes(scope),`${scope} is only missing when its section is left out`);continue;}
  const custom=resolveCustom(normalisePrefs({}),applyPatch(EMPTY_EDITS,{content:{[item!.id]:{text:'Words chosen here.'}}}))!;
  assert.ok(renderReportHtml({...r,custom}).includes('Words chosen here.'),scope);
  const reset=applyPatch(applyPatch(EMPTY_EDITS,{content:{[item!.id]:{text:'Words chosen here.'}}}),{content:{[item!.id]:null}});

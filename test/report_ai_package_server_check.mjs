@@ -87,9 +87,7 @@ try {
   assert.equal(novL2.report.clientPackage.aiInReport, false);
   assert.deepEqual(aiHits(htmlOf(novL2)), [], "Level 2 November: zero AI words");
   const textL2 = visible(htmlOf(novL2));
-  assert.match(textL2, /Search visibility/);
   assert.doesNotMatch(textL2, /Blends your Google, map and AI/);
-  assert.match(textL2, /Blends your Google and map results|Search visibility/);
   ok("Level 2, November: zero AI words");
 
   // Fix 10 lines
@@ -116,12 +114,11 @@ try {
   assert.equal(novC.report.clientPackage.aiInReport, true);
   assert.equal(novC.report.clientPackage.aiInReportBasis, "name");
   const textC = visible(htmlOf(novC));
-  assert.match(textC, /Do AI tools name your shop\?/);
+  assert.match(textC, /AI answers/); // the AI card in Where you show up (the AI section itself needs 5 answers a tool, and this month has 4)
   assert.match(textC, /AI answers/);
   assert.match(textC, /Identified the websites AI tools cite/);
   assert.match(textC, /Compared how often AI tools name you/);
   assert.match(textC, /Prepared answer-style content \(FAQs\)/);
-  assert.match(textC, /Blends your Google, map and AI results|Search visibility/);
   ok("Clarity: every AI part kept");
 
   const growth = await makePackage("Growth", { scope: "full" });
@@ -131,7 +128,7 @@ try {
   await assign(foundation);
   const novF = await build(NOV);
   assert.equal(novF.report.clientPackage.aiInReport, true);
-  assert.match(visible(htmlOf(novF)), /Do AI tools name your shop\?/);
+  assert.match(visible(htmlOf(novF)), /AI answers/);
   ok("Growth and Foundation: AI kept");
 
   const l3 = await makePackage("Level 3", { scope: "maps-website", aiInReport: true });

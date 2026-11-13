@@ -218,7 +218,7 @@ export function renderGbpHtml(g: GbpReportPart, showFakeListings = false): strin
   if (g.businesses.length > 1 || you) {
     const name = (b: GbpBusinessRow) => `${esc(b.name)}${b.isYou ? ' <span class="tag">you</span>' : ""}`;
     parts.push(`<h3>Reviews against the top ${Math.max(0, g.businesses.length - 1) || 3} shops</h3><p class="sub">The shops that hold the top of the Google map on your main searches. ${showNew ? `New reviews are those written in ${esc(monthName(g.month))}; ` : ""}Replies are the owner's, out of every review we have stored.</p>${table(
-      `<th>Business</th>${showNew ? '<th class="n">New reviews</th>' : ""}<th class="n">Rating</th><th class="n">Reviews in all</th><th class="n">Replied to</th>`,
+      `<th>Business</th>${showNew ? '<th class="n">New reviews</th>' : ""}<th class="n">Rating</th><th class="n">Reviews in all</th><th class="n">Reviews you replied to</th>`,
       g.businesses.map((b) => `<tr><td>${name(b)}</td>${showNew ? cell(b.isYou, b.newReviews == null ? null : String(b.newReviews)) : ""}${cell(b.isYou, b.rating == null ? null : String(Math.round(b.rating * 10) / 10))}${cell(b.isYou, b.totalReviews == null ? null : fmt(b.totalReviews))}${cell(b.isYou, b.replies ? `${b.replies.answered} of ${b.replies.of}` : null)}</tr>`).join(""),
     )}`);
     if (g.businesses.some((b) => b.posts || b.photosAdded)) {

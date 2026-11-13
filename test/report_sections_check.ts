@@ -195,7 +195,7 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
     assert.ok(tbl.indexOf("main search</span>") < tbl.indexOf("detailing search 1"), `${name}: main searches first`);
     // Business Profile
     assert.match(text, /Reviews against the top 3 shops/);
-    assert.match(text, /Replied to[\s\S]*70 of 132/);
+    assert.match(text, /Reviews you replied to[\s\S]*70 of 132/);
     assert.match(text, /12 of 14/);
     assert.match(text, /Visits to your website from your Google listing/); // plain-words label (2026-11-09)
     assert.doesNotMatch(text, /Fake listings in your results/, "fake listings default off");

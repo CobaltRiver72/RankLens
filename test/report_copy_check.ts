@@ -23,7 +23,8 @@ const targets = [
  find(i=>i.id.startsWith("honest/") && i.kind==="text" && i.auto.includes("Nothing")===false),
  find(i=>i.id.startsWith("overview/") && i.auto === "Search visibility"),
  find(i=>i.id==="closing"),
- find(i=>i.id.startsWith("gbp/") && i.kind==="column" && i.auto==="Posts"),
+ // Fix 13/15: the Posts column is empty in every row on the finished page (the work-volume guard) and is not printed, so another listing column stands in.
+ find(i=>i.id.startsWith("gbp/") && i.kind==="column" && i.auto==="Rating"),
  find(i=>i.id.startsWith("rankings/") && i.kind==="column" && i.auto === "Google map"),
  find(i=>i.id.startsWith("mapGrid/") && i.kind==="text" && i.auto==="Starting point"),
  find(i=>i.id.includes("work.w4") && i.kind==="text" && i.auto.includes("Got a link")),

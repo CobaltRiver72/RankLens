@@ -2,15 +2,34 @@ import type {ClientReport} from '../report/monthly.ts';
 import {SECTION_IDS} from '../report/custom.ts';
 import {packageAllows,packageAllowsWebsite,isWebsiteKind,type ClientPackage} from './model.ts';
 import {withoutAi} from '../report/aiOff.ts';
+import {sayWeReplied} from '../report/neverEmpty.ts';
 
 /** Identify website work only in the next plan, never in historical results. */
 export const websiteWorkText = (s:string):boolean => /\b(?:website|web\s*site|webpages?|web pages?|service pages?|location pages?|landing pages?|home pages?|page (?:fixes|improvements|optimizations?|updates)|headings?|blogs?|articles?|on[- ]page|technical seo|schema|sitemap|canonical|indexing|redirects?|site speed|page titles?|title tags?|meta descriptions?|website copy)\b/i.test(s);
 /** Remove only sentences describing website work, retaining other saved words. */
 export const mapsOnlyNextText = (s:string):string => s.split(/(?<=[.!?])\s+|\n+/).filter(part=>!websiteWorkText(part)&&/\b(?:listing|business profile|google profile|maps?|local area report|profile backlinks?)\b/i.test(part)).join(' ').trim();
+/**
+ * The agency never replies to Google reviews; only the shop owner does (Kalraj, 2026-11-13, Fix 13). The report may show the owner's reply numbers, but no work line,
+ * priority, win, headline or note may say or suggest that WE replied or will reply. Pure: the stored report is not changed.
+ */
+export function withoutOurReplies(r:ClientReport):ClientReport {
+ const says=(x:{title?:string;text?:string;line?:string;why?:string;sentence?:string;number?:string;clientLine?:string;whatWeDo?:string}|string)=>typeof x==='string'?sayWeReplied(x):sayWeReplied(`${x.title??''} ${x.text??''} ${x.line??''} ${x.why??''} ${x.sentence??''} ${x.number??''} ${x.clientLine??''} ${x.whatWeDo??''}`);
+ const any=(xs:readonly unknown[]|undefined)=>!!xs?.some(x=>says(x as never));
+ const c=r.custom;
+ const hit=any(r.headline)||any(r.builtHeadline)||any(r.workGroups?.flatMap(g=>g.items))||any(r.didItWork)||any(r.market)||any(r.next.items)||any(r.next.backlog)||any(r.next.groups?.flatMap(g=>g.items))||any(c?.wins)||any(c?.drops)||any(c?.priorities)||any(c?.extraWork);
+ if(!hit)return r;
+ const ok=<T,>(xs:T[]|undefined):T[]|undefined=>xs?.filter(x=>!says(x as never));
+ return {...r,
+  headline:ok(r.headline)??[],...(r.builtHeadline?{builtHeadline:ok(r.builtHeadline)}:{}),
+  workGroups:(r.workGroups??[]).map(g=>({...g,items:g.items.filter(w=>!says(w as never))})).filter(g=>g.items.length),
+  didItWork:ok(r.didItWork)??[],market:ok(r.market)??[],
+  next:{...r.next,items:ok(r.next.items)??[],...(r.next.backlog?{backlog:ok(r.next.backlog)}:{}),...(r.next.groups?{groups:r.next.groups.map(g=>({...g,items:g.items.filter(w=>!says(w as never))})).filter(g=>g.items.length)}:{})},
+  ...(c?{custom:{...c,...(c.wins?{wins:ok(c.wins)}:{}),...(c.drops?{drops:ok(c.drops)}:{}),...(c.priorities?{priorities:ok(c.priorities)}:{}),...(c.extraWork?{extraWork:ok(c.extraWork)}:{})}}:{})};
+}
 /** Current contract controls presentation; saved owner plans and completed facts remain intact. */
 export function packageReport(input:ClientReport):ClientReport {
  // The AI rule holds for the month's own package from the day it is assigned, even before its start date (Kalraj, 2026-11-13). Every other rule below waits for the start date.
- const r=withoutAi(input);
+ const r=withoutOurReplies(withoutAi(input));
  const p=r.clientPackage,n=r.nextClientPackage??p;
  if(p?.state!=='set'&&n?.state!=='set')return r;
  const terms=p?.state==='set'?p.effective:null;

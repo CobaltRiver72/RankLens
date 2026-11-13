@@ -104,7 +104,8 @@ export function noteHtml(note: ReportEditorial["note"]): string {
  * glossary definitions. Run after section choices and per-item copy edits. */
 export function renderedText(html: string): string {
   const body = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(html)?.[1] ?? html;
-  return copyText(body.replace(/<(script|style|title|desc)\b[^>]*>[\s\S]*?<\/\1>/gi," ").replace(/<!--[\s\S]*?-->/g," "));
+  // The contents list at the top names sections; it is not a place a word is "used" (Fix 15: a term that no longer appears in the body leaves Words used).
+  return copyText(body.replace(/<!--sp:toc-->[\s\S]*?<!--\/sp:toc-->/g," ").replace(/<(script|style|title|desc)\b[^>]*>[\s\S]*?<\/\1>/gi," ").replace(/<!--[\s\S]*?-->/g," "));
 }
 function normalized(s: string): string { return s.toLocaleLowerCase().replace(/[’‘]/g,"'").replace(/\s+/g," "); }
 function firstForm(text: string, term: GlossaryTerm): number {

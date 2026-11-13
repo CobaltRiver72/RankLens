@@ -27,7 +27,7 @@ import { reportMetricAllowed } from "../src/lib/report/sources.ts";
 import { reportCopy, clientCopyItems, numbersAllowed, copyText, priorityDescriptionEdits, priorityDescriptionTarget } from "../src/lib/report/content.ts";
 import { syncHeadlineNumbers, headlineNumberWarnings } from "../src/lib/report/headlineNumbers.ts";
 import { lineProblem } from "../src/lib/report/evidence.ts";
-import { renderReportHtml, renderReportCatalogHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections, reportStats } from "../src/lib/report/monthly.ts";
+import { renderReportHtml, renderReportCatalogHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections, reportLeftOut, reportStats } from "../src/lib/report/monthly.ts";
 import { groupMarkets } from "../src/lib/market/markets.ts";
 import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
 import { PINNED, SECTION_IDS, applyPatch, editsOf, headingOf, layOut, normalisePrefs, prefsOf, resolveCustom } from "../src/lib/report/custom.ts";
@@ -337,6 +337,8 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const decorated = { ...base, ...(selectedPublications ? {publicationCampaigns:selectedPublications}:{}), ...(arranged?{publicationHighlightOrder:arranged.order}:{}), ...(clientPackage?{clientPackage,nextClientPackage:packages.peek(clientId,base.client.name,next),notes:[...(base.notes??[]).filter(n=>!n.startsWith("Package: ")),...clientPackage.warnings.map(w=>"Package: "+w)]}:{}), editorial:resolveEditorial(store.editorial?.get().settings, prefsFor(clientId), editsFor(clientId, month)), ...(custom ? { custom } : {}), ...(goals ? { goals } : {}) };
     const copyWarnings=copyFor(decorated,prefsFor(clientId).content,editsFor(clientId,month).content).warnings;
     decorated.readiness=reportReadiness(decorated,[...copyWarnings,...headlineNumberWarnings(decorated)]);
+    // Fix 15: what the page leaves out and why. For the Reports screen only; the client's page never says it.
+    try { decorated.leftOut=reportLeftOut(decorated); } catch { decorated.leftOut=[]; }
     decorated.glossary = glossaryEntries(renderReportHtml(decorated).split('<section id="glossary">')[0], decorated.editorial, { ai: aiInReportOf(decorated.clientPackage) });
     return decorated;
   }
@@ -1232,7 +1234,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const rows = unclassifiedRows(r);
     return {
       client: r.client, month: r.month, monthLabel: r.monthLabel, headline: r.headline, ...(r.builtHeadline ? { builtHeadline: r.builtHeadline } : {}),
-      workGroups: r.workGroups, hidden: r.hidden, ...(r.hiddenByOwner ? { hiddenByOwner: r.hiddenByOwner } : {}), readiness: r.readiness,
+      workGroups: r.workGroups, hidden: r.hidden, ...(r.hiddenByOwner ? { hiddenByOwner: r.hiddenByOwner } : {}), readiness: r.readiness, ...(r.leftOut ? { leftOut: r.leftOut } : {}),
       ...(r.policy ? { policy: { name: r.policy.name, version: r.policy.version } } : {}),
       ...(r.marketShare ? { marketShare: { present: true } } : {}),
       identityReview: { total: rows.length, rows: rows.slice(0, IDENTITY_FIRST) },
