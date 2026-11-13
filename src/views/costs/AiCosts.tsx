@@ -40,15 +40,17 @@ const sourceCols:CostCol<AiProviderUse>[]=[
 ];
 export function AiCosts({month,months,thisMonth,onMonth,refreshKey,onRefresh,report}:{month:string;months:string[];thisMonth:string;onMonth:(m:string)=>void;refreshKey:number;onRefresh:()=>void;report:CostReport|null}) {
   const [data,setData]=React.useState<AiCostReport|null>(null),[error,setError]=React.useState<string|null>(null),[offset,setOffset]=React.useState(0);
+  const [usageRefresh,setUsageRefresh]=React.useState(0);
   React.useEffect(()=>setOffset(0),[month]);
-  React.useEffect(()=>{const timer=window.setInterval(onRefresh,30000);return()=>window.clearInterval(timer);},[onRefresh]);
-  React.useEffect(()=>{let live=true;aiCostReport(month,offset).then(d=>{if(live){setData(d);setError(null);}}).catch(e=>{if(live)setError(e.message);});return()=>{live=false;};},[month,offset,refreshKey]);
+  React.useEffect(()=>{const timer=window.setInterval(()=>setUsageRefresh(n=>n+1),30000);return()=>window.clearInterval(timer);},[]);
+  React.useEffect(()=>{let live=true;aiCostReport(month,offset).then(d=>{if(live){setData(d);setError(null);}}).catch(e=>{if(live)setError(e.message);});return()=>{live=false;};},[month,offset,refreshKey,usageRefresh]);
   const current=data?.month===month?data:null;
-  const items=report?.items.filter(r=>r.currency==="USD"&&(r.category==="ai"||r.feature?.startsWith("ai-")))??[];
+  const items=report?.items.filter(r=>r.currency==="USD"&&(r.category==="ai"||r.feature?.startsWith("ai-"))&&!(r.vendor==="OpenAI"&&r.source==="measured"&&r.feature==="slack-bot"))??[];
   const grouped=new Map<string,AiProviderUse>();
   for(const item of items){const id=`${item.vendor}|${item.source}`,row=grouped.get(id)??{id,vendor:item.vendor,source:item.source,amount:0,entries:0};row.amount+=item.amount;row.entries++;grouped.set(id,row);}
+  if(current)grouped.set("OpenAI|measured",{id:"OpenAI|measured",vendor:"OpenAI",source:"measured",amount:current.totals.usd,entries:current.totals.calls});
   const providers=[...grouped.values()];
-  const all=report?items.reduce((n,r)=>n+r.amount,0):null;
+  const all=report&&current?providers.reduce((n,r)=>n+r.amount,0):null;
   return <div className="space-y-6">
     <div className="flex flex-wrap items-end gap-3">
       <Field label="Month" className="w-64"><Select value={month} onChange={e=>onMonth(e.target.value)}>{months.map(m=><option key={m} value={m}>{monthLong(m)}{m===thisMonth?" (so far)":""}</option>)}</Select></Field>
@@ -65,7 +67,9 @@ export function AiCosts({month,months,thisMonth,onMonth,refreshKey,onRefresh,rep
     {!!current?.totals.unknownCalls&&<Note tone="warning">{count(current.totals.unknownCalls)} calls have no confirmed cost yet. Totals may be incomplete; their reserved allowance is not counted as actual spend.</Note>}
     <p className="text-sm text-muted-foreground">OpenAI costs are calculated from returned token usage and the rates saved with each call, including cache reads, cache writes, long-context rates, and reasoning already included in output. Unknown costs are excluded from totals. Budget reservations are conservative allowances, not bills. This page covers RankLens usage and entered AI costs; compare with the provider invoice for account-wide charges, credits and taxes.</p>
     {current?.detailedSince&&<p className="text-xs text-muted-foreground">Detailed OpenAI records began {fmtDateTime(current.detailedSince)}. OpenAI days use Pacific time; other providers retain their ledger dates.</p>}
-    <Section title="AI costs by provider" actions={<a className="text-sm text-primary underline" href="/?screen=costs&tab=spend">DataForSEO call history</a>}><CostTable rows={providers} cols={sourceCols} getId={r=>r.id} searchText={r=>`${r.vendor} ${r.source}`} exportName={`ai-providers-${month}`} empty={{icon:Coins,title:"No AI costs in this month"}} loading={!report}/></Section>
+    <Section title="AI costs by provider" actions={<a className="text-sm text-primary underline" href="/?screen=costs&tab=spend">DataForSEO call history</a>}><CostTable rows={providers} cols={sourceCols} getId={r=>r.id} searchText={r=>`${r.vendor} ${r.source}`} exportName={`ai-providers-${month}`} empty={{icon:Coins,title:"No AI costs in this month"}} loading={!report&&!current}/>
+      <p className="text-xs text-muted-foreground">OpenAI usage updates automatically. Refresh costs rereads the other providers.{!report?" Other provider totals are still loading.":""}</p>
+    </Section>
     <Section title="OpenAI usage by model"><CostTable rows={current?.byModel??[]} cols={modelCols} getId={r=>r.model} searchText={r=>r.model} exportName={`ai-models-${month}`} empty={EMPTY} loading={!current&&!error}/>
       {!!current?.historicalCalls&&<p className="mt-3 text-sm text-muted-foreground">Earlier daily totals: {money(current.historicalUsd)} across {count(current.historicalCalls)} calls. Their model and individual token details were not recorded; they remain included in the monthly total.</p>}
     </Section>
