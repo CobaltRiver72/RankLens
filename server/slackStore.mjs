@@ -67,6 +67,11 @@ CREATE TABLE IF NOT EXISTS slack_team (
   does TEXT                          -- what this person works on (free text, optional); added to older databases below
 );
 CREATE TABLE IF NOT EXISTS slack_thread (channel TEXT NOT NULL, thread_ts TEXT NOT NULL, PRIMARY KEY(channel, thread_ts));
+CREATE TABLE IF NOT EXISTS slack_pending (       -- a message being answered: kept until the answer is posted, so a restart can finish it
+  event_key TEXT PRIMARY KEY,
+  payload TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS slack_event (
   event_id TEXT PRIMARY KEY,
   at INTEGER NOT NULL
@@ -307,6 +312,16 @@ function create(db, now) {
     inThread(channel, threadTs) { return !!q("SELECT 1 FROM slack_thread WHERE channel = ? AND thread_ts = ?").get(channel, threadTs); },
 
     // ---- events already handled -----------------------------------------------------------------------------------------------
+    /** A message the bot started answering; cleared when the answer (or a polite error) is posted. */
+    savePending(key, payload) {
+      q("INSERT OR REPLACE INTO slack_pending (event_key, payload, at) VALUES (?, ?, ?)").run(text(key, 120), JSON.stringify(payload), now());
+    },
+    clearPending(key) {
+      q("DELETE FROM slack_pending WHERE event_key = ?").run(text(key, 120));
+    },
+    pending() {
+      return q("SELECT event_key, payload, at FROM slack_pending ORDER BY at").all().map((r) => ({ key: r.event_key, payload: JSON.parse(r.payload), at: r.at }));
+    },
     /** True the first time an event id is seen, false after. Ids older than two days are dropped. */
     firstSight(eventId) {
       const id = text(eventId, 80);

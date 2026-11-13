@@ -169,6 +169,7 @@ const reset = () => ((slackCalls.length = 0), (openaiCalls.length = 0), (openaiS
   assert.equal(p[0].params.channel, "C1");
   assert.match(p[0].params.thread_ts, /^1700000\d+\.000100$/, "the reply is in the thread of the message");
   assert.match(p[0].params.text, /#3 on a computer/);
+  assert.equal(store.pending().length, 0, "an answered message leaves nothing to resume after a restart");
   const first = openaiCalls[0];
   assert.equal(first.model, "gpt-6-luna");
   assert.equal(first.reasoning_effort, "none", "Luna's Chat Completions tools require reasoning off");
@@ -187,6 +188,29 @@ const reset = () => ((slackCalls.length = 0), (openaiCalls.length = 0), (openaiS
   assert.equal(openaiCalls.length, 0, "a sweet reply needs no AI");
   assert.deepEqual(slackCalls.filter((c) => c.method.startsWith("reactions.")).map((c) => `${c.method}:${c.params.name}`), ["reactions.add:white_check_mark"], "a greeting gets ✅ too");
   ok("a greeting or fun reply: answered without AI, with a ✅ on the message");
+}
+{
+  // "⏳ On it…" when an answer is slow, then the answer replaces it (chat.update). A quick answer posts no "On it" line.
+  const calls = [];
+  const fake = async (url, init = {}) => {
+    const u = new URL(String(url));
+    if (u.hostname === "slack.com") {
+      const method = u.pathname.replace("/api/", "");
+      const params = init.body ? JSON.parse(init.body) : Object.fromEntries(u.searchParams);
+      calls.push({ method, params });
+      if (method === "chat.postMessage") return new Response(JSON.stringify({ ok: true, ts: "9.1" }), { headers: { "content-type": "application/json" } });
+      if (method === "conversations.replies") return new Response(JSON.stringify({ ok: true, messages: [] }), { headers: { "content-type": "application/json" } });
+      if (method === "users.info") return new Response(JSON.stringify({ ok: true, user: { real_name: "Ali Asghar" } }), { headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
+    }
+    await new Promise((r) => setTimeout(r, 80)); // a slow AI answer
+    return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Here you go." }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 3 } }), { headers: { "content-type": "application/json" } });
+  };
+  const slow = createSlackBot({ store, spend, tools, env, fetchImpl: fake, sendJson, log: quiet, publicUrl: "https://ranklens.test", holdAfterMs: 20 });
+  await slow.processEvent({ authorizations: [{ user_id: "UBOT00001" }], event: { type: "app_mention", channel: "C9", user: "UALI00001", ts: "1700000999.000100", text: "<@UBOT00001> how are rankings for nvs?" } });
+  const seq = calls.filter((c) => ["chat.postMessage", "chat.update"].includes(c.method)).map((c) => `${c.method}:${c.params.text}`);
+  assert.deepEqual(seq, ["chat.postMessage:⏳ On it… give me a few seconds.", "chat.update:Here you go."], "the On it line, then the answer in its place");
+  ok("a slow answer: '⏳ On it…' is posted after a moment, then replaced by the answer");
 }
 
 // ---- Slack's retries, event ids, bots --------------------------------------------------------------------------------------------
