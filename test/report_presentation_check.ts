@@ -18,7 +18,7 @@ for(const state of ['measured','disconnected','insufficient-sample']) {
   assert.doesNotMatch(html,/Actions on your Google profile|Internal access dependency sentinel|Native profile call clicks/);
   assert.match(html,/Saved competitor/);
   assert.match(html,/Website visits from your profile link/);
-  assert.match(html,/Visits to your website from your Google listing/);assert.match(html,/Leads from those visits/); // plain-words label (clientAnalyticsWords.listingVisitLabels) replaced 'Profile-attributed website sessions'
+  assert.match(html,/Visits to your website from your Google listing/);assert.doesNotMatch(html,/Leads from those visits|Not available yet/); // Fix 15: no lead events were counted for the profile link, so that tile is left out (it used to say 'Not available yet') // plain-words label (clientAnalyticsWords.listingVisitLabels) replaced 'Profile-attributed website sessions'
   assert.equal(JSON.stringify(gbp),before,'Presentation does not delete internal performance evidence');
 }
 assert.equal(MONTHLY_STANDARD.presentationVersion,REPORT_PRESENTATION_VERSION);
