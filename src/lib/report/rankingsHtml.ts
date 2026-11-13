@@ -35,7 +35,9 @@ export function rankingsHeadline(k: RankingsPart): { s: number; t: string }[] {
   if (r.reachedPage1.length) out.push({ s: 85, t: `${r.reachedPage1.length} search${r.reachedPage1.length === 1 ? "" : "es"} reached page 1 of Google: ${list(r.reachedPage1)}.` });
   if (r.googlePage1Now) out.push({ s: r.reachedPage1.length ? 45 : 60, t: `${r.googlePage1Now} of the ${r.tracked} searches we track are on page 1 of Google${r.comparable > 0 && r.comparable === r.tracked ? `, against ${r.googlePage1Start} of ${r.comparable} at the start of the month` : ""}.` });
   if (r.phone && r.phone.tracked) out.push({ s: 44, t: `On a phone, ${r.phone.page1Now} of the ${r.phone.tracked} searches checked on a phone are on page 1 of Google.` });
-  return out.map((h) => ({ ...h, t: h.t.replace(/on Google/g, `on Google (${device})`).replace(/of Google/g, `of Google (${device})`) }));
+  // Kalraj, 2026-11-13: no device words in client reports ("phone"/"computer"): rankings are just "Google".
+  void device;
+  return out.filter((h) => !/^On a phone,/.test(h.t));
 }
 
 export function renderRankingsHtml(k: RankingsPart, monthLabel: string, o: { max?: number } = {}): string {
