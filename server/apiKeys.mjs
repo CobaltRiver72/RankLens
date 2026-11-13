@@ -185,7 +185,9 @@ export function createApiKeys({ dir, env = process.env, fetchImpl = globalThis.f
           const res = await fetchImpl("https://api.openai.com/v1/models", { headers: { authorization: `Bearer ${env.OPENAI_API_KEY}` } });
           const j = await res.json().catch(() => null);
           if (!res.ok) return { ok: false, message: j?.error?.message || `HTTP ${res.status}` };
-          return { ok: true, message: "Connected. The AI can answer in Slack (each answer is counted against the daily Slack bot limit)." };
+          const available = new Set((j?.data ?? []).map((m) => m.id));
+          const slackModels = ["gpt-6-luna", "gpt-5-nano"].map((id) => ({ id, available: available.has(id) }));
+          return { ok: true, message: "Connected. The AI can answer in Slack (each answer is counted against the daily Slack bot limit).", details: { slackModels } };
         }
         const res = await fetchImpl(`https://www.semrush.com/users/countapiunits.html?key=${encodeURIComponent(env.SEMRUSH_API_KEY)}`);
         const text = (await res.text()).trim();

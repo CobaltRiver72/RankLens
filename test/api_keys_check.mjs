@@ -14,6 +14,10 @@ const env = { AHREFS_API_KEY: "env-ahrefs-key-9999" }; // as Hostinger's environ
 const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
 const fetchImpl = async (url, init = {}) => {
   const u = new URL(url);
+  if (u.hostname === "api.openai.com") {
+    assert.equal(u.pathname, "/v1/models", "model availability uses a free model-list request");
+    return json({ data: [{ id: "gpt-5-nano" }] });
+  }
   if (u.hostname === "api.dataforseo.com") {
     if (!/^Basic /.test(init.headers.authorization)) return json({ status_message: "no auth" }, 401);
     return json({ tasks: [{ status_code: 20000, result: [{ login: "me@x.com", money: { balance: 42.5 }, backlinks_subscription_expiry_date: "2027-01-01 00:00:00 +00:00" }] }] });
@@ -100,5 +104,13 @@ await keys.load();
   await api(req("GET"), res3, new URL("http://x/api/settings/api-keys"));
   assert.ok(!JSON.stringify(res3.body).includes("s3cret"));
   ok("changes only from the app's page in a browser; no response carries a key");
+}
+{
+  await keys.save("openai", { key: "sk-test-model-availability" });
+  const result = await keys.test("openai");
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.details.slackModels, [{ id: "gpt-6-luna", available: false }, { id: "gpt-5-nano", available: true }]);
+  assert.ok(!JSON.stringify(result).includes(env.OPENAI_API_KEY));
+  ok("OpenAI connection test reports model access without inference calls or exposing the key");
 }
 console.log("api keys checks passed");
