@@ -51,7 +51,9 @@ export function alertsFrom(before,after,client,{gbpSince=0}={}) {
   if(after.health?.ok===false)out.push({kind:'alertTracking',id:hash(after.health.items),text:`${prefix}: ${safeText(after.health.headline)} Kalraj should look.`});
   return out;
 }
-export function createSlackScheduler({store,listClients,workflow,spend,now=Date.now}) {
+// Between clients the pass steps aside for a moment, so a person's click or a Slack question is answered in the middle of it, not after it.
+const breathe = () => new Promise(r=>setImmediate(r));
+export function createSlackScheduler({store,listClients,workflow,spend,now=Date.now,log=console}) {
   let running=null;
   const requestsFor = name => store.listRequests({forName:name,status:['new','accepted'],limit:100}).requests;
   async function tick(transport) {
@@ -70,7 +72,9 @@ export function createSlackScheduler({store,listClients,workflow,spend,now=Date.
     if(!watchDue&&!digestDue)return;
     const clients=await listClients(), snapshots=[];
     const alerts=[];
+    const began=performance.now();
     for(const c of clients){
+      await breathe();
       const data=await workflow.snapshot(c);snapshots.push({client:c,data});
       if(watchDue){
         const key=`watch:${c.id}`,prior=store.setting(key),before=prior?JSON.parse(prior):null;
@@ -86,6 +90,8 @@ export function createSlackScheduler({store,listClients,workflow,spend,now=Date.
         if(!data.unavailable?.includes('rankings'))store.setSetting(key,JSON.stringify({rankings:data.rankings,grids:data.grids}));
       }
     }
+    const took=Math.round(performance.now()-began);
+    if(took>2000)log.log?.(`[slack] watch pass read ${clients.length} clients in ${took} ms`);
     const recent=store.recentAlerts(time-7*86400_000);
     const budget=await spend.status();
     const near=list(budget.limits).filter(l=>Number(l.max)>0 && l.used>=l.max*.8);
