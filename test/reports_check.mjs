@@ -139,7 +139,7 @@ try {
   const now = new Date();
   const lm = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
   const day = `${lm}-10`;
-  const P = { id: "p-r3", name: "Report Test Shop", client: "https://rep-shop.invalid/", createdAt: 1, updatedAt: 1 };
+  const P = { reportingClassification: {status:"seo"}, id: "p-r3", name: "Report Test Shop", client: "https://rep-shop.invalid/", createdAt: 1, updatedAt: 1 };
   assert.equal((await srv.putVault({ project: [P], trackedKeyword: [], workItem: [{ id: "w1", projectId: P.id, area: "onpage", kind: "copy", title: "Internal title one", subjectKind: "page", subjectValue: "https://rep-shop.invalid/ceramic-coating/", status: "done", priority: "medium", plannedFor: lm, doneOn: day, doneBy: "owner", clientLine: "Rewrote the introduction on your ceramic coating page.", createdAt: 1, updatedAt: 1 }], linkPlanItem: [], annotation: [], issue: [], "~tombstones": [] })).status, 200);
   // not signed in: nothing
   const anon = await fetch(`${srv.base}/api/reports?month=${lm}`, { redirect: "manual" });
@@ -196,7 +196,7 @@ try {
   let started = null;
   const svc = createReportService({ liveTtlMs: 0,
     store,
-    vault: { read: async () => ({ tables: { project: [{ id: "c1", name: "Alpha" }] } }) },
+    vault: { read: async () => ({ tables: { project: [{ id: "c1", name: "Alpha", reportingClassification: {status:"seo"} }] } }) },
     buildFor: async (p, month) => {
       if (gate) {
         started();
@@ -225,7 +225,7 @@ try {
 // --- #51: a private link works only while its client exists and isn't trashed ---------------------------------------------------
 {
   const { store } = await openReportStore(":memory:");
-  const projects = [{ id: "c1", name: "Alpha" }];
+  const projects = [{ id: "c1", name: "Alpha", reportingClassification: {status:"seo"} }];
   const svc = createReportService({ liveTtlMs: 0, store, vault: { read: async () => ({ tables: { project: projects } }) }, buildFor: async () => ({}), sendJson: () => {}, log: { warn() {} } });
   store.saveDraft({ client: "c1", month: "2026-09", report: { headline: ["x"] }, html: "<p>ok</p>" });
   const token = store.approve({ client: "c1", month: "2026-09" }).shareToken;
@@ -234,7 +234,7 @@ try {
   assert.equal(await svc.shared(token), null, "a trashed client's link serves nothing");
   projects.length = 0;
   assert.equal(await svc.shared(token), null, "nor a deleted one's");
-  projects.push({ id: "c1", name: "Alpha" });
+  projects.push({ id: "c1", name: "Alpha", reportingClassification: {status:"seo"} });
   assert.equal((await svc.shared(token))?.html, "<p>ok</p>", "restored: the same link works again");
   assert.equal(await svc.shared("x".repeat(32)), null);
   ok("#51: a private link is served only while its client exists and isn't in the trash");

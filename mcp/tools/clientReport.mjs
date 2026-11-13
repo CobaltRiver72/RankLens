@@ -277,7 +277,7 @@ const out = async (res) => {
 const api = async (method, pathAndQuery, body) => out(await authedFetch(`/api/reports${pathAndQuery}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined }));
 const q = encodeURIComponent;
 /** What a stored report says about itself (never its private link: that is the owner's to hand out). */
-const stateOf = (r) => ({ brand: r.brand ?? null, status: r.status, builtAt: new Date(r.builtAt).toISOString(), builds: r.builds, approvedAt: r.approvedAt ? new Date(r.approvedAt).toISOString() : null, preparedBy: r.preparedBy ?? null, headlineEdited: !!r.headlineEdited, hasPrivateLink: !!r.hasShare || !!r.share });
+const stateOf = (r) => ({ approvedVersions: (r.approvedVersions ?? []).map(v => ({ ...v, approvedAt: v.approvedAt == null ? null : new Date(v.approvedAt).toISOString(), reopenedAt: new Date(v.reopenedAt).toISOString() })), brand: r.brand ?? null, status: r.status, builtAt: new Date(r.builtAt).toISOString(), builds: r.builds, approvedAt: r.approvedAt ? new Date(r.approvedAt).toISOString() : null, preparedBy: r.preparedBy ?? null, headlineEdited: !!r.headlineEdited, hasPrivateLink: !!r.hasShare || !!r.share });
 
 export function registerClientReportTools(server) {
   server.registerTool(
@@ -296,7 +296,7 @@ export function registerClientReportTools(server) {
       const m = month ?? lastMonth();
       const { report: r } = await api("GET", `/one?client=${q(p.id)}&month=${q(m)}`);
       if (!r) return json({ project: projectRef(p), month: m, stored: false, note: "No report has been built for this client and month yet. RankLens builds them by itself on the 4th of each month; build a draft now with build_client_report." });
-      return json({ project: projectRef(p), month: m, stored: true, ...stateOf(r), headline: r.report?.headline ?? [], report: r.report, ...(includeHtml ? { html: withoutAssets(r.html) } : {}), note: r.status === "draft" ? "A DRAFT: the owner reviews, edits and approves it in the Reports screen. It has not been sent to anyone and never is automatically." : "Approved and locked. Sending it stays the owner's action." });
+      return json({ project: projectRef(p), month: m, stored: true, ...stateOf(r), headline: r.report?.headline ?? [], report: r.report, ...(includeHtml ? { html: withoutAssets(r.html) } : {}), note: r.status === "draft" ? (r.approvedVersions?.length ? "A DRAFT again. Earlier approvals and reopen dates are in approvedVersions. The private link shows the last approved version until the owner approves again." : "A DRAFT: the owner reviews, edits and approves it in the Reports screen. It has not been sent to anyone and never is automatically.") : "Approved and locked. Sending it stays the owner's action." });
     }),
   );
 
