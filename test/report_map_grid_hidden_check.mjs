@@ -191,5 +191,21 @@ try {
 } finally {
   await srv.stop();
 }
+// ---- same broken day (DecoTinting, 30 Oct 2026): 0% scans with no re-scan of their own are hidden with the proven-bad ones -------------
+{
+  const at = (d) => Date.parse(`${d}T18:00:00Z`);
+  const scan = (id, keyword, d, foundAt) => ({ id, keyword, size: 7, spacingMiles: 1, startedAt: at(d), finishedAt: at(d) + 60_000, status: "done", source: "ranklens", center: { lat: 39.6, lng: -105.0 }, metrics: { foundAt, points: 49, shareTop3: foundAt ? 30 : 0, avgRank: foundAt ? 4 : null } });
+  const scans = [
+    scan("a1", "ceramic coating sheridan co", "2026-10-30", 0), scan("a2", "ceramic coating sheridan co", "2026-11-13", 80),
+    scan("b1", "ppf near me", "2026-10-30", 0), // no re-scan, same broken day: hidden too
+    scan("c1", "tint denver", "2026-10-12", 0), // 0% on another day, nothing proven wrong that day: still shown
+    scan("d1", "wraps sheridan", "2026-10-30", 60), // found that day: shown
+  ];
+  const h = hiddenGridsOf(scans, "2026-10");
+  const kw = h.map((x) => x.keyword).sort();
+  assert.deepEqual(kw, ["ceramic coating sheridan co", "ppf near me"], "the proven one and the same-day 0% one are hidden; a found scan and a 0% scan on another day are not");
+  assert.equal(h.find((x) => x.keyword === "ppf near me").sameDay, true);
+  console.log("  ✓ a 0% scan on the same day as scans proven wrong is hidden too (DecoTinting 30 Oct); other days and found scans still show");
+}
 console.log("report_map_grid_hidden_check: all passed");
 process.exit(0);
