@@ -18,7 +18,7 @@ import { isoDay } from "@/lib/placement/results";
 import { lineProblem } from "@/lib/report/evidence";
 import { monthLabel, prevMonth } from "@/lib/report/monthly";
 import { reportFileName, withHtmlTitle } from "@/lib/reports/fileName";
-import { reportApprove, reportBuildBackground, reportHeadline, reportList, reportOne, reportSection, reportShare, type ReportListRow, type StoredReport } from "@/lib/reports/client";
+import { reportApprove, reportBuildBackground, reportHeadline, reportList, reportOne, reportReopen, reportVersion, reportSection, reportShare, type ReportListRow, type StoredReport } from "@/lib/reports/client";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollView } from "@/components/ViewContainer";
@@ -205,6 +205,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
   const [unsaved, setUnsaved] = React.useState(false);
   const frame = React.useRef<HTMLIFrameElement>(null);
   const [full, setFull] = React.useState(false);
+  const [earlier, setEarlier] = React.useState<{ id: number; html: string } | null>(null);
   React.useEffect(() => {
     let live = true;
     reportOne(row.client, month).then(
@@ -281,7 +282,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
           <Chip variant={STATUS[rep.status].variant}>{STATUS[rep.status].text}</Chip>
           {approved ? (
             <span className="inline-flex items-center gap-1">
-              <Lock className="h-3 w-3" aria-hidden /> approved {rep.approvedAt ? fmtDateTime(rep.approvedAt) : ""}: it stays exactly as it was
+              <Lock className="h-3 w-3" aria-hidden /> approved {rep.approvedAt ? fmtDateTime(rep.approvedAt) : ""}: locked until you reopen it
             </span>
           ) : (
             <span>
@@ -298,6 +299,9 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
               {busy === "build" ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}Rebuild draft
             </Button>
           )}
+          {approved && <Button variant="outline" disabled={!!busy} onClick={() => {
+            if (window.confirm("Reopen this report? It becomes a draft again so you can rebuild and edit it. The client's link keeps showing the approved version until you approve again.")) void act("reopen", () => reportReopen(row.client, month), "reopen the report");
+          }}>{busy === "reopen" && <Loader2 className="animate-spin" aria-hidden />}Reopen</Button>}
           <ReportViewButtons downloading={busy === "pdf"} disabled={!!busy} onDownload={() => { setBusy("pdf"); void downloadMonthlyPdf(row.client,month,fileName).catch(e=>setError(fail(e,"download the PDF"))).finally(()=>setBusy(null)); }} onFull={() => setFull(true)} />
           {!approved && row.eligibility?.included !== false && <ConfirmCost label="Approve" variant="outline" icon={<Check aria-hidden />} disabled={!!busy || unsaved || running || rep.report?.readiness?.state==="invalid"} busy={busy === "approve"} onConfirm={() => void act("approve", () => reportApprove(row.client, month), "approve the report")} />}
         </>
@@ -308,15 +312,27 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
           {monthLabel(month)} is still running: this is a preview with the numbers so far. It can't be approved; the finished report builds itself on the 4th of next month and replaces this draft.
         </Note>
       )}
-      {!approved && !running && <p className="text-xs text-muted-foreground">Approving locks it for good: no rebuild, no edit. It gets a private link you can copy. RankLens never sends it to anyone: sending stays your action.</p>}
+      {!approved && !running && <p className="text-xs text-muted-foreground">Approving locks this version. You can reopen it later to rebuild or edit. Its private link shows the approved version. RankLens never sends it to anyone: sending stays your action.</p>}
       {unsaved && !approved && <Note tone="warning">You have edits that aren't saved. Save or undo them before you approve: approving locks the page as it is now.</Note>}
       {buildMessage && <Note tone="info"><span role="status">{buildMessage}</span></Note>}
       <ErrorNote error={error} />
-      {approved && (
+      {!approved && (rep.approvedVersions?.length ?? 0) > 0 && <Note tone="info">This is a draft again. The client's private link keeps showing the last approved version until you approve again. Download PDF gives this draft.</Note>}
+      {(rep.approvedVersions?.length ?? 0) > 0 && <Card className="space-y-3 p-4">
+        <h3 className="font-semibold">Earlier approved versions</h3>
+        {rep.approvedVersions.map(version => <div key={version.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span>Approved {version.approvedAt == null ? "(date not recorded)" : fmtDateTime(version.approvedAt)} by {version.approvedBy === "owner" ? "Kalraj" : version.approvedBy || "owner"}, reopened {fmtDateTime(version.reopenedAt)}</span>
+          <Button variant="outline" disabled={!!busy} onClick={() => {
+            setBusy("history"); setError(null);
+            void reportVersion(row.client, month, version.id).then(r => setEarlier(r.version)).catch(e => setError(fail(e, "open the earlier version"))).finally(() => setBusy(null));
+          }}>Open read-only</Button>
+        </div>)}
+      </Card>}
+      {earlier && <FullScreenReport open onClose={() => setEarlier(null)} title={`${heading} · Earlier approved version (read-only)`} html={earlier.html} fileName={`${fileName}-version-${earlier.id}`} />}
+      {(approved || (rep.approvedVersions?.length ?? 0) > 0) && (
         <PrivateLink
           link={link}
           busy={busy}
-          intro="Anyone with this address can read this report, without signing in. Send it yourself, to the person it is for."
+          intro={approved ? "Anyone with this address can read this approved report, without signing in. Send it yourself, to the person it is for." : "This address shows the last approved version. Your draft stays private until you approve again."}
           onMake={() => void act("share-new", () => reportShare(row.client, month, "new"), "make the link")}
           onNew={() => void act("share-new", () => reportShare(row.client, month, "new"), "make a new link")}
           onOff={() => void act("share-off", () => reportShare(row.client, month, "revoke"), "turn the link off")}

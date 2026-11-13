@@ -77,7 +77,7 @@ function guardedHtml(report, preparedBy, brand = SP_BRAND) {
  *   sendJson: Function, now?: () => number, log?: Console,
  * }} o
  */
-export function createReportService({ store, vault, buildFor, available = null, evidence = null, snapshotFor, patterns = async () => null, costs = null, overviewAt = null, sendJson, now = Date.now, log = console, liveTtlMs = 30_000, packages = null, workPlan = null, workPlanGate = null, performance = null, readScope = null, zone = () => "America/Los_Angeles" }) {
+export function createReportService({ store, vault, buildFor, available = null, evidence = null, snapshotFor, patterns = async () => null, costs = null, overviewAt = null, sendJson, now = Date.now, log = console, liveTtlMs = 30_000, packages = null, workPlan = null, workPlanGate = null, performance = null, readScope = null, ownerSession = () => false, zone = () => "America/Los_Angeles" }) {
   let timer = null;
   let baselineTimer = null;
   let summaryTimer = null;
@@ -874,6 +874,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       identityReview:report?.search?.queryRows?.filter(q=>q.brandClass==="unclassified")??[],
       clientPackage:packages?.peek(clientId,report?.client.name??clientId,month)??null, packageWarnings:packages?.peek(clientId,report?.client.name??clientId,month).warnings??[], policy:report?.policy??MONTHLY_STANDARD, readiness:report?reportReadiness(report,warnings):null, dataHealth:report?.readiness?.dataHealth??[], workSources:(report?.workGroups??[]).flatMap(g=>g.items), priorityProvenance:report?.next.items??[],
       status: row?.status ?? "none",
+      approvedVersions: row?.approvedVersions ?? [],
       locked: row?.status === "approved",
       marketOptions: groupMarkets(((await vault.read(["trackedKeyword"]))?.tables.trackedKeyword ?? []).filter((k) => k.projectId === clientId && k.status !== "retired"), { cities: (await project(clientId)).cities ?? [] }).map((m) => ({ id: m.id, label: `${m.service} in ${m.area}` })),
       preferences: { ...prefs, updatedAt: prefsRow?.updatedAt ?? null, updatedBy: prefsRow?.updatedBy ?? null, saved: !!prefsRow },
@@ -1126,7 +1127,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const resolvePackage = packages?.snapshotResolver ? await packages.snapshotResolver() : null;
     const rows = await Promise.all((snap?.tables.project ?? []).filter(p => p && !p.trashedAt && !p.deletedAt).map(async p => {
       const r = have.get(p.id), decision = await eligibility(p, month, resolvePackage);
-      return { client:p.id, name:p.name, month, status:r?.status ?? 'none', eligibility:decision, ...(r ? {builtAt:r.builtAt, approvedAt:r.approvedAt, headlineEdited:r.headlineEdited, hasShare:r.hasShare} : {}) };
+      return { client:p.id, name:p.name, month, status:r?.status ?? 'none', eligibility:decision, ...(r ? {builtAt:r.builtAt, approvedAt:r.approvedAt, headlineEdited:r.headlineEdited, hasShare:r.hasShare, approvedVersions:r.approvedVersions} : {}) };
     }));
     return rows.sort((a,b) => a.name.localeCompare(b.name));
   }
@@ -1207,7 +1208,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if (!stored) throw bad(404,"not-found","Build this report draft first.");
     try {
       const {reportPdf}=await import("./reportPdf.mjs");
-      const bytes=await reportPdf(stored.html,{compactClosing:['2026-11-11-client-work-volume-r1','2026-11-11-client-report-words-r2','2026-11-11-publication-logos-r3','2026-11-11-publication-logos-r3.2'].includes(stored.report?.builtWith?.presentationVersion)});
+      const bytes=await reportPdf(stored.html,{draft:stored.status==="draft",compactClosing:['2026-11-11-client-work-volume-r1','2026-11-11-client-report-words-r2','2026-11-11-publication-logos-r3','2026-11-11-publication-logos-r3.2'].includes(stored.report?.builtWith?.presentationVersion)});
       return {bytes,stored};
     } catch(error) {
       if(error?.status===429)throw error;
@@ -1248,6 +1249,13 @@ export function createReportService({ store, vault, buildFor, available = null, 
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const r = store.get(client, month, { body: true });
         return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) ?? null }), true;
+      }
+      if (req.method === "GET" && p === "/api/reports/version") {
+        if (!client || !MONTH_RE.test(month)) throw bad(400, "bad-request", "client and month=yyyy-mm are required.");
+        await project(client);
+        const version = store.version(client, month, url.searchParams.get("id"));
+        if (!version) throw bad(404, "not-found", "No such earlier approved report.");
+        return sendJson(res, 200, { ok: true, version }), true;
       }
       if (req.method === "GET" && p === "/api/reports/pdf/status") {
         const {reportPdfStatus}=await import("./reportPdf.mjs");
@@ -1338,12 +1346,22 @@ export function createReportService({ store, vault, buildFor, available = null, 
         const b = await readJsonBody(req, 20_000);
         return sendJson(res, 200, { ok: true, report: one(await present("monthly", await editHeadline({ clientId: client, month, lines: b.lines }))) }), true;
       }
+      if (req.method === "POST" && p === "/api/reports/reopen") {
+        if (!ownerSession(req)) throw bad(403, "owner-session-required", "Reopen this report in RankLens while signed in as the owner.");
+        if (!client || !MONTH_RE.test(month)) throw bad(400, "bad-request", "client and month=yyyy-mm are required.");
+        await project(client);
+        const b = await readJsonBody(req, 10_000);
+        if (b.confirm !== true) throw bad(409, "confirm-required", "Confirm that this report becomes a draft again. The client's link keeps showing the approved version until you approve again.");
+        const r = store.reopen({ client, month, by: "owner", now: now() });
+        if (!r) throw bad(404, "not-found", "That report hasn't been built yet.");
+        return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) }), true;
+      }
       if (req.method === "POST" && p === "/api/reports/approve") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         await requireEligible(await project(client),month);
         const b = await readJsonBody(req, 10_000);
-        // Approving locks the report for good: it takes an explicit confirm.
-        if (b.confirm !== true) throw bad(409, "confirm-required", "Approving locks this report for good. Send confirm: true to approve it.");
+        // Approving locks the current version until the owner explicitly reopens it.
+        if (b.confirm !== true) throw bad(409, "confirm-required", "Approving locks this version. Send confirm: true to approve it.");
         await syncPublicationDraft(client,month);
         const current=store.get(client,month,{body:true});
         if(current?.report && decorate(current.report,client,month).readiness.state==="invalid")throw bad(422,"report-invalid","Resolve invalid report measurements before approval.");
@@ -1356,7 +1374,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
         const b = await readJsonBody(req, 10_000);
         if(b.action!=='revoke')await requireEligible(await project(client),month);
         const r = store.setShare({ client, month, on: b.action !== "revoke" });
-        if (!r) throw bad(409, "not-approved", "Only an approved report has a private link.");
+        if (!r) throw bad(409, "not-approved", "A private link needs an approved version of this report.");
         return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) }), true;
       }
       // --- the baseline, the monthly summaries and "Since we started" ---

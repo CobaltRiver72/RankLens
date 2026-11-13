@@ -64,9 +64,13 @@ export async function stageChromium(extracted,cache) {
   await fs.chmod(executablePath,0o700);
   return executablePath;
 }
-export async function reportPdf(html,{cli=false,compactClosing=false}={}) {
+export function draftReportHtml(html) {
+  return html.replace(/<body\b[^>]*>/i, '$&<div data-report-draft style="position:fixed;top:0;right:0;z-index:9999;padding:6px 14px;background:#fff3cd;color:#543d00;font:bold 14px sans-serif;border:1px solid #b8860b">DRAFT</div>');
+}
+export async function reportPdf(html,{cli=false,compactClosing=false,draft=false}={}) {
   if (typeof html !== 'string' || html.length > 8_000_000) throw new Error('This report is too large to export.');
   html=compactClosingHtml(html,compactClosing);
+  if(draft)html=draftReportHtml(html);
   if (busy) throw Object.assign(new Error('Another PDF is being prepared. Try again shortly.'),{status:429});
   busy=true;
   startedAt=Date.now();phase='preparing';

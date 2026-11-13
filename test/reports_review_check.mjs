@@ -61,7 +61,7 @@ const planned = (id, o = {}) => ({ id, projectId: "c1", kind: "copy", title: "in
   let leak = null;
   const svc = createReportService({ liveTtlMs: 0,
     store,
-    vault: { read: async () => ({ tables: { project: [{ id: "c1", name: "Alpha" }] } }) },
+    vault: { read: async () => ({ tables: { project: [{ id: "c1", name: "Alpha", reportingClassification: {status:"seo"} }] } }) },
     buildFor: async (p, month, o) => base(p, month, ["Fine."], { ...(o.preparedBy ? { preparedBy: o.preparedBy } : {}), ...(leak ? { links: { planned: 1, live: 1, verified: 1, committed: "$1", costPerVerified: "$1", lostOrWrong: 0, items: [{ vendor: leak, target: "/x/", anchor: "a", status: "verified", liveAt:"2026-09-20", cost: "$1" }] } } : {}) }),
     sendJson: () => {},
     now: () => Date.UTC(2026, 9, 10),
@@ -82,7 +82,7 @@ const planned = (id, o = {}) => ({ id, projectId: "c1", kind: "copy", title: "in
   // the monthly pass counts it as a failure and goes on
   const store2 = (await openReportStore(":memory:")).store;
   leak = `${AGENCY} outreach`;
-  const svc2 = createReportService({ liveTtlMs: 0, store: store2, vault: { read: async () => ({ tables: { project: [{ id: "c1", name: "Alpha" }] } }) }, buildFor: async (p, m) => base(p, m, ["Fine."], { links: { planned: 1, live: 1, verified: 1, committed: "$1", costPerVerified: "$1", lostOrWrong: 0, items: [{ vendor: leak, target: "/x/", anchor: "a", status: "verified", liveAt:"2026-09-20", cost: "$1" }] } }), sendJson: () => {}, now: () => Date.UTC(2026, 9, 10), log: { warn() {} } });
+  const svc2 = createReportService({ liveTtlMs: 0, store: store2, vault: { read: async () => ({ tables: { project: [{ id: "c1", name: "Alpha", reportingClassification: {status:"seo"} }] } }) }, buildFor: async (p, m) => base(p, m, ["Fine."], { links: { planned: 1, live: 1, verified: 1, committed: "$1", costPerVerified: "$1", lostOrWrong: 0, items: [{ vendor: leak, target: "/x/", anchor: "a", status: "verified", liveAt:"2026-09-20", cost: "$1" }] } }), sendJson: () => {}, now: () => Date.UTC(2026, 9, 10), log: { warn() {} } });
   const pass = await svc2.autoBuild();
   assert.deepEqual([pass.built, pass.failed], [0, 1]);
   assert.equal(store2.get("c1", "2026-09"), null);
@@ -97,7 +97,7 @@ const planned = (id, o = {}) => ({ id, projectId: "c1", kind: "copy", title: "in
   const gate = new Promise((r) => (release = r));
   const svc = createReportService({ liveTtlMs: 0,
     store,
-    vault: { read: async () => ({ tables: { project: [{ id: "c1", name: "Alpha" }, { id: "c2", name: "Beta" }] } }) },
+    vault: { read: async () => ({ tables: { project: [{ id: "c1", name: "Alpha", reportingClassification: {status:"seo"} }, { id: "c2", name: "Beta", reportingClassification: {status:"seo"} }] } }) },
     buildFor: async (p, month) => {
       started++;
       await gate;
