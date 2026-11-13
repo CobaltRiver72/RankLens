@@ -1,5 +1,6 @@
 import type { DataState } from "./measurement.ts";
 import type { ClientReport } from './monthly.ts';
+import { isHiddenGridNote } from './local.ts';
 export interface ReviewException {id:string;level:'review'|'invalid';message:string;action:string;source?:string}
 export interface ReportReadiness {state:'ready'|'needs-review'|'invalid';exceptions:ReviewException[];dataHealth:{source:string;state:string;reason:string}[]}
 /** The source response, not the absence of rendered figures, determines connection health. */
@@ -27,7 +28,7 @@ export function reportReadiness(r:ClientReport, warnings:string[]=[]):ReportRead
  // A line is in period when its report month (the one chosen, else its finish month) is this report's month. The finish day may fall in a later month (an October
  // press release that went live in November). The started-before-the-client-start rule still holds for the finish date unless the item has its own report month.
  if(workLines.some(w=>(w.reportMonth??w.doneOn.slice(0,7))!==r.month || !w.reportMonth && !(w.doneOn.length===7&&!w.proven) && r.startedOn && (w.doneOn.length===7 ? w.doneOn < r.startedOn.slice(0,7) : w.doneOn<r.startedOn)))add('work-dates','invalid','Completed work is outside the eligible period.','Review its original completion evidence.');
- for(const n of r.notes.filter(n=>n.startsWith('Map identity needs review:')))add('map-identity','review',n,'Check the business name and listing match before using the month map.');
+ for(const n of r.notes.filter(isHiddenGridNote))add('map-grid-hidden:'+n,'review',n,'Open the map scans for that search and look at both scans. The other grids stay in the report.');
  for(const n of r.notes.filter(n=>n.startsWith('Publication needs review:')))add('publication-state','review',n,'Reconcile submission, approval and verified publication dates in the release record.');
  for(const n of r.notes.filter(n=>n.startsWith('Completed-work evidence needs review:')))add('completed-evidence','review',n,'Record the original dated evidence and who performed this work; observed public changes are excluded.');
  const preparation=r.notes.filter(n=>n.startsWith('Work preparation needs review:'));if(preparation.length)add('next-plan','review',preparation.join(' '),'Open Work Plan, assign the agency role and confirm proposed work or timing.');

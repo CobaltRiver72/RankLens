@@ -67,6 +67,8 @@ export interface ReportLocalInput {
   gridPictures?: readonly ReportGridPicture[] | null;
   /** Why a choice of the report was not drawn (a before and after of different grids, a scan that can't be read): for whoever reviews the report, never printed. */
   notes?: string[];
+  /** The keywords of grids left out of the report (see `hiddenGridsOf`): their scan of the month found the shop nowhere, a later scan of the same grid found it. Every other grid still shows. */
+  hiddenGrids?: string[];
 }
 
 export interface LocalGridRow {
@@ -95,7 +97,7 @@ const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /** `/api/market/grid/scans` → the scans a report reads. */
 export const fromGridApi = (r: { scans?: readonly ReportGridScan[] } | null | undefined): ReportGridScan[] =>
-  (r?.scans ?? []).map((s) => ({ id: s.id, keyword: s.keyword, size: s.size, spacingMiles: s.spacingMiles, startedAt: s.startedAt, finishedAt: s.finishedAt, status: s.status, metrics: s.metrics, ...(s.previousId ? { previousId: s.previousId } : {}), ...(s.source ? { source: s.source } : {}) }));
+  (r?.scans ?? []).map((s) => ({ id: s.id, keyword: s.keyword, size: s.size, spacingMiles: s.spacingMiles, startedAt: s.startedAt, finishedAt: s.finishedAt, status: s.status, metrics: s.metrics, ...(s.previousId ? { previousId: s.previousId } : {}), ...(s.source ? { source: s.source } : {}), ...(Number.isFinite(s.center?.lat) && Number.isFinite(s.center?.lng) ? { center: { lat: s.center!.lat, lng: s.center!.lng } } : {}) }));
 
 /** `/api/market/gbp/compare` → the comparison a report reads; null when there are no map checks to compare from. */
 export function fromGbpApi(r: { asOf?: number; hasMaps?: boolean; table?: { rows?: readonly (ReportGbpRow & { categories?: string[] })[]; hasPaid?: boolean } } | null | undefined): ReportGbpInput | null {
@@ -174,6 +176,36 @@ export function pickGridPairs(scans: readonly ReportGridScan[], month: string, m
   return out.map((e) => e[1]).slice(0, limit);
 }
 
+/** One grid the month's report leaves out: the month's scan of this keyword found the shop at no spot, and a later scan of the very same grid found it. */
+export interface HiddenGrid {
+  keyword: string;
+  scanId: string;
+  scannedOn: string;
+  laterId: string;
+  laterOn: string;
+}
+/**
+ * The grids of a month that cannot be trusted: a keyword whose newest scan of the month found the shop at 0 points while a later scan of the same grid (same keyword,
+ * source, size, spacing and centre, finished after the month) found it. Only that keyword is hidden; every other grid of the month is shown as before.
+ */
+export function hiddenGridsOf(scans: readonly ReportGridScan[], month: string, main: readonly string[] = []): HiddenGrid[] {
+  const [y, m] = month.split("-").map(Number);
+  const nextStart = Date.UTC(y, m, 1);
+  const near = (a?: { lat: number; lng: number }, b?: { lat: number; lng: number }) => !a || !b || (Math.abs(a.lat - b.lat) < 1e-4 && Math.abs(a.lng - b.lng) < 1e-4);
+  const out: HiddenGrid[] = [];
+  for (const s of pickGridKeywords(scans, month, main, 999)) {
+    const at = s.finishedAt ?? s.startedAt;
+    if (!(s.metrics?.foundAt === 0 && s.metrics.points > 0) || day(at).slice(0, 7) !== month || at >= nextStart) continue;
+    const later = scans.find((l) => norm(l.keyword) === norm(s.keyword) && (l.finishedAt ?? l.startedAt) >= nextStart && (l.metrics?.foundAt ?? 0) > 0 && !gridMismatch(l, s) && near(l.center, s.center));
+    if (later) out.push({ keyword: s.keyword, scanId: s.id, scannedOn: day(at), laterId: later.id, laterOn: day(later.finishedAt ?? later.startedAt) });
+  }
+  return out;
+}
+const monthName = (month: string) => new Date(`${month}-01T00:00:00Z`).toLocaleString("en-US", { month: "long", timeZone: "UTC" });
+/** The sentence for whoever reviews the report: which grid is left out and why, in plain words. */
+export const hiddenGridNote = (keyword: string, month: string) => `Map grid for "${keyword}" hidden: the ${monthName(month)} scan found the shop nowhere, but a later scan found it. Check that scan.`;
+export const isHiddenGridNote = (n: string) => /^Map grid for ".*" hidden: /.test(n);
+
 /** Read every local source a client has; one that is missing or fails is left out (the rest of the report stands). */
 export async function readLocalInput(
   f: { grid?: () => Promise<unknown>; gbp?: () => Promise<unknown>; shots?: () => Promise<unknown>; /** One scan with its spots (`/api/market/grid/scan`), for the pictures. */ gridScan?: (id: string) => Promise<unknown> },
@@ -195,10 +227,15 @@ export async function readLocalInput(
   // The pictures: one read per keyword shown, each a stored scan (free). A scan that can't be read leaves its keyword's picture out, never the report.
   const gridPictures: ReportGridPicture[] = [];
   const notes: string[] = [];
+  // Grids left out first, so a grid that stays takes the picture slot a left-out one would have used.
+  const hidden = o.month ? hiddenGridsOf(grid, o.month, o.main ?? []) : [];
+  const hiddenGrids = hidden.map((h) => h.keyword);
+  const left = new Set(hiddenGrids.map(norm));
+  const pickable = left.size ? grid.filter((s) => !left.has(norm(s.keyword))) : grid;
   const detail = f.gridScan;
   if (detail && o.month && grid.length) {
     const byId = new Map(grid.map((s) => [s.id, s]));
-    const picks = o.selection ? pickGridPairs(grid, o.month, o.main ?? [], o.selection) : pickGridKeywords(grid, o.month, o.main ?? []).map((s): GridPick => ({ after: s }));
+    const picks = o.selection ? pickGridPairs(pickable, o.month, o.main ?? [], o.selection) : pickGridKeywords(pickable, o.month, o.main ?? []).map((s): GridPick => ({ after: s }));
     const got = await Promise.all(
       picks.map(async (pk) => {
         let pic = await safe(() => detail(pk.after.id), (d) => pictureFromDetail(d as GridDetailIn), null as ReportGridPicture | null);
@@ -217,13 +254,8 @@ export async function readLocalInput(
     );
     for (const g of got) if (g) gridPictures.push(g);
   }
-  if(o.month){
-    const through=Date.parse(o.month+'-01T00:00:00Z');const endDate=new Date(through);endDate.setUTCMonth(endDate.getUTCMonth()+1);
-    const zero=(s:ReportGridScan)=>s.metrics?.foundAt===0 && s.metrics.points>0;
-    const suspect=pickGridKeywords(grid,o.month,o.main??[],999).filter(s=>zero(s) && day(s.finishedAt??s.startedAt).slice(0,7)===o.month && (s.finishedAt??s.startedAt)<endDate.getTime() && grid.some(l=>normKey(l.keyword)===normKey(s.keyword) && (l.finishedAt??l.startedAt)>=endDate.getTime() && l.size===s.size && l.spacingMiles===s.spacingMiles && (l.metrics?.foundAt??0)>0));
-    if(suspect.length)notes.push(`Map identity needs review: a month scan found no listing, but a later matching scan found it. The monthly map is hidden until the listing match is checked.`);
-  }
-  return { grid, gbp, shots, ...(gridPictures.length ? { gridPictures } : {}), ...(notes.length ? { notes } : {}) };
+  if (o.month) for (const h of hidden) notes.push(hiddenGridNote(h.keyword, o.month));
+  return { grid, gbp, shots, ...(gridPictures.length ? { gridPictures } : {}), ...(notes.length ? { notes } : {}), ...(hiddenGrids.length ? { hiddenGrids } : {}) };
 }
 
 /** The last day of the report's month, as a time (ms, end of that UTC day). */
@@ -240,8 +272,10 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
   const end = monthEnd(month);
   // --- map grid ---
   let grid: LocalSections["grid"] = null;
-  const scans = (i.grid ?? []).filter((s) => (s.status === "done" || s.status === "partial") && s.metrics && s.metrics.points > 0 && (s.finishedAt ?? s.startedAt) <= end);
-  if (scans.length || i.gridPictures?.some(p=>p.chosen)) {
+  const hidden = new Set((i.hiddenGrids ?? []).map(norm));
+  const scans = (i.grid ?? []).filter((s) => (s.status === "done" || s.status === "partial") && s.metrics && s.metrics.points > 0 && (s.finishedAt ?? s.startedAt) <= end && !hidden.has(norm(s.keyword)));
+  const shown = (i.gridPictures ?? []).filter((p) => !hidden.has(norm(p.keyword)));
+  if (scans.length || shown.some(p=>p.chosen)) {
     const byId = new Map((i.grid ?? []).map((s) => [s.id, s]));
     const newest = new Map<string, ReportGridScan>();
     for (const s of scans) {
@@ -268,8 +302,8 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
       });
     // The pictures the caller read (main searches first, at most 4), none of a scan made after the month.
     // (A scan the report's choices name by id is drawn even when it is later than the month's end.)
-    const pictures = (i.gridPictures ?? []).filter((p) => p.chosen || p.now.day <= day(end)).slice(0, 8);
-    grid = (i.notes??[]).some(n=>n.startsWith("Map identity needs review:")) ? null : { rows, pictures, month, note: "Each scan checks Google Maps from a grid of spots around the shop, so it shows how visible the shop is across the area, not from one address." };
+    const pictures = shown.filter((p) => p.chosen || p.now.day <= day(end)).slice(0, 8);
+    grid = { rows, pictures, month, note: "Each scan checks Google Maps from a grid of spots around the shop, so it shows how visible the shop is across the area, not from one address." };
   }
 
   // --- profile ---

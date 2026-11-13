@@ -178,7 +178,7 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   const rankRows=displayedRankRows(r),rankMonth=r.monthLabel.replace(/\s+\d{4}$/,'');
   const noRanks=ranks?.keywords.length?'No searches are selected for this report.':`Your ${input.rankings?.keywords.length?'phone rank':'rank'} tracking has no results for ${rankMonth} yet.`;
   if(!curatedRankTable)add("rankings","Google results","Where you show up on Google",rankRows.length?table(["Search","Google","Google map","Note"],rankRows.map(k=>row([E(searchSubject(k.keyword,k.location)),E(positionText(k.google.end,k.measurements?.google,k.computerRead!==false)),E(positionText(k.map.end,k.measurements?.map,k.mapRead!==false)),E(rankNote(k))])).join('')):empty(noRanks));
-  const pics=r.notes.some(n=>n.startsWith("Map identity needs review:"))?[]:r.local?.grid?.pictures??[];
+  const pics=r.local?.grid?.pictures??[];
   if (pics.length) {
     const byShare=pics.filter(p=>p.now.day.slice(0,7)===r.month && p.now.shareTop3!=null && (p.now.shareTop3??0)>0).sort((a,b)=>(b.now.shareTop3??0)-(a.now.shareTop3??0));
     add("mapGrid","The map","Where you show on the Google map",`<p class="sub">Each square is one map check. Before and after use matching grids.</p><div class="grids">${pics.map(p=>{

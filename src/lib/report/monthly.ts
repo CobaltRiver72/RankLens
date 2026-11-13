@@ -35,7 +35,7 @@ import { OPEN_ISSUE_STATUSES } from "../issues/model.ts";
 import { issuesHeadline, renderIssuesMonthHtml, type IssuesMonth } from "../issues/month.ts";
 import { AREA_LABEL, AREA_ORDER, kindLabel, type WorkArea } from "../work/types.ts";
 import type { WorkVerdict } from "../work/results.ts";
-import { buildLocalSections, localHeadline, renderLocalSections, type LocalSections, type ReportLocalInput } from "./local.ts";
+import { buildLocalSections, isHiddenGridNote, localHeadline, renderLocalSections, type LocalSections, type ReportLocalInput } from "./local.ts";
 import type { AiReportPart } from "../ai/report.ts";
 import type { RankingsPart } from "./rankings.ts";
 import { renderAuthorityHtml, type AuthorityReportPart } from "./authority.ts";
@@ -569,7 +569,7 @@ export function buildReport(i: ReportInput): ClientReport {
   // --- the local sections (map grid, Business Profile, pictures) ---
   let local: LocalSections | undefined;
   if (i.local) {
-    notes.push(...(i.local.notes??[]).filter(n=>n.startsWith("Map identity needs review:")));
+    notes.push(...(i.local.notes??[]).filter(isHiddenGridNote));
     const l = buildLocalSections(i.local, i.month);
     if (l.grid || l.gbp || l.shots.length) {
       local = l;
