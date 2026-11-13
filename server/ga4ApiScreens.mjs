@@ -173,7 +173,7 @@ export function createGa4ApiScreens(ctx) {
     const [google, all, top] = await Promise.all([
       ctx.read("summary", project.id, win.start, win.end, { leadEvents: c.leadEvents, channel: "google" }),
       ctx.read("summary", project.id, win.start, win.end, { leadEvents: c.leadEvents }),
-      ctx.read("pages", project.id, win.start, win.end, { leadEvents: c.leadEvents, channel: "google", order: "leads", limit: 5, offset: 0 }),
+      ctx.read("pages", project.id, win.start, win.end, { leadEvents: c.leadEvents, channel: "google", order: "leads", limit: 40, offset: 0 }),
     ]);
     const approx = c.envelope.approx ?? [];
     const g = ctx.rowOf(google);

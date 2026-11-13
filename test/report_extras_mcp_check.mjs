@@ -45,7 +45,7 @@ const srv = await startThrowawayServer({
       store.addGridPoints(id, pts, [{ key: "42", title: "So Fresh Test Detailers", domain: "sofresh.invalid" }, { key: "9", title: "Rival Detailing", domain: "rival.invalid" }, { key: "5", title: "Garage Guy", domain: null }]);
       store.finishScan(id, { status: "done", finishedAt: at + 60_000 });
     };
-    seed("gs_old", now - 8 * DAY, false);
+    seed("gs_old", now - 40 * DAY, false); // an earlier MONTH: two scans of one month are never a before and an after (Fix 14 item 3)
     seed("gs_new", now - DAY, true);
     store.addShot({ checkId: "o1", client: P.id, keyword: "auto detailing naples", location: NAPLES, device: "desktop", checkedAt: now - 3600_000, shotAt: now, sha256: "a".repeat(64), bytes: 1234, contentType: "image/png", source: "manual", cost: 0.004 });
     store.close();

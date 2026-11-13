@@ -40,6 +40,8 @@ import type { AiReportPart } from "../ai/report.ts";
 import type { RankingsPart } from "./rankings.ts";
 import { renderAuthorityHtml, type AuthorityReportPart } from "./authority.ts";
 import { BRAND_CSS, COVER_EYEBROW, KIT_GROUPS, renderBrandDoc, withoutBrandFurniture } from "./brand/skin.ts";
+import { percentChange, pointChange, pointsText } from "./change.ts";
+import { mergePageRows } from "./pageUrl.ts";
 import { bullet, esc as brandEsc, honestBlock, indexedBars, kpi, statRow } from "./brand/parts.ts";
 import { renderRankingsHtml, rankingsHeadline } from "./rankingsHtml.ts";
 import { explainRankingCoverage } from "./headlineNumbers.ts";
@@ -178,7 +180,7 @@ export interface ReportInput {
   gaps?: readonly string[];
 }
 
-const pct = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 1000) / 10 : null);
+const pct = (a: number, b: number) => percentChange(a, b);
 /** What the report's Search Console readers ask for (mcp/tools/clientReport.mjs, lib/gsc/clientSearchData.ts): the top 500 pages and 1,000 keywords by clicks. */
 const PAGE_LIST_LIMIT = 500;
 const QUERY_LIST_LIMIT = 1000;
@@ -431,7 +433,7 @@ export function buildReport(i: ReportInput): ClientReport {
       totals: g.totals,
       vsPrevious: changeOf(g.totals, g.prevTotals),
       comparisonBasis:"monthly totals", timeZone:"America/Los_Angeles", previousPeriod:g.prevPeriod, dailyChange:changeOf(g.totals, perDay(g.prevTotals, g.prevPeriod, g.period)),
-      queryRows:[...g.queriesNow], previousQueryRows:[...g.queriesPrev], pageRows:[...g.pagesNow], previousPageRows:[...g.pagesPrev],
+      queryRows:[...g.queriesNow], previousQueryRows:[...g.queriesPrev], pageRows:mergePageRows(g.pagesNow), previousPageRows:mergePageRows(g.pagesPrev),
       queryCoverage:(()=>{const clicks=g.queriesNow.reduce((n,q)=>n+q.clicks,0);return {clicks,propertyClicks:g.totals.clicks,unavailableClicks:clicks<=g.totals.clicks?g.totals.clicks-clicks:null,unclassifiedClicks:g.queriesNow.filter(q=>q.brandClass==="unclassified").reduce((n,q)=>n+q.clicks,0),nonBrandClicks:g.queriesNow.filter(q=>q.brandClass==="non-brand"||q.brandClass==="excluded-competitor").reduce((n,q)=>n+q.clicks,0),note:"Query rows can omit private searches and use a different aggregation. The remainder is unavailable query coverage, not proven non-brand."};})(),
       previous: g.prevTotals,
       vsLastYear: changeOf(g.totals, g.yoyTotals),
@@ -447,10 +449,7 @@ export function buildReport(i: ReportInput): ClientReport {
     if (g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period)) notes.push(`${monthLabel(i.month)} has ${daysOf(g.period)} days counted and ${monthLabel(prevMonth(i.month))} ${daysOf(g.prevPeriod)}, so changes compare monthly totals. Daily-rate changes are recorded separately.`);
     if (periods.partial) notes.push(`Google's numbers run to ${g.period.end}: the last days of ${monthLabel(i.month)} aren't settled yet (Google reports with a delay of about 3 days).`);
     const c = search.vsPrevious;
-    // A small earlier month makes a silly percentage ("up 1133.3%" from 3 clicks): under 20 clicks before, say the numbers instead.
-    const prevClicks = g.prevTotals?.clicks;
-    const clickChange = c?.clicks == null ? "" : prevClicks != null && prevClicks < 20 ? `, ${g.totals.clicks >= prevClicks ? "up" : "down"} from ${fmt(prevClicks)} in ${monthWord(prevMonth(i.month), i.month)}` : `, ${c.clicks >= 0 ? "up" : "down"} ${Math.abs(c.clicks)}% compared with ${monthWord(prevMonth(i.month), i.month)}`;
-    head(95, `${fmt(g.totals.clicks)} people clicked through to your site from Google in ${monthLabel(i.month)}${clickChange}. You appeared in Google ${fmt(g.totals.impressions)} times${c?.clicks != null && c.clicks <= -DIP ? ". We saw the dip, and the honest part below says what we are doing about it" : ""}.`, "traffic");
+    head(95, `${fmt(g.totals.clicks)} people clicked through to your site from Google in ${monthLabel(i.month)}${c?.clicks != null ? `, ${c.clicks >= 0 ? "up" : "down"} ${Math.abs(c.clicks)}% compared with ${monthWord(prevMonth(i.month), i.month)}` : ""}. You appeared in Google ${fmt(g.totals.impressions)} times${c?.clicks != null && c.clicks <= -DIP ? ". We saw the dip, and the honest part below says what we are doing about it" : ""}.`, "traffic");
     if (!g.prevTotals || (!g.prevTotals.clicks && !g.prevTotals.impressions)) notes.push(`We have no Google numbers for ${monthLabel(prevMonth(i.month))}, so there is no comparison with the month before.`);
     if (search.wins.reachedPageOne.length && !i.rankings?.summary.reachedPage1.length) head(80, `${search.wins.reachedPageOne.length} search${search.wins.reachedPageOne.length === 1 ? "" : "es"} reached page 1 of Google.`);
   } else {
@@ -812,7 +811,7 @@ export function legacyReportSections(r0: ClientReport, brand: BrandSpec = SP_BRA
     const bq = s.topQueries.filter((q) => q.branded);
     const bl = s.brand ?? (bq.length ? { clicks: bq.reduce((n, q) => n + q.clicks, 0), searches: bq.length } : null);
     add("rank", "search", `<section><h2>What Google sent you</h2><p class="sub">${esc(shortDay(s.period.start))} to ${esc(shortDay(s.period.end))}${s.partial ? " (the last days aren't settled yet)" : ""}. Clicks are people who clicked through to your site; appearances are the times your site was shown in Google.</p>
-<div class="kpis">${kpi("Clicks from Google", figure(s.totals.clicks), vs(v?.clicks ?? null), tone(v?.clicks ?? null))}${kpi("Times you appeared in Google", figure(s.totals.impressions), vs(v?.impressions ?? null), tone(v?.impressions ?? null))}${kpi("Share of appearances that got a click", figure(Math.round(s.totals.ctr * 1000) / 10, "%", 1), vs(v?.ctr ?? null), tone(v?.ctr ?? null))}${kpi("Average place on Google", pos === null ? TO_CONFIRM : String(pos), v?.position != null ? placesText(v.position) : "", tone(v?.position ?? null, true))}</div>
+<div class="kpis">${kpi("Clicks from Google", figure(s.totals.clicks), vs(v?.clicks ?? null), tone(v?.clicks ?? null))}${kpi("Times you appeared in Google", figure(s.totals.impressions), vs(v?.impressions ?? null), tone(v?.impressions ?? null))}${kpi("Share of appearances that got a click", figure(Math.round(s.totals.ctr * 1000) / 10, "%", 1), pointsText(pointChange(s.totals.ctr * 100, s.previous ? s.previous.ctr * 100 : null)), tone(v?.ctr ?? null))}${kpi("Average place on Google", pos === null ? TO_CONFIRM : String(pos), v?.position != null ? placesText(v.position) : "", tone(v?.position ?? null, true))}</div>
 ${y ? `<p class="sub">Against ${esc(monthLabel(yearAgo(r.month)))}: clicks ${esc(sgn(y.clicks) || TO_CONFIRM)}, appearances ${esc(sgn(y.impressions) || TO_CONFIRM)}.</p>` : ""}
 ${s.wins.pages.length ? `<h3>Pages that gained</h3>${table('<th>Page</th><th class="n">Clicks</th><th class="n">Last month</th><th class="n">Change</th>', s.wins.pages.map((p) => `<tr><td>${esc(pageName(p.page, { cap: true }))}</td><td class="n">${fmt(p.clicks)}</td><td class="was n">${fmt(p.before)}</td><td class="n good">${p.changePct === null ? "new" : esc(sgn(p.changePct))}</td></tr>`).join(""))}` : ""}
 ${s.wins.reachedPageOne.length ? `<h3>Searches that reached page 1</h3>${table('<th>Search</th><th class="n">Place now</th><th class="n">Before</th><th class="n">Times shown</th>', s.wins.reachedPageOne.map((q) => `<tr><td>${esc(q.query)}</td><td class="now n">${q.position}</td><td class="was n">${q.before ?? "Not showing"}</td><td class="n">${fmt(q.impressions)}</td></tr>`).join(""))}` : ""}

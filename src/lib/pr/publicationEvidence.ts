@@ -1,5 +1,6 @@
 // Publication evidence is separate from release approval and from link checks.
 import { dedupeKey, normalizeSyndicationUrl } from './syndication.ts';
+import { looksLikeDomain, outletDisplayName } from './outletNames.ts';
 import type { PrRelease } from '../placement/types.ts';
 import { publicationObservationDay, publicationStateOfRow, type SyndicationRecord } from './syndicationRows.ts';
 
@@ -59,7 +60,7 @@ export function publicationCampaigns(clientId: string, month: string | null, tod
       const host=new URL(url).hostname.replace(/^www\./i,'');
       const service=(r.distribution?.service ?? '').toLowerCase().replace(/[^a-z0-9]/g,'');
       const hostKey=host.toLowerCase().replace(/[^a-z0-9]/g,'');
-      const outlet=row.outletName || (service && hostKey.includes(service) ? 'Published article' : host);
+      const outlet=row.outletName&&!looksLikeDomain(row.outletName) ? row.outletName : service && hostKey.includes(service) ? 'Published article' : outletDisplayName(row.outletName,url);
       placements.push({outlet,url,...(logos.has(host)?{logoAsset:logos.get(host),verifiedLogo:{host,dataUri:logos.get(host)!.dataUri,background:logos.get(host)!.background,key:`stored:${host}`}}:{}),...(individualDate?{publishedOn:individualDate}:{}),indexing:publicIndex(row.indexObservations,today)});
     }
     if(!ev && !placements.length)return [];

@@ -4,6 +4,8 @@
 // The topic is the release's focus service and city. The outlets are the live placements, best known first (the same order the report's
 // "Your press release appeared on" strip uses). No placement count: the report never prints how many.
 
+import { outletDisplayName } from "./outletNames.ts";
+
 const HOSTS_FIRST = ["apnews.com", "usatoday.com", "streetinsider.com"];
 const hostOf = (url: string | undefined): string => {
   try {
@@ -23,7 +25,7 @@ const rankOf = (p: { url?: string; outlet?: string }): number => {
 
 /** The names of the leading outlets, at most `max`, each once, best known first (then in the order given). */
 export function topOutlets(placements: readonly { url?: string; outlet?: string }[], max = 3): string[] {
-  const named = placements.map((p, i) => ({ p, i, name: (p.outlet ?? "").replace(/\s+/g, " ").trim() })).filter((x) => x.name && !isDistributor(x.p));
+  const named = placements.map((p, i) => ({ p, i, name: outletDisplayName(p.outlet, p.url) })).filter((x) => x.name && !isDistributor(x.p));
   named.sort((a, b) => rankOf(a.p) - rankOf(b.p) || a.i - b.i);
   const out: string[] = [];
   for (const x of named) if (!out.some((n) => n.toLowerCase() === x.name.toLowerCase())) out.push(x.name);

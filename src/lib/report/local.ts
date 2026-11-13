@@ -301,7 +301,7 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
       .slice(0, 5)
       .map((s) => {
         const prev = s.previousId ? byId.get(s.previousId) : undefined;
-        const usable = prev && prev.metrics && prev.metrics.points > 0 && (prev.status === "done" || prev.status === "partial") && (prev.finishedAt??prev.startedAt)<(s.finishedAt??s.startedAt) && prev.size===s.size && prev.spacingMiles===s.spacingMiles && (prev.depth??20)===(s.depth??20) && (prev.source??"own")===(s.source??"own") && JSON.stringify(prev.center??null)===JSON.stringify(s.center??null) ? prev : undefined;
+        const usable = prev && prev.metrics && prev.metrics.points > 0 && (prev.status === "done" || prev.status === "partial") && day(prev.finishedAt??prev.startedAt).slice(0,7)<day(s.finishedAt??s.startedAt).slice(0,7) && prev.size===s.size && prev.spacingMiles===s.spacingMiles && (prev.depth??20)===(s.depth??20) && (prev.source??"own")===(s.source??"own") && JSON.stringify(prev.center??null)===JSON.stringify(s.center??null) ? prev : undefined;
         return {
           keyword: s.keyword,
           scannedOn: day(s.finishedAt ?? s.startedAt),

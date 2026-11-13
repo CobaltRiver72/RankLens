@@ -8,6 +8,8 @@ import {canonicalService} from '../market/markets.ts';
 import {marketReading,competingShop} from './resultWords.ts';
 import {esc} from './brand/parts.ts';
 import {formatNumber as number} from './formatNumber.ts';
+import {canonicalPage} from './pageUrl.ts';
+import {hasAiTrace,showsAi} from './aiOff.ts';
 export {formatNumber as number} from './formatNumber.ts';
 const key=(s:string)=>s.toLocaleLowerCase().trim().replace(/\s+/g,' ');
 export function sentenceService(topic:string):string {
@@ -92,17 +94,66 @@ export function winningNow(r:ClientReport):WinCard[]{
  return out.slice(0,3);
 }
 const placeholder=/these (?:readings|results) do not tell us why this changed|cause is not recorded|do not (?:show|establish) (?:the cause|why)|cause (?:is not|isn't) known|no reason (?:is |was )?recorded/i;
-export function groupedHonest(r:ClientReport,drops:readonly DropCard[]):DropCard|null {
+/** What a drop card is about, read from its title (the card titles are written in cards.ts). Never read from a word that may sit inside a keyword ("auto detailing" holds "ai"). */
+export type DropKind='clicks'|'impressions'|'ctr'|'position'|'visits'|'stayed'|'leads'|'leadRate'|'rankings'|'map'|'visibility'|'ai'|'other';
+export function dropKind(title:string):DropKind {
+ const t=title.trim();
+ if(/^Clicks from Google\b/i.test(t))return 'clicks';
+ if(/^Times shown in Google\b/i.test(t))return 'impressions';
+ if(/^Shown and clicked\b/i.test(t))return 'ctr';
+ if(/^Average place on Google\b/i.test(t))return 'position';
+ if(/^Visits from Google\b/i.test(t))return 'visits';
+ if(/^Stayed and looked around\b/i.test(t))return 'stayed';
+ if(/^Leads per visit\b/i.test(t))return 'leadRate';
+ if(/^Leads?\b.*\bGoogle\b/i.test(t))return 'leads';
+ if(/\bmap top 3\b|^Top 3 on the Google map\b/i.test(t))return 'map';
+ if(/^(?:Page 1|Top 3) on Google\b/i.test(t))return 'rankings';
+ if(/^Search visibility\b/i.test(t))return 'visibility';
+ if(/^No longer named\b|\banswers naming you\b|^(?:ChatGPT|Gemini|Perplexity|Copilot|AI)\b/.test(t))return 'ai';
+ return 'other';
+}
+const DROP_LABEL:Record<DropKind,string|null>={clicks:'Google clicks',impressions:'times shown on Google',ctr:'click rate',position:'average place on Google',visits:'Google visits',stayed:'time on your site',leads:'leads from Google',leadRate:'leads per visit',rankings:'Google rankings',map:'map grids',visibility:'search visibility',ai:'AI mentions',other:null};
+/** Fix 14 item 1: a client whose package shows no AI never reads AI in the honest part (the same rule as Fix 11, src/lib/report/aiOff.ts). */
+const aiHidden=(r:ClientReport)=>!!r.aiOff||!showsAi(r)||!!r.hidden?.includes('ai')||!!r.custom?.hidden?.includes('ai');
+const sentenceEnd=(t:string)=>/[.!?]$/.test(t.trim())?t.trim():t.trim()+'.';
+/** What dropped and where, in the report's own numbers. Never a gain: a number that went up is never offered as the reason for one that went down. */
+function dropWhere(r:ClientReport,d:DropCard,kind:DropKind):string {
+ const s=r.search,n=number;
+ if(kind==='map'){const m=/^(.*), map top 3: ([\d.,]+)%, from ([\d.,]+)%$/.exec(d.title.trim());if(m)return `On the map, ${m[1]}: you are in the top 3 at ${m[2]}% of the spots around the shop, from ${m[3]}% in the earlier month.`;}
+ if(kind==='ctr'&&s?.previous){
+  const more=s.totals.impressions>s.previous.impressions,rate=(v:number)=>`${n(Math.round(v*1000)/10,1)}%`;
+  return more?`Your site was shown ${n(s.totals.impressions)} times, up from ${n(s.previous.impressions)}, but a smaller share of those showings got a click: ${rate(s.totals.ctr)}, down from ${rate(s.previous.ctr)}.${s.totals.clicks>s.previous.clicks?` Clicks themselves went from ${n(s.previous.clicks)} to ${n(s.totals.clicks)}.`:''}`:`The share of times your site was shown that got a click fell to ${rate(s.totals.ctr)}, from ${rate(s.previous.ctr)}.`;
+ }
+ if(kind==='clicks'&&s?.previous)return `Clicks from Google fell from ${n(s.previous.clicks)} to ${n(s.totals.clicks)}.`;
+ if(kind==='impressions'&&s?.previous)return `Your site was shown ${n(s.totals.impressions)} times, down from ${n(s.previous.impressions)}.`;
+ if(kind==='position'&&s?.previous&&s.totals.position!=null&&s.previous.position!=null)return `Your average place on Google moved from ${n(s.previous.position,1)} to ${n(s.totals.position,1)}.`;
+ return sentenceEnd(d.title);
+}
+export function groupedHonest(r:ClientReport,allDrops:readonly DropCard[]):DropCard|null {
+ // Every card is read by what it is about; an AI card is dropped when the package shows no AI.
+ const noAi=aiHidden(r);
+ const drops=allDrops.filter(d=>!(noAi&&dropKind(d.title)==='ai'));
  if(!drops.length)return null;
- const labels=new Set(drops.map(d=>/clicks from google/i.test(d.title)?'Google clicks':/times shown/i.test(d.title)?'times shown on Google':/leads/i.test(d.title)?'leads from Google':/visits from google/i.test(d.title)?'Google visits':/named|AI|ChatGPT|Gemini|Copilot/i.test(d.title)?'AI mentions':null).filter(v=>v!==null));
- const names=[...labels],month=r.monthLabel.replace(/\s+\d{4}$/,''),next=r.next.monthLabel.replace(/\s+\d{4}$/,'');
- const rawTitle=names.length&&names.length<=2?`${names.join(' and ')} dipped in ${month}.`:`Some results dipped in ${month}.`;
+ const kinds=drops.map(d=>dropKind(d.title));
+ const names=[...new Set(kinds.map(k=>DROP_LABEL[k]))],month=r.monthLabel.replace(/\s+\d{4}$/,''),next=r.next.monthLabel.replace(/\s+\d{4}$/,'');
+ const known=names.filter((v):v is string=>v!==null);
+ const rawTitle=!names.includes(null)&&known.length&&known.length<=2?`${known.join(' and ')} dipped in ${month}.`:`Some results dipped in ${month}.`;
  const title=rawTitle[0].toUpperCase()+rawTitle.slice(1);
- const reason=drops.map(d=>d.why).find(s=>s&&!placeholder.test(s)&&!/^(?:These|The saved) (?:results|figures)/i.test(s));
- const action=drops.map(d=>d.whatWeDo).find(s=>s&&new RegExp(`\\b${next}\\b`,'i').test(s));
- const search = searchDecline(r);
- const leads = leadDropAction(r.analytics);
- return {title,why:[reason && !/do not know the reason|reason needs checking/i.test(reason) ? reason : search.why,leads?.title].filter(Boolean).join(' '),whatWeDo:[leads?.whatWeDo,action ?? search.action].filter(Boolean).join(' ')};
+ // A real cause from the card itself (one that says why), else where the drop is. The old "Why" for a drop in click rate said a gain ("brought 12 clicks, compared with 0 before").
+ const stored=drops.map(d=>d.why).find(x=>x&&!placeholder.test(x)&&!/^(?:These|The saved) (?:results|figures)/i.test(x)&&!/do not know the reason|reason needs checking/i.test(x)&&!(noAi&&hasAiTrace(x)));
+ const search=searchDecline(r);
+ const leads=kinds.includes('leads')||kinds.includes('visits')||kinds.includes('leadRate')?leadDropAction(r.analytics):null;
+ const where=[...new Set(drops.map((d,i)=>kinds[i]==='leads'?'':dropWhere(r,d,kinds[i])))].filter(Boolean);
+ const action=drops.map(d=>d.whatWeDo).find(x=>x&&new RegExp(`\\b${next}\\b`,'i').test(x));
+ const why=[stored,...(stored?[]:where.slice(0,3)),search.why,leads?.title].filter(Boolean).join(' ');
+ const doing=[leads?.whatWeDo,action??(kinds.some(k=>['clicks','impressions','position'].includes(k))||search.why?search.action:kindAction(kinds))].filter(Boolean).join(' ');
+ return {title,why,whatWeDo:doing};
+}
+function kindAction(kinds:readonly DropKind[]):string {
+ if(kinds.includes('ctr'))return 'We will review how your most-shown pages appear in Google (titles and descriptions), so more of the people who see your site click it.';
+ if(kinds.includes('map'))return 'We will check the map results for these searches again next month and review the work aimed at them.';
+ if(kinds.includes('rankings'))return 'We will review the pages for the searches that moved down.';
+ return 'We will check the next results and review the related work.';
 }
 /** Publication evidence wins over the copy approval state. No client-name or month exceptions. */
 export function ownerPressStatus(r:ClientReport):{state:'published'|'sent'|'planned';line:string}|null {
@@ -111,28 +162,31 @@ export function ownerPressStatus(r:ClientReport):{state:'published'|'sent'|'plan
  if(r.pr?.releases.some(p=>p.status==='sent'||p.status==='published'))return {state:'sent',line:'Your press release has been sent for publication.'};
  return null;
 }
-/** Explain where the measured change happened, without claiming an unobserved external cause. */
+/**
+ * Explain where a drop in clicks happened, without claiming an unobserved external cause. Only when clicks actually fell: a month where clicks rose has no drop to
+ * explain here, and a segment that GREW is never offered as the reason (Fix 14 item 2). Empty `why` means there is nothing to say about clicks.
+ */
 export function searchDecline(r:ClientReport):{why:string;action:string} {
  const s=r.search, parts:string[]=[];
- const pageKey=(url:string)=>url.replace(/^https?:\/\/(?:www\.)?/,'').replace(/\/$/,'');
- const nowPages=new Map((s?.pageRows??[]).map(p=>[pageKey(p.page),p.clicks]));
- const changes=s?.previousPageRows?.map(p=>({page:p.page,lost:p.clicks-(nowPages.get(pageKey(p.page))??0)}))??s?.watch.pages??[];
- const loss=changes.filter(p=>p.lost>0).sort((a,b)=>b.lost-a.lost)[0];
- if(s?.previous && s.totals.clicks<s.previous.clicks && loss){
+ const clicksFell=!!s?.previous&&s.totals.clicks<s.previous.clicks;
+ const nowPages=new Map((s?.pageRows??[]).map(p=>[canonicalPage(p.page),p.clicks]));
+ const changes=s?.previousPageRows?.map(p=>({page:p.page,lost:p.clicks-(nowPages.get(canonicalPage(p.page))??0)}))??s?.watch.pages??[];
+ const loss=clicksFell?changes.filter(p=>p.lost>0).sort((a,b)=>b.lost-a.lost)[0]:undefined;
+ if(s?.previous && clicksFell && loss){
   const drop=s.previous.clicks-s.totals.clicks, name=pageName(loss.page,{your:true});
   parts.push(`${loss.lost>=drop/2?'Most of the drop was on':'The largest page drop was on'} ${name}.`);
  }
- if(s?.previous && s.previousQueryRows?.length && s.queryRows?.length){
+ if(clicksFell && s?.previousQueryRows?.length && s.queryRows?.length){
   const known=(q:QueryRow)=>q.branded || q.brandClass==='brand' || q.brandClass==='non-brand';
   const brand=(q:QueryRow)=>q.branded || q.brandClass==='brand';
   const sum=(rows:QueryRow[],b:boolean)=>rows.filter(q=>known(q)&&!!brand(q)===b).reduce((n,q)=>n+q.clicks,0);
   for(const b of [true,false]){const before=sum(s.previousQueryRows,b), now=sum(s.queryRows,b);if(!before&&!now)continue;
    const label=b?"Searches for your shop's name":"Searches for your services";
-   parts.push(Math.abs(now-before)<=Math.max(1,before*.1)?`${label} held steady.`:`${label} brought ${number(now)} clicks, compared with ${number(before)} before.`);
+   if(Math.abs(now-before)<=Math.max(1,before*.1))parts.push(`${label} held steady.`);
+   else if(now<before)parts.push(`${label} fell from ${number(before)} to ${number(now)} clicks.`);
+   // A segment that grew is not the reason for a drop: it is left out.
   }
  }
- if(!parts.length && s?.previous)parts.push(`Google showed your site ${number(s.totals.impressions)} times, compared with ${number(s.previous.impressions)} before. We will compare the pages and searches behind this change.`);
- if(!parts.length)parts.push('The available comparison does not include page and search detail. We will check the affected pages against the next complete Google search comparison.');
  return {why:parts.join(' '),action:loss?`Review ${pageName(loss.page,{your:true})}, its Google search appearance and the searches that lost clicks.`:'Review the affected searches and pages against the next complete Google comparison.'};
 }
 export function methodFreeText(s:string,services:readonly string[]=[]):string {

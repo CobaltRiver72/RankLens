@@ -18,9 +18,11 @@ export function createFakeGa4(o) {
     frozen: new Map(), // day -> revision to show (a settled day that Google would not change)
     extraHost: null, // a host that is not the client's, with this many sessions a day
     sleeps: [],
+    unknownLanding: false,
   };
 
-  const pagesOf = (p) => [`/`, `/ppf/`];
+  // `unknownLanding`: a landing page Google does not know ("(not set)"), as a third page (off by default; test/ga4_landing_check.mjs).
+  const pagesOf = (p) => (state.unknownLanding ? [`/`, `/ppf/`, `(not set)`] : [`/`, `/ppf/`]);
   const mix = [
     { source: "google", medium: "organic", n: 6 },
     { source: "(direct)", medium: "(none)", n: 3 },

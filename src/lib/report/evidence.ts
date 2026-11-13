@@ -16,6 +16,7 @@ import { ruleBrokenBy } from "../placement/guards.ts";
 import { isoDay } from "../placement/results.ts";
 import { checkerStateOfRow, publicationStateOfRow, publicationObservationDay } from "../pr/syndicationRows.ts";
 import { pressClientLine } from "../pr/pressLine.ts";
+import { outletDisplayName } from "../pr/outletNames.ts";
 import { buildWorkItem, type Clock } from "../work/model.ts";
 import type { ProofSource, WorkItem, WorkProof } from "../work/types.ts";
 
@@ -213,7 +214,7 @@ export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
     const proof: WorkProof = { source: "press", at: isoDay(live.first), note: `${live.n} cop${live.n === 1 ? "y" : "ies"} seen live` };
     const placements = i.syndication
       .filter((s) => s.prReleaseId === r.id && publicationStateOfRow(s,i.clock.today).state === "live" && !["gone","suspect-soft-404","live-unverified","link-missing"].includes(publicationStateOfRow(s,i.clock.today).checkerState) && publicationStateOfRow(s,i.clock.today).liveReason!=="no-clickable-link")
-      .map((s) => ({ url: s.url, outlet: (s as { outletName?: string }).outletName || "" }));
+      .map((s) => ({ url: s.url, outlet: outletDisplayName((s as { outletName?: string }).outletName, s.url) }));
     const line = pressClientLine(r, placements);
     const dates = { prReleaseId: r.id, startedMonth: campaignMonth, reportMonth: campaignMonth };
     const matches = mine.filter(w => w.prReleaseId === r.id || w.dedupeKey === key);

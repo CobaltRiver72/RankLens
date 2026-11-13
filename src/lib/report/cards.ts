@@ -1,7 +1,7 @@
 import { packagePlan, packageAllowsWebsite } from '../packages/model.ts';
 import { mapsOnlyNextText } from '../packages/report.ts';
 import { priorityGroupCards } from './priorityGroups.ts';
-import { sameLayout } from "./gridPicture.ts";
+import { comparableScans } from "./gridPicture.ts";
 import type { ClientReport } from "./monthly.ts";
 import type { ReportCards, DropCard, WinCard } from "./custom.ts";
 import {formatNumber} from './formatNumber.ts';
@@ -36,7 +36,7 @@ export function autoCards(r: ClientReport): Required<ReportCards> {
     compare("rankings","Top 3 on Google",rank.summary.googleTop3ComparableNow ?? rank.summary.googleTop3Now,rank.summary.comparable ? rank.summary.googleTop3Start : null);
     compare("rankings","Top 3 on the Google map",rank.summary.mapTop3ComparableNow,rank.summary.mapComparable ? rank.summary.mapTop3Start : null);
   }
-  for (const picture of r.local?.grid?.pictures??[]) if (picture.before && picture.now.day.slice(0,7)<=r.month && picture.before.day < picture.now.day && sameLayout(picture.before,picture.now)) compare("mapGrid",`${picture.keyword}, map top 3`,picture.now.shareTop3,picture.before.shareTop3,false,"%");
+  for (const picture of r.local?.grid?.pictures??[]) if (picture.now.day.slice(0,7)<=r.month && comparableScans(picture.before,picture.now)) compare("mapGrid",`${picture.keyword}, map top 3`,picture.now.shareTop3,picture.before.shareTop3,false,"%");
   const m = r.marketShare;
   if (m) {
     compare("marketShare","Search visibility",m.overall.share,m.overall.was);

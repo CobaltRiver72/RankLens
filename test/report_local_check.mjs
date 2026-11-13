@@ -16,7 +16,7 @@ const scan = (id, keyword, day, share, over = {}) => ({ id, keyword, size: 7, sp
 // --- the map grid ------------------------------------------------------------------------------------------------------------
 {
   const scans = [
-    scan("a1", "ceramic coating naples", "2026-09-02", 20),
+    scan("a1", "ceramic coating naples", "2026-08-26", 20), // an earlier MONTH: two scans of one month are never a before and an after (Fix 14 item 3)
     scan("a2", "ceramic coating naples", "2026-09-26", 41, { previousId: "a1" }),
     scan("a3", "ceramic coating naples", "2026-10-03", 60, { previousId: "a2" }), // after the month's end: not this report's
     scan("b1", "ppf naples", "2026-09-20", 10),
@@ -27,7 +27,9 @@ const scan = (id, keyword, day, share, over = {}) => ({ id, keyword, size: 7, sp
   assert.deepEqual(l.grid.rows.map((r) => r.keyword), ["ceramic coating naples", "ppf naples"], "failed and running scans are not reported; best share first");
   const c = l.grid.rows[0];
   assert.equal(c.scannedOn, "2026-09-26", "the newest scan on or before the month's end");
-  assert.deepEqual([c.shareTop3, c.shareTop3Before, c.beforeOn], [41, 20, "2026-09-02"], "against the scan before it");
+  assert.deepEqual([c.shareTop3, c.shareTop3Before, c.beforeOn], [41, 20, "2026-08-26"], "against the scan before it, from an earlier month");
+  const sameMonth = buildLocalSections({ grid: [scan("s1", "k", "2026-09-02", 20), scan("s2", "k", "2026-09-26", 41, { previousId: "s1" })] }, "2026-09").grid.rows[0];
+  assert.deepEqual([sameMonth.shareTop3, sameMonth.shareTop3Before, sameMonth.beforeOn], [41, null, null], "two scans of one month are not compared");
   assert.equal(c.gridText, "7 × 7 spots, 1 mile apart");
   assert.equal(l.grid.rows[1].shareTop3Before, null, "no earlier scan: no comparison");
   const html = renderLocalHtml(l);
@@ -72,7 +74,7 @@ const scan = (id, keyword, day, share, over = {}) => ({ id, keyword, size: 7, sp
   assert.match(html, /src="data:image\/png;base64,AAAA"/, "a picture the caller could fetch is inside the page");
   assert.match(html, new RegExp(`src="/api/files/${"a".repeat(64)}"`), "otherwise the app shows it from the file store");
 
-  const r = buildReport({ ...base, local: { grid: [scan("a1", "k1", "2026-09-02", 20), scan("a2", "k1", "2026-09-26", 41, { previousId: "a1" })], shots } });
+  const r = buildReport({ ...base, local: { grid: [scan("a1", "k1", "2026-08-26", 20), scan("a2", "k1", "2026-09-26", 41, { previousId: "a1" })], shots } });
   assert.ok(r.local.grid && r.local.shots.length);
   assert.ok(r.headline.some((h) => /more visible around the area for 1 of 1 keywords scanned/.test(h)), r.headline.join(" | "));
   assert.ok(r.headline.some((h) => /in the top 3 at 41% of the spots scanned around it \(1 keyword\)/.test(h)), "a report with only local data still opens with what it found: " + r.headline.join(" | "));

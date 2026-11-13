@@ -14,6 +14,10 @@ export interface PicScan {
   day: string;
   size: number;
   spacingMiles: number;
+  /** The grid's centre (the shop's pin) and how it was read; a before and an after must match on these when both are known. */
+  center?: { lat: number; lng: number };
+  zoom?: number;
+  device?: string;
   /** Only on a scan imported from another tool: its spots are laid out its own way, so it is labelled and never compared like for like. */
   source?: string;
   /** 0–100. */
@@ -49,14 +53,14 @@ export function cellsOf(size: number, points: readonly { row: number; col: numbe
 
 /** The parts of the server's scan answer (`/api/market/grid/scan`) a picture reads. */
 export interface GridDetailIn {
-  scan: { keyword: string; size: number; spacingMiles: number; startedAt: number; finishedAt: number | null; source?: string; depth?: number };
+  scan: { keyword: string; size: number; spacingMiles: number; startedAt: number; finishedAt: number | null; source?: string; depth?: number; center?: { lat: number; lng: number }; zoom?: number; device?: string };
   metrics: { points: number; shareTop3: number | null; foundAt: number | null };
   points: readonly { row: number; col: number; rank: number | null; suspect?: boolean }[];
   previous?: { scan: GridDetailIn["scan"]; metrics: GridDetailIn["metrics"]; points: GridDetailIn["points"] } | null;
 }
 
 const picScan = (s: GridDetailIn["scan"], m: GridDetailIn["metrics"], points: GridDetailIn["points"]): PicScan | null =>
-  m.points > 0 && points.length ? { day: dayOf(s.finishedAt ?? s.startedAt), size: s.size, spacingMiles: s.spacingMiles, ...(s.depth === 100 ? { depth: 100 } : {}), ...(s.source && s.source !== "manual" && s.source !== "schedule" && s.source !== "claude" ? { source: s.source } : {}), shareTop3: m.shareTop3, foundAt: m.foundAt, cells: cellsOf(s.size, points) } : null;
+  m.points > 0 && points.length ? { day: dayOf(s.finishedAt ?? s.startedAt), size: s.size, spacingMiles: s.spacingMiles, ...(s.depth === 100 ? { depth: 100 } : {}), ...(s.center && Number.isFinite(s.center.lat) && Number.isFinite(s.center.lng) ? { center: { lat: s.center.lat, lng: s.center.lng } } : {}), ...(s.zoom != null ? { zoom: s.zoom } : {}), ...(s.device ? { device: s.device } : {}), ...(s.source && s.source !== "manual" && s.source !== "schedule" && s.source !== "claude" ? { source: s.source } : {}), shareTop3: m.shareTop3, foundAt: m.foundAt, cells: cellsOf(s.size, points) } : null;
 
 /** One scan's own picture (the "before" a report's choices name): its day, layout and cells. Null when it has no usable spots. */
 export const scanOfDetail = (d: GridDetailIn | null | undefined): PicScan | null => (d?.scan ? picScan(d.scan, d.metrics, d.points) : null);
@@ -71,7 +75,16 @@ export function pictureFromDetail(d: GridDetailIn | null | undefined): ReportGri
 }
 
 const layout = (s: PicScan) => `${s.size}×${s.size}, ${s.spacingMiles} mi`;
-export const sameLayout = (a: PicScan, b: PicScan) => (a.source ?? "own") === (b.source ?? "own") && (a.depth ?? 20) === (b.depth ?? 20) && a.size === b.size && a.spacingMiles === b.spacingMiles;
+/** The same grid: source, depth, size, spacing, and (when both scans say) the same pin, zoom and device. */
+export const sameLayout = (a: PicScan, b: PicScan) =>
+  (a.source ?? "own") === (b.source ?? "own") && (a.depth ?? 20) === (b.depth ?? 20) && a.size === b.size && a.spacingMiles === b.spacingMiles &&
+  (!a.center || !b.center || (Math.abs(a.center.lat - b.center.lat) < 0.0005 && Math.abs(a.center.lng - b.center.lng) < 0.0005)) &&
+  (a.zoom == null || b.zoom == null || a.zoom === b.zoom) && (!a.device || !b.device || a.device === b.device);
+/**
+ * Fix 14 item 3: a Before/After needs two scans of the same grid from DIFFERENT months, the earlier month first. Two scans of one month are never a
+ * before and an after (a "drop" from 53% to 14% inside October is two readings, not a change). Keyword is the picture's own, so both scans share it.
+ */
+export const comparableScans = (before: PicScan | null | undefined, now: PicScan): before is PicScan => !!before && before.day.slice(0, 7) < now.day.slice(0, 7) && sameLayout(before, now);
 
 /** One scan's grid of coloured cells. */
 export function miniGrid(cells: readonly (readonly (number | null)[])[], label: string): string {
@@ -96,7 +109,7 @@ export function renderGridPictures(pics: readonly ReportGridPicture[], size: "sm
   const sizeStyle = cell ? `<style>.gpics .mini td{width:${cell}mm!important;height:${cell}mm!important}</style>` : "";
   const body = pics
     .map((p) => {
-      const before = p.before && sameLayout(p.before, p.now) ? p.before : null;
+      const before = comparableScans(p.before, p.now) ? p.before : null;
       if (!before && reportMonth && p.now.day.slice(0,7) < reportMonth) {
         const blank = `<table class="mini" aria-label="Next scan not available"><tbody>${Array.from({length:p.now.size},()=>`<tr>${Array.from({length:p.now.size},()=>'<td class="r5">&nbsp;</td>').join("")}</tr>`).join("")}</tbody></table>`;
         return `<div class="gcard gcompare"><h3>${esc(p.keyword)}</h3><div class="gridpair">${one("Before",p.now,p.keyword,false)}<div><h4>After: next scan not available</h4>${blank}<p class="sub">No newer scan is stored for this report yet.</p></div></div><p class="gridchange">${esc(shareLine(p.now))} The change will show when a matching scan is available.</p></div>`;

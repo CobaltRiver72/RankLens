@@ -11,7 +11,7 @@ await svc.build(id);await svc.build({...id,month:"2026-11"});
 const layout=await svc.layoutRead(id);
 assert.ok(layout.editable.length>500);
 const label=layout.editable.find(i=>i.id.startsWith("overview/") && i.auto==="People who clicked from Google");
-const line=layout.editable.find(i=>i.id.startsWith("honest/") && i.kind==="text" && i.auto.includes("Searches for your shop's name brought 80 clicks"));
+const line=layout.editable.find(i=>i.id.startsWith("honest/") && i.kind==="text" && i.auto.length>20); // (Fix 14: the old "Searches for your shop's name brought 80 clicks" was a gain given as the reason; any honest line serves this check)
 assert.ok(label && line);
 let before=store.get(p.id,id.month,{body:true}).html;
 const patch={content:{[label.id]:{text:"Searches on the first page"},[line.id]:{hidden:true}},numberStrip:["page1","clicks"]};

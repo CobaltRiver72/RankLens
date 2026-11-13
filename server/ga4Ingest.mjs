@@ -44,6 +44,16 @@ export function dayInZone(timeZone, now = Date.now()) {
   return toDay(`${part("year")}-${part("month")}-${part("day")}`);
 }
 
+/**
+ * The stored page key of a visit's LANDING page. A visit whose landing page Google Analytics does not know ("(not set)" or empty) is kept apart as
+ * "host/(not set)": it is never filed under the home page, so a lead with no known landing page can be shown as "Form sent" instead of crediting the home page
+ * (Fix 14 item 8, src/lib/report/leadPages.ts). Everything else is the shared join key (src/lib/ga4/pageKey.ts).
+ */
+const landingKey = (host, landing) => {
+  const l = String(landing ?? "").trim();
+  const h = pageJoinKey(host, "/").replace(/\/$/, "");
+  return h && (l === "" || l === "(not set)") ? `${h}/(not set)` : pageJoinKey(host, landing);
+};
 const TRAFFIC_DIMS = ["date", "hostName", "landingPage", "sessionSource", "sessionMedium", "deviceCategory"];
 const TRAFFIC_METRICS = ["sessions", "engagedSessions", "userEngagementDuration", "keyEvents"];
 const EVENT_DIMS = ["date", "hostName", "landingPage", "sessionSource", "sessionMedium", "eventName"];
@@ -114,7 +124,7 @@ export function createGa4Ingest({ store, google, listClients, write = null, canS
     const trafficRows = await run({ dimensions: TRAFFIC_DIMS, metrics: TRAFFIC_METRICS, dimensionFilter: hostFilter ?? undefined });
     const traffic = trafficRows.map((r) => ({
       ...tz(r),
-      page: pageJoinKey(r.dims.hostName, r.dims.landingPage),
+      page: landingKey(r.dims.hostName, r.dims.landingPage),
       source: r.dims.sessionSource || "(not set)",
       medium: r.dims.sessionMedium || "(not set)",
       device: r.dims.deviceCategory || "",
@@ -134,7 +144,7 @@ export function createGa4Ingest({ store, google, listClients, write = null, canS
       const evRows = await run({ dimensions: EVENT_DIMS, metrics: ["eventCount"], dimensionFilter: both(hostFilter, inList("eventName", [...wanted])) });
       events = evRows.map((r) => ({
         ...tz(r),
-        page: pageJoinKey(r.dims.hostName, r.dims.landingPage),
+        page: landingKey(r.dims.hostName, r.dims.landingPage),
         source: r.dims.sessionSource || "(not set)",
         medium: r.dims.sessionMedium || "(not set)",
         event: r.dims.eventName,

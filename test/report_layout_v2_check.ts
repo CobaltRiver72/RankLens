@@ -32,11 +32,13 @@ assert.deepEqual(v2Sections(blank).map(s=>s.id),V2_ORDER.filter(id=>id!=='aiKeyw
 assert.ok(V2_ORDER.includes("aiKeywords")&&V2_ORDER.includes("baselineSetup"),"restored keyword AI and generated setup sections are real display paths");
 for(const words of ['press release is being prepared','No eligible Google Analytics source period is available','No AI answers are saved','rank tracking has no results for'])assert.ok(empty.includes(words),words);
 const scan={day:'2026-10-29',size:2,spacingMiles:1,shareTop3:25,foundAt:100,cells:[[1,4],[7,14]],depth:20};
-assert.equal(comparableGrids(scan,{...scan,day:'2026-10-01'}),true);
-for(const change of [{size:3},{spacingMiles:2},{source:'brightlocal'},{depth:100}])assert.equal(comparableGrids(scan,{...scan,day:'2026-10-01',...change}),false);
-r.local={grid:{month:r.month,rows:[],pictures:[{keyword:'one search',now:scan,before:{...scan,day:'2026-10-01'}}]}};
+assert.equal(comparableGrids({...scan,day:'2026-09-29'},scan),true,'the same grid from an earlier month');
+assert.equal(comparableGrids({...scan,day:'2026-10-01'},scan),false,'two scans of one month are never a before and an after (Fix 14 item 3)');
+for(const change of [{size:3},{spacingMiles:2},{source:'brightlocal'},{depth:100}])assert.equal(comparableGrids({...scan,day:'2026-09-29',...change},scan),false);
+r.local={grid:{month:r.month,rows:[],pictures:[{keyword:'one search',now:scan,before:{...scan,day:'2026-09-29'}}]}};
 assert.match(renderReportHtml(r),/grid-pair/);assert.match(renderReportHtml(r),/<b>Before<\/b>/);assert.match(renderReportHtml(r),/How to read the map/);
 r.local.grid!.pictures[0].before!.size=3;assert.doesNotMatch(renderReportHtml(r),/<b>Before<\/b>/);
+r.local.grid!.pictures[0].before={...scan,day:'2026-10-01'};assert.doesNotMatch(renderReportHtml(r),/<b>Before<\/b>/,'two scans of one month: no Before');
 r.pr={releases:[{headline:'A live news story',status:'sent',sentAt:'2026-10-05',service:'News service',placements:3,live:2,independentSources:2},{headline:'A hidden draft news story',status:'draft',placements:0,live:0,independentSources:0}],spend:'',summary:''};
 r.links={planned:3,live:1,verified:1,lostOrWrong:0,committed:'',paid:'',costPerVerified:'',items:[{vendor:'live-shop.org',status:'live',target:'/',anchor:'Shop',cost:'',liveAt:'2026-10-08'},{vendor:'planned-shop.org',status:'planned',target:'/',anchor:'Shop',cost:''},{vendor:'old-shop.org',status:'verified',target:'/',anchor:'Shop',cost:'',liveAt:'2026-09-08'}]};
 let html=renderReportHtml(r);assert.match(html,/Your press release has been sent for publication\./);assert.doesNotMatch(html,/A live news story/); // Fix 9: a release headline is printed only from a checked placement (publication evidence), never from the saved release row
@@ -73,10 +75,12 @@ assert.ok(!measured.drops.some(d=>d.title.startsWith('Visits from Google')),'an 
 assert.ok(measured.drops.some(d=>d.title.includes('62%')));
 console.log(`layout v2: order, empty states, print rules, grid matching, publication filters, all card edit/revert and ${catalog.length} unique copy ids passed`);
 
-const gridDrop={...r,local:{grid:{month:r.month,rows:[],pictures:[{keyword:"A saved search",now:{...scan,shareTop3:25},before:{...scan,day:"2026-10-01",shareTop3:75}}]}}};
+const gridDrop={...r,local:{grid:{month:r.month,rows:[],pictures:[{keyword:"A saved search",now:{...scan,shareTop3:25},before:{...scan,day:"2026-09-29",shareTop3:75}}]}}};
 assert.ok(autoCards(gridDrop).drops.some(d=>d.title.includes("map top 3: 25%, from 75%")));
 gridDrop.local.grid.pictures[0].before.size=3;
 assert.ok(!autoCards(gridDrop).drops.some(d=>d.title.includes("map top 3: 25%, from 75%")),"mismatched grids produce no decline claim");
+gridDrop.local.grid.pictures[0].before={...scan,day:"2026-10-01",shareTop3:75};
+assert.ok(!autoCards(gridDrop).drops.some(d=>d.title.includes("map top 3: 25%, from 75%")),"two scans of one month produce no decline claim");
 
 const preStart={...r,startedOn:'2026-11-01',rankings:{...r.rankings!,primaryDevice:'mobile' as const,summary:{...r.rankings!.summary,comparable:0,mapTop3Now:0,sinceStart:{checked:10,page1:{start:0,now:0},top3:{start:0,now:0},mapTop3:{start:11,now:0}}}}};
 assert.equal(phoneReport(preStart).rankings!.summary.sinceStart,undefined,'future start baseline is not shown');

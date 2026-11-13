@@ -10,6 +10,8 @@ import { changeRatio } from "../ga4/numbers.ts";
 import type { SnapGa4 } from "./snapshot.ts";
 import { esc, kpi } from "./brand/parts.ts";
 import { pageName } from "./brand/plain.ts";
+import { leadSources, type LeadSourceRow } from "./leadPages.ts";
+import { pageLabels } from "./pageUrl.ts";
 
 export interface AnalyticsInput {
   /** The report's month. */
@@ -34,7 +36,8 @@ export interface AnalyticsPart {
   leads: AnalyticsFigure | null;
   /** Leads per visit; null when leads are unconfigured or this period has no Google visits. */
   leadRate: AnalyticsFigure | null;
-  topPages: { page: string; visits: number; leads: number }[];
+  /** Pages that brought leads (landing page of the visit); "Form sent" holds leads with no real landing page. See leadPages.ts. */
+  topPages: LeadSourceRow[];
   /** Some days of the month are approximate (Google folded, sampled or withheld some rows). */
   approx: boolean;
   timeZone?: string | null; leadEvents?: string[]; comparisonBasis?: string; dailyChange?: {visits:number|null;leads:number|null};
@@ -59,7 +62,7 @@ export function buildAnalytics(a: AnalyticsInput | null | undefined): AnalyticsP
     stayed: fig(m.google.stayed, p?.google.stayed ?? null, false),
     leads: counted ? fig(m.google.leads, p && p.leadEvents.length ? p.google.leads : null, false) : null,
     leadRate: counted && m.google.visits > 0 ? fig(m.google.leadRate, p && p.leadEvents.length && p.google.visits > 0 ? p.google.leadRate : null, false) : null,
-    topPages: counted ? m.topPages.filter((x) => x.leads > 0).slice(0, 5) : [],
+    topPages: counted ? leadSources(m.topPages) : [],
     approx: (m.approxDays ?? 0) > 0,
   };
 }
@@ -91,6 +94,6 @@ export function renderAnalyticsHtml(a: AnalyticsPart): string {
   ];
   return `<section><h2>Visits and leads from Google</h2><p class="sub">People who came to the site from a Google search, and what they did next: ${esc(a.period.start)} to ${esc(a.period.end)}.${a.leads ? " A lead is a phone call, a form or a booking made from a visit." : ""}</p>
 <div class="kpis">${kp.join("")}</div>
-${a.topPages.length ? `<h3>Pages that brought the leads</h3><div class="table-wrap"><table><thead><tr><th>Page</th><th class="n">Visits</th><th class="n">Leads</th></tr></thead><tbody>${a.topPages.map((p) => `<tr><td>${esc(pageName(p.page, { cap: true }))}</td><td class="n">${fmt(p.visits)}</td><td class="n good">${fmt(p.leads)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+${a.topPages.length ? `<h3>Pages that brought the leads</h3><div class="table-wrap"><table><thead><tr><th>Page</th><th class="n">Visits</th><th class="n">Leads</th></tr></thead><tbody>${(() => { const names = pageLabels(a.topPages.map((x) => x.page), (pg) => pageName(pg, { cap: true })); return a.topPages.map((p, i) => `<tr><td>${esc(p.label ?? names[i])}</td><td class="n">${p.visits == null ? "–" : fmt(p.visits)}</td><td class="n good">${fmt(p.leads)}</td></tr>`).join(""); })()}</tbody></table></div>` : ""}
 ${a.approx ? `<p class="sub">Some days this month are approximate (Google did not give every detail), so read these numbers as close, not exact.</p>` : ""}</section>`;
 }

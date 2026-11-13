@@ -2,6 +2,7 @@ import {createSendReadyMigration} from './reportSendReady.mjs';
 import { reportEligibility, classificationPlan, PARKED_REPORT_CLIENTS } from "./reportEligibility.mjs";
 import { normalizeSyndicationUrl } from "../src/lib/pr/syndication.ts";
 import { OUTLET_LOGOS } from "../src/lib/pr/outletLogos.ts";
+import { outletDisplayName } from "../src/lib/pr/outletNames.ts";
 import { publicationCampaigns, selectPublicationHighlights, arrangePublicationHighlights, selectablePublicationPlacement, publisherLogoAssets } from "../src/lib/pr/publicationEvidence.ts";
 import { approvedNames, IDENTITY_VERSION, normalizeIdentity } from "../src/lib/identity/classifier.ts";
 import { relevantProfileOpportunities } from "../src/lib/report/profileOpportunities.ts";
@@ -299,7 +300,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const day=await ownerDate(),clients=[...new Set(tables.prRelease.map(r=>r.projectId).filter(Boolean))];
     const eligible=new Set(clients.flatMap(id=>publicationCampaigns(id,null,day,tables.prRelease,tables.syndication).flatMap(c=>c.placements.map(p=>`${id}|${p.url}`))));
     const groups=new Map(),assets=publisherLogoAssets(tables.syndication,day);
-    for(const row of tables.syndication){const url=normalizeSyndicationUrl(row.url);if(!url)continue;const host=new URL(url).hostname.toLowerCase().replace(/^www\./,'');let item=groups.get(host);if(!item){const asset=assets.get(host),logos=allowedLogos(url,asset);item={domain:host,name:row.outletName||host,logoOptions:logos,display:logos.length?'logo':'plain-name',...(asset?{logoSourceUrl:asset.sourceUrl,logoSha256:asset.sha256}:{}),evidenceAvailable:false};groups.set(host,item);}if(eligible.has(`${row.projectId}|${url}`))item.evidenceAvailable=true;}
+    for(const row of tables.syndication){const url=normalizeSyndicationUrl(row.url);if(!url)continue;const host=new URL(url).hostname.toLowerCase().replace(/^www\./,'');let item=groups.get(host);if(!item){const asset=assets.get(host),logos=allowedLogos(url,asset);item={domain:host,name:outletDisplayName(row.outletName,url),logoOptions:logos,display:logos.length?'logo':'plain-name',...(asset?{logoSourceUrl:asset.sourceUrl,logoSha256:asset.sha256}:{}),evidenceAvailable:false};groups.set(host,item);}if(eligible.has(`${row.projectId}|${url}`))item.evidenceAvailable=true;}
     return [...groups.values()].sort((a,b)=>a.domain.localeCompare(b.domain));
   }
   async function validatePublications(clientId, selection) {
