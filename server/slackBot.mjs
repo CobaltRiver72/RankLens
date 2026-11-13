@@ -450,7 +450,8 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       const first = (s) => String(s ?? "").trim().split(/\s+/)[0].toLowerCase();
       const ownerLike = asker.role === "owner" || (noOwnerSet && first(asker.name) === first(store.ownerName()));
       const sweet = sweetReply(text, ownerLike ? { ...asker, role: "owner" } : asker);
-      if (sweet) return void (await post(channel, threadTs, sweet));
+      // Greetings and fun replies are instant: no 👀, but still a ✅ so every message shows it was handled.
+      if (sweet) return void (await post(channel, threadTs, sweet), await react("white_check_mark"));
       if (!env.OPENAI_API_KEY) return void (await post(channel, threadTs, POLITE_NOT_READY));
       if (!text) return void (await post(channel, threadTs, "Hi! Ask me about a client's keywords, rankings, map grid, reports, costs or tracking. If you want something done, I'll log it for Kalraj."));
       seen = await react("eyes");

@@ -182,6 +182,11 @@ const reset = () => ((slackCalls.length = 0), (openaiCalls.length = 0), (openaiS
   const reacts = slackCalls.filter((c) => c.method.startsWith("reactions.")).map((c) => `${c.method}:${c.params.name}`);
   assert.deepEqual(reacts, ["reactions.add:eyes", "reactions.remove:eyes", "reactions.add:white_check_mark"], "👀 while working, then ✅ when answered");
   ok("a question: the tool runs in-process, the answer is posted in the thread, the asker is a team member by default; 👀 then ✅ on the message");
+  reset();
+  await slackPost(mention("I love you RankLens"));
+  assert.equal(openaiCalls.length, 0, "a sweet reply needs no AI");
+  assert.deepEqual(slackCalls.filter((c) => c.method.startsWith("reactions.")).map((c) => `${c.method}:${c.params.name}`), ["reactions.add:white_check_mark"], "a greeting gets ✅ too");
+  ok("a greeting or fun reply: answered without AI, with a ✅ on the message");
 }
 
 // ---- Slack's retries, event ids, bots --------------------------------------------------------------------------------------------
