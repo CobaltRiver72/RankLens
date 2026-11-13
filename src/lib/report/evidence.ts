@@ -216,8 +216,17 @@ export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
       .map((s) => ({ url: s.url, outlet: (s as { outletName?: string }).outletName || "" }));
     const line = pressClientLine(r, placements);
     const dates = { prReleaseId: r.id, startedMonth: campaignMonth, reportMonth: campaignMonth };
-    const have = byKey.get(key) ?? mine.find((w) => w.prReleaseId === r.id);
+    const matches = mine.filter(w => w.prReleaseId === r.id || w.dedupeKey === key);
+    const completedCampaign = matches.find(w => w.status === 'done' && w.reportMonth === campaignMonth);
+    const have = completedCampaign ?? matches.find(w => w.status !== 'dropped');
     const campaignPlan=mine.filter(w=>w.kind==='pr' && ['planned','doing'].includes(current(w.id)?.status??'') && !w.prReleaseId && !linkedPr.has(w.id) && w.plannedFor===campaignMonth).sort((a,b)=>Number(b.stepKey==='a5954ad8')-Number(a.stepKey==='a5954ad8')||a.createdAt-b.createdAt)[0];
+    if(completedCampaign){
+      // Explicit campaign completions retain their identity, dates, proof and saved copy.
+      if(campaignPlan)puts.set(campaignPlan.id,{...campaignPlan,status:'dropped',reportEligible:false,notes:`${campaignPlan.notes??''} Satisfied by existing campaign completion ${completedCampaign.id}.`,updatedAt:i.clock.now,updatedBy:'evidence'});
+      continue;
+    }
+    // A deliberately retired item is not evidence to create or resurrect another item.
+    if(!have && matches.length)continue;
     if(campaignPlan){
       done(campaignPlan,proof,line,dates); linkedPr.add(campaignPlan.id);
       if(have && have.id!==campaignPlan.id && have.doneBy==='evidence')puts.set(have.id,{...have,status:'dropped',reportEligible:false,notes:`${have.notes??''} Superseded by campaign work item ${campaignPlan.id}.`,updatedAt:i.clock.now,updatedBy:'evidence'});

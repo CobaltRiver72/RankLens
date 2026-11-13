@@ -26,7 +26,7 @@ let work=reconcileEvidence({projectId:'p',work:[plan],prReleases:[rel],syndicati
 assert.equal(work.length,1);assert.equal(work[0].id,'plan');assert.equal(work[0].reportMonth,'2026-10');assert.match(work[0].clientLine,/apnews.com, usatoday.com, streetinsider.com/);
 assert.equal(reconcileEvidence({projectId:'p',work,prReleases:[rel],syndication,linkPlan:[],gbp:null,redirects:{},clock}).puts.length,0);
 assert.equal(campaignMonthOf({...rel,campaignMonth:undefined},[plan]),'2026-10');
-const prior={...work[0],id:'evidence',dedupeKey:'ev:pr:r',doneBy:'evidence'};const fixed=reconcileEvidence({projectId:'p',work:[plan,prior],prReleases:[rel],syndication,linkPlan:[],gbp:null,redirects:{},clock}).puts;assert.equal(fixed.find(x=>x.id==='plan').status,'done');assert.equal(fixed.find(x=>x.id==='evidence').reportEligible,false);
+const prior={...work[0],id:'evidence',reportMonth:'2026-11',dedupeKey:'ev:pr:r',doneBy:'evidence'};const fixed=reconcileEvidence({projectId:'p',work:[plan,prior],prReleases:[rel],syndication,linkPlan:[],gbp:null,redirects:{},clock}).puts;assert.equal(fixed.find(x=>x.id==='plan').status,'done');assert.equal(fixed.find(x=>x.id==='evidence').reportEligible,false);
 const zero={id:'zero',keyword:'coating',size:3,spacingMiles:1,status:'done',startedAt:Date.parse('2026-10-30'),finishedAt:Date.parse('2026-10-30'),metrics:{points:9,foundAt:0,shareTop3:0,avgRank:null,avgTotalRank:null}};
 const local=await readLocalInput({grid:async()=>({scans:[zero,{...zero,id:'later',finishedAt:now,metrics:{...zero.metrics,foundAt:100,shareTop3:90}}]})},{month:'2026-10'});assert.match(local.notes.join(' '),/Map identity needs review/);assert.equal(buildLocalSections(local,'2026-10').grid,null);
 const r=buildReport(monthlyInput());r.publicationCampaigns=arranged.campaigns;r.month='2026-10';r.next.month='2026-11';r.next.monthLabel='November 2026';
@@ -43,3 +43,10 @@ const migrate=createSendReadyMigration({store,vault:{read:async()=>structuredClo
 const preview=await migrate();assert.equal(preview.preferenceChanges,1);assert.equal(preview.campaignChanges,1);assert.equal(store.custom.prefs('p').prefs.selection.pr.limit,6);
 await assert.rejects(migrate({dryRun:false}),/Preview/);await migrate({dryRun:false,reviewToken:preview.reviewToken});assert.equal(snapshot.tables.prRelease[0].status,'draft');assert.equal(snapshot.tables.prRelease[0].publicationEvidence,undefined);assert.equal(store.custom.prefs('p').prefs.selection.pr.limit,undefined);assert.equal(store.custom.prefs('p').prefs.selection.pr.logos.x,'none');assert.equal((await migrate()).campaignChanges,0);
 store.db.close();console.log('Send-ready regression: publication eligibility/order/deduplication, draft PR work and reuse, map review, measured decline/lead action, page names, headlines, five logos and preview-bound migration passed.');
+
+const preserved={...prior,reportMonth:'2026-10',clientLine:'Saved owner wording.',proof:{source:'press',at:'2026-11-11',note:'Original proof'}};
+const preserveInput={projectId:'p',work:[plan,preserved],prReleases:[rel],syndication,linkPlan:[],gbp:null,redirects:{},clock};
+const keep=reconcileEvidence(preserveInput).puts;
+assert.equal(keep.some(x=>x.id===preserved.id),false,'explicit completed campaign keeps its original row and saved copy');
+assert.equal(keep.find(x=>x.id===plan.id).status,'dropped','uncompleted duplicate is retired');
+assert.equal(reconcileEvidence({...preserveInput,work:[...keep,preserved,{...prior,id:'retired',status:'dropped'}]}).puts.length,0,'retired generated rows never replace a completed campaign');
