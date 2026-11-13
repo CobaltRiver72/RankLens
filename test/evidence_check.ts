@@ -54,7 +54,7 @@ const lp = (id: string, o: Record<string, unknown> = {}) => ({ id, projectId: "c
   const draft = { ...(rel as object), id: "r2", status: "draft" } as never;
   const live = (id: string, relId: string) => ({ id, projectId: "c1", prReleaseId: relId, url: `https://news.example/${id}`, statusCode: 200, linkPresent: true, firstSeenAt: Date.UTC(2026, 9, 2), lastCheckedAt: Date.UTC(2026, 9, 5), control: undefined }) as never;
   const r = reconcileEvidence(base({ prReleases: [rel, draft], syndication: [live("s1", "r1"), live("s2", "r1"), live("s3", "r2")] }));
-  assert.equal(r.puts.length, 1, "the draft has no item");
+  assert.equal(r.puts.length, 2, "a draft with verified live copies also completes PR work");
   assert.equal(r.puts[0].doneOn, "2026-10-02");
   assert.equal(r.puts[0].proof?.source, "press");
   assert.match(r.puts[0].clientLine ?? "", /^Wrote and sent your press release about your business\. It went live on local TV news sites\.$/, "the press line has no count");
@@ -62,7 +62,7 @@ const lp = (id: string, o: Record<string, unknown> = {}) => ({ id, projectId: "c
   assert.equal(r.puts[0].reportMonth, "2026-10");
   assert.equal(reconcileEvidence(base({ prReleases: [rel], syndication: [live("s1", "r1")], work: apply([], r.puts) })).puts.length, 0);
   assert.equal(reconcileEvidence(base({ prReleases: [rel], syndication: [] })).puts.length, 0, "no copy live: nothing");
-  ok("a press release is done when its copies are seen live (the first day), the line says how many; a draft or no live copy gives nothing");
+  ok("a press release is done when its copies are seen live (the first day), the line has no count; a draft with verified live copies counts, no live copy gives nothing");
 }
 
 // --- Google Business Profile: a change the owner logged, seen by the change log; replies ----------------------------
