@@ -51,9 +51,9 @@ export function createSlackWorkflow({store, listClients, readClient, readReport,
     if (matches.length > 1) return {error: `Which client: ${matches.map(c => c.name).join(', ')}?`};
     return {client: matches[0] ?? null};
   }
-  async function snapshot(client, owner = false) {
+  async function snapshot(client, owner = false, options = {}) {
     if (!client) return null;
-    const data = await readClient(client.id);
+    const data = await readClient(client.id, options);
     return cleanData({...data, client, readAt: new Date(now()).toISOString()}, baseUrl, owner);
   }
   function missingFor(client, data) {

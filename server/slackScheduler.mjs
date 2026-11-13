@@ -65,17 +65,26 @@ export function createSlackScheduler({store,listClients,workflow,spend,now=Date.
     const due=team.filter(m=>{
       const local=localClock(time,m.timeZone||defaultZone(m.name));
       const key=/^kalraj\b/i.test(m.name)?'ownerDigest':/^carlos\b/i.test(m.name)?'carlosDigest':'teamDigest';
-      return settings[key] && local.hour===9 && (key!=='carlosDigest'||local.weekday==='Mon');
+      return !store.hasDelivery(`digest:${m.slackId}:${local.day}`) && settings[key] && local.hour===9 && (key!=='carlosDigest'||local.weekday==='Mon');
     });
     const watchDue=time-Number(store.setting('watchAt')||0)>=15*60_000;
     const digestDue=due.some(m=>!store.hasDelivery(`digest:${m.slackId}:${localClock(time,m.timeZone||defaultZone(m.name)).day}`));
     if(!watchDue&&!digestDue)return;
-    const clients=await listClients(), snapshots=[];
+    const sections=[];
+    if(watchDue){
+      if(settings.alertWins||settings.alertDrops)sections.push('rankings','roster');
+      if(settings.alertDrops)sections.push('map grid');
+      if(settings.alertGbp)sections.push('changes');
+      if(settings.alertTracking)sections.push('health');
+    }
+    if(digestDue)sections.push('work');
+    if(due.some(m=>/^kalraj\b/i.test(m.name)))sections.push('report');
+    const clients=sections.length?await listClients():[], snapshots=[];
     const alerts=[];
     const began=performance.now();
     for(const c of clients){
       await breathe();
-      const data=await workflow.snapshot(c);snapshots.push({client:c,data});
+      const data=await workflow.snapshot(c,false,{sections});snapshots.push({client:c,data});
       if(watchDue){
         const key=`watch:${c.id}`,prior=store.setting(key),before=prior?JSON.parse(prior):null;
         // First observation sets a baseline; failed tracking and dated GBP changes may still be useful.
@@ -87,13 +96,16 @@ export function createSlackScheduler({store,listClients,workflow,spend,now=Date.
           store.saveAlert(k,a.kind,a.text);
           if(settings[a.kind] && store.claimDelivery(k))await post(settings.alertsChannel,undefined,a.text);
         }
-        if(!data.unavailable?.includes('rankings'))store.setSetting(key,JSON.stringify({rankings:data.rankings,grids:data.grids}));
+        const baseline={...before};
+        if(sections.includes('rankings')&&!data.unavailable?.includes('rankings'))baseline.rankings=data.rankings;
+        if(sections.includes('map grid')&&!data.unavailable?.includes('map grid'))baseline.grids=data.grids;
+        store.setSetting(key,JSON.stringify(baseline));
       }
     }
     const took=Math.round(performance.now()-began);
     if(took>2000)log.log?.(`[slack] watch pass read ${clients.length} clients in ${took} ms`);
-    const recent=store.recentAlerts(time-7*86400_000);
-    const budget=await spend.status();
+    const recent=digestDue?store.recentAlerts(time-7*86400_000):[];
+    const budget=(watchDue&&settings.alertSpend)||due.some(m=>/^(kalraj|carlos)\b/i.test(m.name))?await spend.status():{};
     const near=list(budget.limits).filter(l=>Number(l.max)>0 && l.used>=l.max*.8);
     if(watchDue && settings.alertSpend)for(const l of near)if(store.claimDelivery(`spend:${day}:${l.key}`))await post(settings.alertsChannel,undefined,`${l.label??l.key}: ${l.used} of ${l.max} used today. Kalraj should look before any paid work.`);
     if(watchDue)store.setSetting('watchAt',time);
