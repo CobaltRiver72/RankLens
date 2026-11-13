@@ -168,14 +168,18 @@ const reset = () => ((slackCalls.length = 0), (openaiCalls.length = 0), (openaiS
   assert.match(p[0].params.thread_ts, /^1700000\d+\.000100$/, "the reply is in the thread of the message");
   assert.match(p[0].params.text, /#3 on a computer/);
   const first = openaiCalls[0];
-  assert.equal(first.model, "gpt-4.1-mini");
+  assert.equal(first.model, "gpt-6-luna");
+  assert.equal(first.reasoning_effort, "none", "Luna's Chat Completions tools require reasoning off");
+  assert.equal(first.max_completion_tokens, 900);
   assert.ok(first.tools.length === BOT_TOOLS.length);
   assert.match(first.messages[0].content, /NEVER invent a number/);
   assert.match(first.messages[0].content, /Carlos Real \(team member\)/, "an unknown Slack user is treated as team, under the real name from users.info");
   assert.equal(first.messages.at(-1).content, "Carlos Real: where does nvs rank for ppf fresno?", "the bot mention is stripped");
   const toolMsg = openaiCalls[1].messages.find((m) => m.role === "tool");
   assert.match(toolMsg.content, /ppf fresno/);
-  ok("a question: the tool runs in-process, the answer is posted in the thread, the asker is a team member by default");
+  const reacts = slackCalls.filter((c) => c.method.startsWith("reactions.")).map((c) => `${c.method}:${c.params.name}`);
+  assert.deepEqual(reacts, ["reactions.add:eyes", "reactions.remove:eyes", "reactions.add:white_check_mark"], "👀 while working, then ✅ when answered");
+  ok("a question: the tool runs in-process, the answer is posted in the thread, the asker is a team member by default; 👀 then ✅ on the message");
 }
 
 // ---- Slack's retries, event ids, bots --------------------------------------------------------------------------------------------
@@ -374,8 +378,48 @@ async function apiCall(method, pathname, body) {
   ok("team: Slack id ↔ name ↔ role; unknown users are team; the status never shows a key");
 }
 
+// ---- model selection and model-specific tool requests -------------------------------------------------------------------------------
+{
+  const st = (await apiCall("GET", "/api/slack/status")).body;
+  assert.equal(st.defaultModel, "gpt-6-luna");
+  assert.ok(st.models.some((m) => m.id === "gpt-6-luna" && m.inPerMillion === 0.1 && m.outPerMillion === 0.5));
+  assert.match(st.models.find((m) => m.id === "gpt-5-nano").notice, /December 11, 2026/);
+  assert.ok(!st.models.some((m) => m.id === "gpt-4.1-nano"), "retired model is not offered");
+  for (const id of ["gpt-5-nano", "gpt-5-nano-2025-08-07", "gpt-6-luna", "gpt-4.1-mini"]) {
+    reset();
+    assert.equal((await apiCall("PUT", "/api/slack/settings", { model: id })).body.model, id);
+    openaiScript = [callTool("tracked_keywords", { project: "NVS", summary: false }), say("NVS is #3.")];
+    const before = (await spend.status()).openaiUsd;
+    await slackPost(mention("where does NVS rank?"));
+    assert.equal(openaiCalls.length, 2, `${id}: tool call followed by answer`);
+    assert.match(posts()[0].params.text, /#3/);
+    for (const req of openaiCalls) {
+      assert.equal(req.model, id);
+      if (id.startsWith("gpt-5-nano")) {
+        assert.equal(req.reasoning_effort, "minimal");
+        assert.ok(!("temperature" in req), "original GPT-5 rejects temperature");
+        assert.equal(req.max_completion_tokens, 4096);
+      } else if (id === "gpt-6-luna") {
+        assert.equal(req.reasoning_effort, "none");
+        assert.equal(req.max_completion_tokens, 900);
+      } else {
+        assert.equal(req.temperature, 0.2);
+        assert.ok(!("reasoning_effort" in req), "legacy model request stays compatible");
+      }
+    }
+    if (id.startsWith("gpt-5-nano")) assert.ok((await spend.status()).openaiUsd - before >= 2 * 4096 * 0.4 / 1e6, "reserve includes the reasoning/output allowance for both calls");
+  }
+  assert.equal(costOf("gpt-5-nano", { prompt_tokens: 10_000_000, completion_tokens: 1_000_000 }), 0.9);
+  assert.equal(costOf("gpt-6-luna", { prompt_tokens: 10_000_000, completion_tokens: 1_000_000 }), 1.5);
+  assert.equal(costOf("gpt-5-nano-2025-08-07", { prompt_tokens: 1_000_000, completion_tokens: 1_000_000 }), 0.45);
+  assert.equal(costOf("gpt-6-luna", { prompt_tokens: 1_000_000, prompt_tokens_details: { cached_tokens: 500_000 }, completion_tokens: 100_000 }), 0.105);
+  store.setSetting("model", null);
+  ok("both models: saved selection, complete tool loop, compatible parameters, pricing, caching, retirement notice, and full output reservation");
+}
+
 // ---- the daily AI limit ---------------------------------------------------------------------------------------------------------------
 {
+  store.setSetting("model", "gpt-4.1-mini"); // Keep this historical spend-limit fixture on its original rates.
   reset();
   const before = (await spend.status()).openaiUsd;
   // A call that turns out dearer than the estimate is settled afterwards: 1M prompt tokens of gpt-4.1-mini = $0.40.

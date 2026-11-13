@@ -520,11 +520,12 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
             monthName: monthName(month),
             stored: true,
             status: r.status,
+            approvedVersions: (r.approvedVersions ?? []).map(v => ({ ...v, approvedAt: v.approvedAt == null ? null : new Date(v.approvedAt).toISOString(), reopenedAt: new Date(v.reopenedAt).toISOString() })),
             builtAt: r.builtAt ? new Date(r.builtAt).toISOString() : null,
             approvedAt: r.approvedAt ? new Date(r.approvedAt).toISOString() : null,
             headline: (r.report?.headline ?? []).slice(0, 6),
             link: ctx?.isOwner && approved && r.share?.path ? `${baseUrl}${r.share.path}` : null,
-            note: approved ? "Approved by Kalraj. The link is the client's private page." : "A DRAFT: not approved and not sent. Kalraj reviews and approves it in RankLens.",
+            note: approved ? "Approved by Kalraj. The link is the client's private page." : r.approvedVersions?.length ? "A DRAFT again. approvedVersions lists the earlier approval and reopen dates. The client link still shows the last approved version until Kalraj approves again." : "A DRAFT: not approved and not sent. Kalraj reviews and approves it in RankLens.",
           };
         };
         // The team cannot open RankLens: only the owner is given a link into the app. Everyone else is offered the PDF (report_pdf).
@@ -566,13 +567,15 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
           const blockers=(readiness?.exceptions??[]).map(e=>`${e.message} ${e.action??''}`);
           const detail=blockers.length?` Readiness: ${blockers.join(' ')}`:' Readiness: owner approval is still required.';
           const id = logIt(`Approve the ${monthName(month)} report for ${c.name}: the team asked for its PDF but it is still a draft.`);
-          return reply(`The ${monthName(month)} report for ${c.name} is still a draft, waiting for ${owner}'s approval, so I can't send the PDF yet.${detail} I've logged a request for ${owner} to approve it (#${id}).`, { requestId: id });
+          return reply(`The ${monthName(month)} report for ${c.name} is still a draft, waiting for ${owner}'s approval, so I can't send the PDF yet.${detail} I've logged a request for ${owner} to approve it (#${id}).`, { requestId: id, status:"draft", approvedVersions:row?.approvedVersions??[] });
+
         };
         if (!reportPdf || !ctx?.uploadFile) return { text: JSON.stringify({ error: "Sending a PDF is not available here." }), isError: true, wrote: false };
         // Cheap look first: no report, or a draft the setting holds back, needs no PDF at all.
         const row = await readReport(c.id, month);
         if (!row) return noReport();
         if (row.status !== "approved") return draftHeld(row);
+
         let made;
         try {
           made = await reportPdf(c.id, month);
@@ -583,6 +586,7 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         }
         const approved = made.stored?.status === "approved";
         if (!approved) return draftHeld(made.stored);
+
         const base = reportFileName({ kind: "monthly", client: made.stored?.report?.client?.name || c.name, month });
         const filename = `${base}.pdf`;
         const comment = approved ? `${label} report (approved).` : `${label} report (DRAFT).\nThis is a DRAFT, not approved by ${owner} yet. Don't send it to the client.`;
@@ -597,7 +601,7 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
           return reply(`I made the PDF but couldn't attach it in Slack. Please try again in a minute; if it keeps happening, tag ${owner}.`);
         }
         return {
-          text: JSON.stringify({ sent: true, filename, status: approved ? "approved" : "draft", note: "The PDF is attached in this thread with its comment. Reply with ONE short line (for example: it's attached above). Do not repeat the comment and do not give any link." }),
+          text: JSON.stringify({ sent: true, filename, status: approved ? "approved" : "draft", approvedVersions: made.stored?.approvedVersions ?? [], note: "The PDF is attached in this thread with its comment. Reply with ONE short line (for example: it's attached above). Do not repeat the comment and do not give any link." }),
           isError: false,
           wrote: false,
         };

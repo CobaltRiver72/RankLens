@@ -38,7 +38,7 @@ interface Status {
   sendDraftPdfs: boolean;
   automation: Record<string, boolean | string>;
   defaultModel: string;
-  models: { id: string; inPerMillion: number; outPerMillion: number }[];
+  models: { id: string; inPerMillion: number; outPerMillion: number; notice?: string }[];
   requestUrl: string;
   lastEventAt: number | null;
   lastReplyAt: number | null;
@@ -100,6 +100,7 @@ export function SlackSettings() {
   }
 
   const chip = (ok: boolean, label: string) => <Chip variant={ok ? "good" : "warning"}>{ok ? label : `${label}: missing`}</Chip>;
+  const selectedModel = st?.models.find((m) => m.id === model.trim());
 
   return (
     <div className="space-y-6">
@@ -139,7 +140,7 @@ export function SlackSettings() {
               <Input readOnly value={st.requestUrl} onFocus={(e) => e.currentTarget.select()} />
             </Field>
             <div className="flex flex-wrap items-end gap-3">
-              <Field label="AI model" help="Cheap and good at tools by default. Each answer counts against Daily limits → Slack bot (OpenAI answers).">
+              <Field label="AI model" help="GPT-6 Luna is recommended. Each answer counts against Daily limits → Slack bot (OpenAI answers).">
                 <Input list="slack-models" value={model} onChange={(e) => setModel(e.target.value)} className="w-56" placeholder={st.defaultModel} />
               </Field>
               <datalist id="slack-models">
@@ -151,7 +152,15 @@ export function SlackSettings() {
                 {busy === "model" && <Loader2 className="animate-spin" />}Save model
               </Button>
             </div>
+            {selectedModel && (
+              <p className="text-xs text-muted-foreground">
+                ${selectedModel.inPerMillion.toFixed(2)} input / ${selectedModel.outPerMillion.toFixed(2)} output per million tokens.
+                {" "}Example: ${(selectedModel.inPerMillion * 10 + selectedModel.outPerMillion).toFixed(2)} for 1,000 AI calls, each with 10,000 input and 1,000 output tokens, before caching discounts. One Slack answer may use several calls.
+              </p>
+            )}
+            {selectedModel?.notice && <Note tone="warning">{selectedModel.notice}</Note>}
             <p className="text-sm text-muted-foreground">Only approved report PDFs are shared in Slack. Draft requests show the readiness items that need review.</p>
+
             {st.automation && <div className="space-y-3">
               <h4 className="text-sm font-medium">Digests and alerts</h4>
               {Object.entries({teamDigest:"Team morning DM (9 AM local time)",ownerDigest:"Kalraj morning queue (9 AM Pacific)",carlosDigest:"Carlos weekly DM (Monday, 9 AM Pacific)",alertWins:"Search wins",alertDrops:"Ranking and map drops",alertGbp:"GBP changes",alertTracking:"Failed tracking",alertSpend:"Spend near the daily limit"}).map(([key,label])=>(

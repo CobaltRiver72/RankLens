@@ -51,6 +51,7 @@ import { createOwnerSettings, createOwnerSettingsApi } from "./ownerSettings.mjs
 import { clientIp as ipOf } from "./clientIp.mjs";
 import { createStatic } from "./static.mjs";
 import { CSP_HEADER } from "./csp.mjs";
+import { reportOwnerSession } from "./reportOwnerSession.mjs";
 import { createCompanionMount } from "./companionMount.mjs";
 import { createPaidConfirm, isQuoteRequest } from "./paidConfirm.mjs";
 import { createInFlightCap } from "./inFlight.mjs";
@@ -1763,7 +1764,7 @@ async function startMarket() {
       const performance=createGbpPerformance({db:reportStore.db,google:createGbpPerformanceGoogle({getToken:()=>gscConnection.getAccessToken(),hasScope:gscConnection.hasScope}),readProject:async id=>(await M2.createInProcessVault(vault.handle,"gbp-performance").read(["project"]))?.tables.project?.find(p=>p.id===id),sendJson:json});
       const {createOnboardingStatus}=await import("./onboardingStatus.mjs");
       const reportTrackingGate=createOnboardingStatus({vault:M2.createInProcessVault(vault.handle,"report-tracking-gate"),market:()=>marketStoreRef,ai:()=>aiStoreRef,gsc:()=>gscAccess,reports:()=>reportStore});
-      const svc = createReportService({ packages:clientPackages, readScope:(snapshot,fn)=>vault.withReadSnapshot(snapshot,fn), workPlanGate:clientId=>reportTrackingGate.status(clientId), performance, zone:()=>ownerSettings.timeZone(), store: opened2.store, vault: M2.createInProcessVault(vault.handle, "reports"), evidence, costs: async () => (costApi ? await costApi.portfolioSection() : null), patterns: async () => (await (await getLearnData()).playbook({ client: "all" })).patterns, /* the playbook table (docs/DATA-PLAN.md §5.5): Year in review and the CEO portfolio */ /* Share of market snapshots (src/lib/market/share.ts): the overview as of a day, from what is stored */ overviewAt: async (clientId, at) => (await getMarketOverview()).overviewAt(clientId, at), sendJson: json });
+      const svc = createReportService({ ownerSession:req=>reportOwnerSession(req,SESSION_SECRET,signins.epoch(),PUBLIC_BASE_URL), packages:clientPackages, readScope:(snapshot,fn)=>vault.withReadSnapshot(snapshot,fn), workPlanGate:clientId=>reportTrackingGate.status(clientId), performance, zone:()=>ownerSettings.timeZone(), store: opened2.store, vault: M2.createInProcessVault(vault.handle, "reports"), evidence, costs: async () => (costApi ? await costApi.portfolioSection() : null), patterns: async () => (await (await getLearnData()).playbook({ client: "all" })).patterns, /* the playbook table (docs/DATA-PLAN.md §5.5): Year in review and the CEO portfolio */ /* Share of market snapshots (src/lib/market/share.ts): the overview as of a day, from what is stored */ overviewAt: async (clientId, at) => (await getMarketOverview()).overviewAt(clientId, at), sendJson: json });
       reportsApi = svc;
       if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_REPORTS ?? "").trim())) svc.start();
     });

@@ -29,13 +29,30 @@ Messages use short words. Owners are called “Sir” in greetings.
   scope or prices are stated plainly. A quote is never approval to start work.
 - OpenAI answers reserve against `openaiUsd` before each call, including the full output
   allowance. Usage returned by OpenAI is recorded by Pacific day in `slack_ai_usage`.
-  Model stays `gpt-4.1-mini` by default. Settings → Daily limits controls the existing limit.
+  Model defaults to `gpt-6-luna`; Settings → Slack bot also offers `gpt-5-nano` (retires December 11, 2026).
+  Existing saved selections stay in effect until changed. Settings → Daily limits controls the existing limit.
 - Nothing goes to a client. Generated documents and refreshed reports are drafts. Only a
   signed, explicit press by Kalraj can approve a report. The AI has no approval tool.
 - No Google or GA4 connections, arbitrary MCP writes, delete tools, routes or buttons.
 - Reads run in-process; no HTTP calls from the server to itself. Dependencies stay at root.
 - Team replies and documents have no RankLens links; owners may get app links. Team gets files.
 - Keys and tokens are masked and never put into replies, documents or error messages.
+
+### Model pricing and compatibility
+
+Standard USD rates per million tokens: GPT-6 Luna $0.10 input / $0.50 output ($0.01 cached input);
+GPT-5 nano $0.05 input / $0.40 output ($0.005 cached input). The $1.50 and $0.90 figures shown in
+Settings are examples for 1,000 AI calls of 10,000 input and 1,000 output tokens each, before caching.
+One Slack answer can use several AI calls. Completion usage includes billable reasoning tokens.
+
+Chat Completions tool calling uses `reasoning_effort: none` for Luna. GPT-5 nano uses `minimal`,
+omits temperature, and allows 4,096 completion tokens so reasoning leaves room for the answer.
+The spending guard reserves the full allowance. Dated model IDs use the same pricing and request settings.
+The OpenAI connection test also reports whether the account lists each model; this is a free model-list call.
+
+Sources: [Luna](https://developers.openai.com/api/docs/models/gpt-6-luna),
+[GPT-5 nano](https://developers.openai.com/api/docs/models/gpt-5-nano),
+[retirement dates](https://developers.openai.com/api/docs/deprecations).
 
 ## Intake, routing and missing details
 

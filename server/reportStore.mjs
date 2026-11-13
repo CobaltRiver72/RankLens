@@ -2,7 +2,7 @@
 // then APPROVED, which locks it. Server SQLite (STATE_DIR/reports/reports.sqlite): the finished page and the report as data, never the vault.
 //
 // A draft can be rebuilt and its headline edited. An approved report is never changed again: every write below refuses it. A private share
-// link is a random token on an approved report; it can be replaced or revoked. Nothing here sends anything anywhere.
+// link is a random token on an approved report; it can be replaced or revoked. Reopening keeps the approval in immutable history. Nothing here sends anything anywhere.
 
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -27,6 +27,29 @@ CREATE TABLE IF NOT EXISTS client_report (
   PRIMARY KEY (client, month)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS client_report_share ON client_report (share_token) WHERE share_token IS NOT NULL;
+
+-- Each approval replaced by an explicit owner reopen is kept forever, in insertion order.
+CREATE TABLE IF NOT EXISTS client_report_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  client TEXT NOT NULL,
+  month TEXT NOT NULL,
+  html TEXT NOT NULL,
+  report TEXT NOT NULL,
+  built_at INTEGER NOT NULL,
+  builds INTEGER NOT NULL,
+  headline_edit TEXT,
+  approved_at INTEGER,
+  approved_by TEXT,
+  prepared_by TEXT,
+  share_token TEXT,
+  reopened_at INTEGER NOT NULL,
+  reopened_by TEXT
+);
+CREATE INDEX IF NOT EXISTS client_report_history_report ON client_report_history (client, month, id);
+CREATE TRIGGER IF NOT EXISTS client_report_history_kept BEFORE DELETE ON client_report_history
+BEGIN SELECT RAISE(ABORT, 'approved report history is never deleted'); END;
+CREATE TRIGGER IF NOT EXISTS client_report_history_frozen BEFORE UPDATE ON client_report_history
+BEGIN SELECT RAISE(ABORT, 'approved report history is frozen'); END;
 
 -- Frozen snapshots (docs/DATA-PLAN.md §5.2). A baseline is written once when a client's start date is saved. Changing the date writes a NEW baseline and marks the
 -- old one replaced; the old one is never overwritten. A monthly summary is written once on the 1st for the month before. Both are plain JSON (src/lib/report/snapshot.ts),
@@ -212,6 +235,13 @@ function create(db) {
     if (!s) prepared.set(sql, (s = db.prepare(sql)));
     return s;
   };
+  const versionRow = (r, { body = false } = {}) => r ? {
+    id: r.id, client: r.client, month: r.month,
+    approvedAt: r.approved_at ?? null, approvedBy: r.approved_by ?? null,
+    preparedBy: r.prepared_by ?? null, reopenedAt: r.reopened_at, reopenedBy: r.reopened_by ?? null,
+    ...(body ? { status: "approved", builtAt: r.built_at, builds: r.builds, report: parse(r.report, null), html: r.html } : {}),
+  } : null;
+  const history = (client, month) => prep("SELECT id, client, month, approved_at, approved_by, prepared_by, reopened_at, reopened_by FROM client_report_history WHERE client = ? AND month = ? ORDER BY id").all(String(client), String(month)).map(r => versionRow(r));
   const row = (r, { body = false } = {}) =>
     r ? {
       client: r.client,
@@ -224,6 +254,7 @@ function create(db) {
       preparedBy: r.prepared_by ?? null,
       headlineEdited: !!r.headline_edit,
       hasShare: !!r.share_token,
+      approvedVersions: history(r.client, r.month),
       ...(body ? { report: parse(r.report, null), html: r.html, headlineEdit: parse(r.headline_edit, null), shareToken: r.share_token ?? null } : {}),
     } : null;
   const templateRow = (r) => (r ? { id: r.id, name: r.name, about: r.about, spec: parse(r.spec, null), archived: !!r.archived, updatedAt: r.updated_at, updatedBy: r.updated_by ?? null, versions: parse(r.history, []).length + 1 } : null);
@@ -286,6 +317,25 @@ function create(db) {
   return {
     db,
     get: (client, month, opts) => row(get(client, month), opts),
+    history,
+    version: (client, month, id) => versionRow(prep("SELECT * FROM client_report_history WHERE client = ? AND month = ? AND id = ?").get(String(client), String(month), Number(id)), { body: true }),
+
+    /** Only the app route calls this. Save the exact approval and reopen atomically; retrying a draft is a no-op. */
+    reopen({ client, month, by = null, now = Date.now() }) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const cur = get(client, month);
+        if (cur?.status === "approved") {
+          prep("INSERT INTO client_report_history (client, month, html, report, built_at, builds, headline_edit, approved_at, approved_by, prepared_by, share_token, reopened_at, reopened_by) SELECT client, month, html, report, built_at, builds, headline_edit, approved_at, approved_by, prepared_by, share_token, ?, ? FROM client_report WHERE client = ? AND month = ? AND status = 'approved'").run(now, by, String(client), String(month));
+          prep("UPDATE client_report SET status = 'draft', approved_at = NULL, approved_by = NULL WHERE client = ? AND month = ?").run(String(client), String(month));
+        }
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+      return row(get(client, month), { body: true });
+    },
     /** Every stored report of a month (no body). */
     list: (month) => prep("SELECT * FROM client_report WHERE month = ? ORDER BY client").all(String(month)).map((r) => row(r)),
     months: () => prep("SELECT DISTINCT month FROM client_report ORDER BY month DESC").all().map((r) => r.month),
@@ -323,27 +373,29 @@ function create(db) {
     /** The months of a client's drafts (a preference change redraws them). */
     draftMonths: (client) => prep("SELECT month FROM client_report WHERE client = ? AND status = 'draft' ORDER BY month DESC").all(String(client)).map((r) => r.month),
 
-    /** Approve a draft: it is locked from now on, and gets a private share link. */
+    /** Approve a draft: retain its existing link, including an explicit revocation after an earlier approval. */
     approve({ client, month, by = null, now = Date.now() }) {
       const cur = get(client, month);
       if (!cur) return null;
       if (cur.status === "approved") return row(cur, { body: true });
-      prep("UPDATE client_report SET status = 'approved', approved_at = ?, approved_by = ?, share_token = ? WHERE client = ? AND month = ? AND status = 'draft'").run(now, by, newToken(), String(client), String(month));
+      prep("UPDATE client_report SET status = 'approved', approved_at = ?, approved_by = ?, share_token = ? WHERE client = ? AND month = ? AND status = 'draft'").run(now, by, history(client, month).length ? cur.share_token : newToken(), String(client), String(month));
       return row(get(client, month), { body: true });
     },
 
-    /** A new share link (the old one stops working) or none (revoked). Only an approved report has one. */
+    /** Rotate or revoke the current link. A reopened draft links only to its latest saved approval. */
     setShare({ client, month, on }) {
       const cur = get(client, month);
-      if (!cur || cur.status !== "approved") return null;
+      if (!cur || (cur.status !== "approved" && !history(client, month).length)) return null;
       prep("UPDATE client_report SET share_token = ? WHERE client = ? AND month = ?").run(on ? newToken() : null, String(client), String(month));
       return row(get(client, month), { body: true });
     },
 
-    /** The page behind a share link: only an approved report with that exact token. */
+    /** The current token is the only authority: a reopened draft serves its latest archived approval, never draft HTML. */
     byToken(token) {
       if (typeof token !== "string" || token.length < 20 || token.length > 80) return null;
-      const r = prep("SELECT client, month, html, report, prepared_by FROM client_report WHERE share_token = ? AND status = 'approved'").get(token);
+      const current = prep("SELECT client, month, status, html, report, prepared_by FROM client_report WHERE share_token = ?").get(token);
+      const r = current?.status === "approved" ? current : current?.status === "draft"
+        ? prep("SELECT client, month, html, report, prepared_by FROM client_report_history WHERE client = ? AND month = ? ORDER BY id DESC LIMIT 1").get(current.client, current.month) : null;
       if (r) return { client: r.client, month: r.month, html: r.html, kind: "monthly", report: parse(r.report, null), preparedBy: r.prepared_by ?? null };
       for (const [table, kind] of [["since_report", "since"], ["year_report", "year"]]) {
         const x = prep(`SELECT client, as_of, html, report, prepared_by FROM ${table} WHERE share_token = ? AND status = 'approved'`).get(token);
