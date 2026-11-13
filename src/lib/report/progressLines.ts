@@ -99,13 +99,21 @@ export function progressLine(w: ProgressWork, posts = 1): string | null {
       const c = cityOf(w);
       return c ? `Launched a new location page for ${c}.` : "Launched a new location page.";
     }
-    case "service-page":
-    case "copy":
-    case "headings":
-    case "title-meta": {
+    // Say only what that kind of work did (PM, 2026-11-13): a title/description change is not "headings, content and internal links".
+    case "service-page": {
       const s = serviceOf(w);
       return `Optimized your ${s || "service"} page: headings, content and internal links.`;
     }
+    case "copy": {
+      const s = serviceOf(w);
+      return `Improved the content on your ${s || "service"} page.`;
+    }
+    case "headings": {
+      const s = serviceOf(w);
+      return `Improved the headings on your ${s || "service"} page.`;
+    }
+    case "title-meta":
+      return null; // keeps its own line: "Page titles and search descriptions on your … page."
     case "schema":
     case "schema-sameas":
       return LINE.schema;

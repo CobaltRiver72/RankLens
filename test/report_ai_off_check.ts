@@ -155,7 +155,9 @@ assert.equal(line("blog", { title: "Prepare 1 SEO blog." }), "Published a new bl
 assert.equal(line("location-page", { title: "Location page for Estero" }), "Launched a new location page for Estero.");
 assert.equal(line("location-page", { title: "Location page" }), "Launched a new location page.");
 assert.equal(line("service-page", { targetService: "Window Tinting" }), "Optimized your window tinting page: headings, content and internal links.");
-assert.equal(line("headings", { subjectKind: "page", subjectValue: "https://x.example/ceramic-coating/" }), "Optimized your ceramic coating page: headings, content and internal links.");
+assert.equal(line("headings", { subjectKind: "page", subjectValue: "https://x.example/ceramic-coating/" }), "Improved the headings on your ceramic coating page.", "only what was done");
+assert.equal(line("copy", { subjectKind: "page", subjectValue: "https://x.example/ceramic-coating/" }), "Improved the content on your ceramic coating page.");
+assert.equal(line("title-meta", { subjectKind: "page", subjectValue: "https://x.example/ceramic-coating/" }), "Page titles and search descriptions on your ceramic coating page.", "titles and descriptions are not called headings, content and links");
 assert.equal(line("schema"), "Updated your website's business details so Google reads your services and locations correctly.");
 assert.equal(line("internal-links"), "Connected your service and location pages with stronger internal links.");
 assert.equal(line("redirect"), "Fixed broken pages and redirects so visitors and Google reach the right page.");
