@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 
-process.env.MAX_OPENAI_USD_PER_DAY = "0.05"; // read when the guard is created
+process.env.MAX_OPENAI_USD_PER_DAY = "0.1"; // read when the guard is created
 const { createSpendGuard } = await import("../server/companionMount.mjs");
 const { openSlackStore } = await import("../server/slackStore.mjs");
 const { createSlackBot, verifySlackSignature, costOf, MODEL_PRICES } = await import("../server/slackBot.mjs");
@@ -29,6 +29,7 @@ let openaiScript = []; // responses, in order
 let slackFails = false;
 const users = { UCARLOS01: "Carlos Real", UKALRAJ01: "Kalraj Virk", UBOT00001: "RankLens" };
 let threadReplies = [];
+let threadReadFails = false;
 
 const jres = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
 const fetchImpl = async (url, init = {}) => {
@@ -40,6 +41,7 @@ const fetchImpl = async (url, init = {}) => {
     slackCalls.push({ method, params });
     if (slackFails && method === "chat.postMessage") return jres({ ok: false, error: "ratelimited" });
     if (method === "users.info") return jres(users[params.user] ? { ok: true, user: { real_name: users[params.user] } } : { ok: false, error: "user_not_found" });
+    if (method === "conversations.replies" && threadReadFails) return jres({ok:false,error:"missing_scope"});
     if (method === "conversations.replies") return jres({ ok: true, messages: threadReplies });
     if (method === "auth.test") return jres({ ok: true, user_id: "UBOT00001" });
     return jres({ ok: true });
@@ -198,6 +200,31 @@ const reset = () => ((slackCalls.length = 0), (openaiCalls.length = 0), (openaiS
   ok("retries (X-Slack-Retry-Num) and repeated event ids answer once; bot messages, edits and chatter are ignored");
 }
 
+// Follow-ups are allowed only after our own reply, including after reopening the store.
+{
+  reset();
+  openaiScript = [say("First reply."), say("Follow-up reply.")];
+  await slackPost(mention("hello again", { ts: "thread.1" }));
+  await slackPost({ ...mention("x"), event: { type: "message", channel_type: "group", user: "UCARLOS01", channel: "C1", ts: "thread.2", thread_ts: "thread.1", text: "tell me more" } });
+  assert.equal(posts().length, 2);
+  assert.equal(posts()[1].params.thread_ts, "thread.1");
+  for (const extra of [{ thread_ts: "other" }, { subtype: "message_changed" }, { bot_id: "BOTHER" }]) {
+    await slackPost({ ...mention("x"), event: { type: "message", channel_type: "channel", user: "UCARLOS01", channel: "C1", ts: `ignore.${++n}`, thread_ts: "thread.1", text: "skip", ...extra } });
+  }
+  assert.equal(posts().length, 2);
+  assert.ok(store.inThread("C1", "thread.1"));
+  threadReplies = [{user:"UBOT00001",ts:"old.1",text:"Earlier reply"}];
+  openaiScript=[say("Found the old thread.")];
+  await slackPost({...mention("x"),event:{type:"message",channel_type:"channel",user:"UCARLOS01",channel:"C1",ts:"old.2",thread_ts:"old",text:"tell me more"}});
+  assert.equal(posts().length,3);
+  assert.ok(store.inThread("C1","old"));
+  threadReadFails=true;
+  await slackPost({...mention("x"),event:{type:"message",channel_type:"group",user:"UCARLOS01",channel:"C1",ts:"unread.2",thread_ts:"unread",text:"not ours"}});
+  threadReadFails=false;
+  assert.equal(posts().length,3,"a failed membership read cannot post into an unrelated thread");
+  ok("untagged follow-ups: our threads only, including older replies; other threads, failed reads, bots and edits ignored");
+}
+
 // ---- a direct message, with the thread as context --------------------------------------------------------------------------------
 {
   reset();
@@ -352,17 +379,17 @@ async function apiCall(method, pathname, body) {
   reset();
   const before = (await spend.status()).openaiUsd;
   // A call that turns out dearer than the estimate is settled afterwards: 1M prompt tokens of gpt-4.1-mini = $0.40.
-  openaiScript = [say("Expensive.", { prompt_tokens: 100000, completion_tokens: 800 })];
+  openaiScript = [say("Expensive.", { prompt_tokens: 250000, completion_tokens: 800 })];
   await slackPost(mention("big one"));
   const after = (await spend.status()).openaiUsd;
-  assert.ok(after - before >= costOf("gpt-4.1-mini", { prompt_tokens: 100000, completion_tokens: 800 }) - 1e-6, "settled from the token counts in OpenAI's answer");
+  assert.ok(after - before >= costOf("gpt-4.1-mini", { prompt_tokens: 250000, completion_tokens: 800 }) - 1e-6, "settled from the token counts in OpenAI's answer");
   reset();
   openaiScript = [say("should never be asked")];
   await slackPost(mention("one more please"));
   assert.equal(openaiCalls.length, 0, "limit reached: OpenAI is not called");
   assert.match(posts()[0].params.text, /today's AI allowance/, "a polite reply in the thread");
   const lim = (await spend.status()).limits.find((l) => l.key === "openaiUsd");
-  assert.ok(lim && lim.max === 0.05 && lim.used > 0.05, "the guard shows the Slack bot limit and its use");
+  assert.ok(lim && lim.max === 0.1 && lim.used > 0.1, "the guard shows the Slack bot limit and its use");
   ok("daily limit: reserved before the call, settled from the token counts, and at the limit the bot stops with a polite reply");
 }
 

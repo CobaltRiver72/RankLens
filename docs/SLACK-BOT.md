@@ -1,99 +1,157 @@
 # RankLens Slack bot
 
-The team tags **@RankLens** in Slack (or writes to it in a direct message) to ask for data. It answers from RankLens's own stored data. When
-someone asks for a change or an action, **the bot does nothing**: it logs a **Request** for Kalraj and replies `Logged for Kalraj (#12)`.
-When Kalraj marks the request done or declined (Requests screen, or Claude's `update_request`), the bot says so in the original thread.
+The team uses Slack as its window into RankLens. Tag **@RankLens**, send a DM, or follow up
+without a tag in a channel thread where this bot has already replied. Other threads, edits
+and bots are ignored. Thread membership is saved; older threads are checked against Slack.
+Messages use short words. Owners are called “Sir” in greetings.
 
-## Where things are
+## Files
 
 | Piece | File |
 |---|---|
-| Public Slack endpoint `POST /api/slack/events`, signature check, retry/bot filtering, the AI loop, done/declined notices | `server/slackBot.mjs` |
-| The AI's tools (reads, `report_pdf`, `log_request`) | `server/slackTools.mjs` |
-| Requests, Team, settings, handled event ids (SQLite `STATE_DIR/slack/slack.sqlite`, in the daily off-server backup) | `server/slackStore.mjs` |
-| Signed-in routes: `/api/slack/status`, `/api/slack/settings`, `/api/slack/team`, `/api/requests*` | `server/slackApi.mjs` |
-| Requests screen (sidebar), Settings → Slack bot (setup steps, model, Team) | `src/views/Requests.tsx`, `src/components/SlackSettings.tsx` |
-| MCP: `list_requests`, `update_request` | `mcp/tools/requests.mjs` |
+| Signed events and interactivity, Slack uploads, guarded AI loop | `server/slackBot.mjs` |
+| Fixed tool table and existing MCP reads | `server/slackTools.mjs` |
+| Client intake, draft documents, refresh, missing information | `server/slackWorkflow.mjs`, `server/slackData.mjs` |
+| Digests and alerts | `server/slackScheduler.mjs` |
+| Monthly drafts, owner approval and Ali's handoff | `server/slackCycle.mjs` |
+| Restricted team task closure | `server/slackWork.mjs` |
+| SQLite requests, team, settings, usage, delivery records | `server/slackStore.mjs` |
+| Signed-in settings and request routes | `server/slackApi.mjs` |
+| Settings and Requests screens | `src/components/SlackSettings.tsx`, `src/views/Requests.tsx` |
+| MCP inbox reads and owner updates | `mcp/tools/requests.mjs` |
 | Slack app manifest | `docs/SLACK-APP-MANIFEST.yml` |
 
-## Hard rules (in the code)
+## Hard rules
 
-- **No spending, no writes.** The AI can only call the tools in `BOT_TOOLS` (`server/slackTools.mjs`): reads of the MCP's own functions, run
-  in-process (`work_items` runs the MCP's `list_work_items`), plus `log_request`. A name not in that table is refused; the MCP's write and paid tools are not even kept in memory.
-- **Daily AI limit.** Every OpenAI call is reserved against the spend guard's `openaiUsd` limit (Settings → Daily limits → "Slack bot (OpenAI
-  answers)", default $3/day, `MAX_OPENAI_USD_PER_DAY`) *before* it is made, then settled from the token counts OpenAI returns. At the limit the
-  bot answers politely and stops.
-- **Secrets.** `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `OPENAI_API_KEY` are saved through the existing API-keys flow (browser only, masked,
-  never returned, never logged).
-- **Slack security.** Every request to `/api/slack/events` is verified against the signing secret over the raw body, with a 5-minute timestamp
-  window. Retries (`X-Slack-Retry-Num`), bot messages and the bot's own messages are ignored; an event id is handled once.
-- Only Kalraj changes a request's status (the app, or Claude through the MCP on his say-so). Nothing is deleted.
+- Paid tools and provider writes are absent from the bot's handler map. No rank checks, map
+  scans, fresh GBP/AI reads, DataForSEO, Ahrefs, Semrush or Mangools work can start from Slack.
+  Paid requests are logged for Kalraj. Free price previews are used where available; missing
+  scope or prices are stated plainly. A quote is never approval to start work.
+- OpenAI answers reserve against `openaiUsd` before each call, including the full output
+  allowance. Usage returned by OpenAI is recorded by Pacific day in `slack_ai_usage`.
+  Model stays `gpt-4.1-mini` by default. Settings → Daily limits controls the existing limit.
+- Nothing goes to a client. Generated documents and refreshed reports are drafts. Only a
+  signed, explicit press by Kalraj can approve a report. The AI has no approval tool.
+- No Google or GA4 connections, arbitrary MCP writes, delete tools, routes or buttons.
+- Reads run in-process; no HTTP calls from the server to itself. Dependencies stay at root.
+- Team replies and documents have no RankLens links; owners may get app links. Team gets files.
+- Keys and tokens are masked and never put into replies, documents or error messages.
 
-## Naming clients and months
+## Intake, routing and missing details
 
-- A client named loosely ("407", "nvs", a domain, part of the name) is matched in code (`matchClients`): exact, then the start of a word, then anywhere.
-  One match is used with no question; two or more are listed to ask about; none lists the clients.
-- "This month" is the current month so far. A stored monthly report covers a full month, so `monthly_report` with no month labels the last full month
-  and points at the current month to date (`tracked_keywords`, `rank_positions`, `rank_changes`). A named month is answered for that month only.
+A client action logs a Request and reads stored setup, LinkMap page notes and exact proposed
+changes, issues, GBP checklist, rankings, map grid, last full month's report and work. It
+attaches a client snapshot and names what is missing: a client record, website, GBP link,
+GBP access, setup items, checklist gaps or unavailable stored reads. No paid fallback runs.
 
-## Tasks (`work_items`) and who does what
+Routine website work routes to the person whose **Does** fits (for example Naveed). Content
+and client handoffs use the same notes. SEO choices stay with Kalraj. Kalraj gets a DM copy
+of routed requests. If that copy cannot be sent, the reply says so and asks the team to tag him.
+“What's waiting for me?” lists requests made by or routed to the asker, plus matching tasks.
 
-The bot reads the **real work items**, not just counts. `work_items` runs the MCP's own `list_work_items` (one client, or every client in turn), then
-filters, sorts and caps the answer in `server/slackTools.mjs`. It is read-only; the MCP's write tools (`update_work_item`, `complete_work_item`, ...)
-are not kept in memory and a name that is not in `BOT_TOOLS` is refused.
+Requests keep `missing` and supplied details. The asker can provide a named missing item in
+that request's thread. `request_info` stores their exact words for Kalraj to check; it never
+changes client facts or asks for credentials. Requests and the MCP inbox show those details.
+Once a day, after the first 24 hours, the bot rechecks missing items and reminds the asker in
+that thread, at most five times. Closed requests, filled lists and supplied items stop reminders.
 
-- **Each item:** client, title, kind, status (planned / in progress / done), priority, due day, overdue yes/no and by how many days, assignee (RankLens's
-  `owner` field, empty on most work), done day (or done month when only the month is known), and the page or keyword it is about.
-- **Filters:** one client (a loose name), all clients (leave the client out), `show` open (default) / overdue / done / all, `finished_in` (yyyy-mm, for "done this
-  month"), `kind` (loose: "citations", "gbp post"), `assignee` (a first name or "@Naveed Ahmad" is enough; it only matches work that has an assignee), `search`
-  (a word in the title, page or client name). Dropped items are never shown.
-- **Order and cap:** open work is most overdue first, then soonest due, then high priority first. Done work is newest first. It shows 25 by default
-  (`limit` 1 to 40) and says how many more there are (`more`); with all clients it adds a per-client count of open and overdue.
-- **If nobody has an assignee** the result says so and the bot must not pretend anyone owns a task.
+## Documents and report files
 
-**Settings → Slack bot → Team** has an optional free-text **Does** per person ("link building, citations, GBP posts", up to 300 characters). It is saved in
-a nullable `does` column on `slack_team` (added to older databases when the store opens, add-only). The bot is given every person's name, role and `does`
-(never their Slack id) at each question, so a change is used at once. Add or update is the only way a person changes (the **Remove** button and
-`DELETE /api/slack/team` are gone: nothing in RankLens is deleted). A `PUT` that leaves `does` out keeps what was there; an empty `does` clears it.
+`client_document` attaches PDF by default, or `.md` when asked. Types: client snapshot; audit
+summary (website and GBP, worst first); action plan and timeline; exact page task sheet for
+Naveed; content brief; client update draft for Ali; free-form topic. Each is marked **DRAFT**
+and copies its facts, numbers and source dates from stored tool results. Timelines use stored
+due dates. Missing dates, instructions and source data are stated; new ones are not invented.
 
-- **"What should Naveed work on today?"** (Slack arrives as `@Naveed Ahmad`; the bot matches it to the team list by name, a first name is enough.) With a
-  `does`, it reads open work across all clients and picks the tasks that fit, most overdue first, with a few words on why. Without one, it says it has no
-  notes on what that person does and suggests the most overdue tasks overall.
-- **It only suggests.** Assigning, changing, moving or ticking off a task is a `log_request` for the owner, as for any change. There is no "mark done" from Slack.
+PDFs use the existing one-at-a-time Chrome path in `server/reportPdf.mjs`. A busy maker gets
+“The PDF maker is busy, try again in a minute.” The documents do not load remote resources.
 
-## Slack scopes (bot token)
+`report_pdf` attaches an existing monthly report. No month means the last full month; “this
+month” is always labelled as the month still running. Loose client names use one match
+without asking, and list choices if several fit. Draft filenames begin `DRAFT-`, with a
+warning not to send them to the client. **Send draft report PDFs to the team** can hold them
+back and log an approval Request. Approved reports are attached as approved files.
 
-`app_mentions:read`, `chat:write`, `im:history`, `im:read`, `im:write`, `users:read`, `channels:history`, `groups:history`, `files:write`
-(all in `docs/SLACK-APP-MANIFEST.yml`). `groups:history` is needed for **private channels** (for example #seo-chat): without it the bot cannot read
-a thread's earlier messages there. `files:write` is needed to attach report PDFs. After adding a scope in the Slack app settings, reinstall the app.
+“Refresh the SoFlo report” calls `refresh_report`: the app's free rebuild path, from stored
+data, followed by its DRAFT PDF. A named month is used, otherwise the last full month.
+Approved reports are refused both before the rebuild and by the app's locked-store path.
 
-## Report PDFs in the thread (`report_pdf`)
+## Digests and alerts
 
-The team cannot open RankLens, so "send me the SoFlo Suds report" gets the **PDF as a file in the thread**.
+The in-process minute sweep sends within each local 9 AM hour, once per local day:
 
-- **What it does.** `report_pdf` (client, optional month; no month = the last full month) reads the stored monthly report, prints it with the same
-  function as the app's `GET /api/reports/pdf` (`reportService.pdfFor`, in-process, no loopback), and attaches it in the same channel and thread
-  with Slack's external upload flow (`files.getUploadURLExternal` → POST the bytes → `files.completeUploadExternal`). It never builds, rebuilds,
-  approves or sends a report to a client.
-- **Approved:** `SoFlo-Suds-October-2026-SEO-Report.pdf`, comment "SoFlo Suds, October 2026 report (approved)."
-- **Draft:** `DRAFT-SoFlo-Suds-October-2026-SEO-Report.pdf`, comment "…This is a DRAFT, not approved by Kalraj yet. Don't send it to the client."
-  Settings → Slack bot → **Send draft report PDFs to the team** (default on). Off: no draft is sent; the bot says the report is waiting for Kalraj's
-  approval and logs a Request for him to approve it.
-- **No report built for that month:** the bot says so and logs a Request for Kalraj to build it.
-- **PDF maker busy** (one PDF at a time) or Chrome failed: "The PDF maker is busy, try again in a minute." The problem is kept in the bot's last
-  problem (Settings → Slack bot), with no keys in it.
-- **Needs the `files:write` bot scope** (in `docs/SLACK-APP-MANIFEST.yml`). An app installed before it was added must have the scope added in the Slack
-  app settings and be **reinstalled**; until then the bot replies "I need the files:write permission. Kalraj: add it in the Slack app settings and
-  reinstall."
-- **No links into the app for the team.** For anyone who is not the owner (Team list role, or Kalraj by first name while no owner is set),
-  `monthly_report` leaves out the RankLens link and the AI is told to offer the PDF instead. The owner still gets the link. An approved report's
-  client-facing private page link (`/r/…`) is still shown; it does not need a sign-in.
+- Team: tasks that fit Does (overdue first), routed requests and new requests since yesterday.
+- Kalraj, 9 AM Pacific: requests, drafts to review, recent ranking/GBP/tracking alerts,
+  team work marked done with proof links, and spend so far.
+- Carlos, Monday 9 AM Pacific: the week's wins, drops, overdue work or no recorded progress,
+  clients at risk and spend.
 
-## Model
+Team time zones are optional validated IANA names. Defaults: **Asia/Karachi** for Ali and
+Naveed, **America/Los_Angeles** for others; daylight saving follows the named zone.
 
-OpenAI Chat Completions with tool calling. Default `gpt-4.1-mini`; change it in Settings → Slack bot (any model id; known prices in
-`MODEL_PRICES`, an unknown model is priced high so the limit still holds).
+Every 15 minutes the bot reads stored data for alerts: money keywords reaching top 3 or the
+map pack, leaving page 1, comparable grid top-3 share down at least 20 percentage points,
+GBP changes, failed tracking, and daily spend at 80% of a limit. Grid comparisons keep the
+same source family, center, device, size, spacing and zoom; imports stay separate. First
+rank/grid observation is a baseline. Wins include a message draft Ali can review and send.
+Each alert says who should look. Default channel: **#ranklens-alerts**; invite the bot first.
+Settings → Slack bot has a switch for every digest and alert kind, plus the channel field.
 
-## Tests
+Delivery keys are claimed in SQLite before Slack sends. This prevents duplicate delivery
+after restarts, including uncertain network results. If a process or network failure happens
+after the claim, that message is **not automatically sent again**: inspect Slack and the last
+problem before resending by hand. This is an at-most-once send policy, not a guarantee that
+Slack received every message. Alert history is saved for daily and weekly queues.
 
-`node test/slack_bot_check.mjs` (fake Slack, fake OpenAI, real spend guard and store), `node test/slack_work_items_check.mjs` (work_items filters, sorting and cap; Team `does`, old databases upgraded, no DELETE; the team list the bot is given), `node test/slack_report_pdf_check.mjs` (report PDFs; a fake PDF maker, never Chrome), `node test/slack_store_check.mjs`.
+## Monthly cycle and approval
+
+On the **1st in Pacific time**, each eligible active client's last full month is built through
+the same free app function. Approved reports stay locked; excluded clients are skipped.
+Successful builds are recorded per client/month, so a restart resumes remaining free builds.
+Kalraj receives “N drafts ready” and per-report review links with **Approve report** buttons.
+The button has a confirmation, an issued random identifier, and the reviewed draft's build
+version. Changed drafts require review again. Only Kalraj's configured owner Slack id can
+press it. That id is pinned from the Kalraj owner row in Team; Carlos and other owners cannot
+approve. Removing the pinned person's owner role stops Slack approval. It fails closed if the
+id is missing. Changing Kalraj's Slack account needs a reviewed update of that pinned setting.
+
+`POST /api/slack/interactivity` checks Slack's signature over the raw form body, rejects stale
+requests, acknowledges promptly and runs approval in-process. The app and Slack share
+`reportService.approveMonthly`, including eligibility, invalid-measurement and lock checks.
+Repeated presses do not approve twice. No model can call that function.
+
+After a report becomes approved in the app or Slack, Ali gets the **approved PDF** and a
+short client message draft by DM, once per approval. Ali sends it himself. Existing approvals
+from before this version first starts are not resent. PDF failures before upload are retried.
+
+## Team marks its own work done
+
+“**done: exact task title or id, proof link**” can call `close_work`. Code checks the actual
+Slack user, their Does notes, an exact task match, any named assignee and an explicit allowlist
+of website/content kinds. The proof URL must appear in the asker's own current message.
+Keywords, tracking, reporting, GBP and off-page kinds stay locked. No arbitrary field patch
+is exposed. The existing work model sets the done date, stores the supplied proof link as
+self-reported evidence, and records who closed it. Kalraj sees it in his next morning queue.
+
+## Slack setup after PM deployment
+
+1. Events → Subscribe to Bot Events: keep `app_mention` and `message.im`; add
+   **`message.channels`** and **`message.groups`**. Events URL stays `/api/slack/events`.
+2. Interactivity & Shortcuts → On; set the manifest host plus **`/api/slack/interactivity`**.
+3. Bot scopes: `app_mentions:read`, `chat:write`, `im:history`, `im:read`, `im:write`,
+   `users:read`, `channels:history`, `groups:history`, **`files:write`**. No new scope beyond
+   that existing list is required. Reinstall after adding any missing scopes or changing the
+   manifest's permissions, then verify the Events URL.
+4. Invite @RankLens to the working channels, private channels and #ranklens-alerts. Check
+   Team ids, roles and Does notes, especially Kalraj's owner row, Ali and Naveed. Set zones
+   if the defaults do not fit. Review the digest and alert switches.
+
+Slack references: [channel message events](https://docs.slack.dev/reference/events/message.channels/),
+[signed requests](https://docs.slack.dev/authentication/verifying-requests-from-slack/).
+The AI uses the existing [OpenAI tool-calling flow](https://developers.openai.com/api/docs/guides/function-calling).
+
+## Checks
+
+Run every `test/slack_*.mjs`, then `node test/healthz_up_check.mjs`,
+`node test/offsite_server_check.mjs`, `node test/mcp_instructions_check.mjs`, and `npm run build`.
+Slack/OpenAI/PDF tests use fakes and never buy data or call real Slack or OpenAI.

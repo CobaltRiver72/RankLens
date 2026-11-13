@@ -12,13 +12,15 @@
 //                            from bots, and the bot's own, are ignored.
 //
 // HARD RULES (they hold in the code, not only in the prompt):
-//   - the AI has no tool that spends money, connects Search Console or Analytics, approves or sends a report, changes data or deletes;
+//   - the AI has no paid, connection, approval, client-delivery or delete tool; only explicit own website/content work may close;
 //   - every AI call is reserved against its own daily dollar limit (the spend guard's openaiUsd) BEFORE it is made, and a refused one gets a
 //     polite reply in Slack; the cost is then settled from the token counts in OpenAI's answer;
 //   - no key, token or secret is logged, returned or put in a Slack message;
 //   - the one file it sends is a stored monthly report's PDF (the report_pdf tool), into the thread it was asked in; a draft is marked DRAFT.
 // ---------------------------------------------------------------------------
 
+import {settingsFor} from "./slackScheduler.mjs";
+import {safeText} from "./slackWorkflow.mjs";
 import crypto from "node:crypto";
 import { monthContext } from "./slackTools.mjs";
 import { sweetReply } from "./slackLove.mjs";
@@ -149,17 +151,18 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
     `Today is ${mc.today} (Pacific time). The current month is ${mc.thisMonthName}, still running: its data is "so far". The last full month is ${mc.lastMonthName} (${mc.lastMonthStart} to ${mc.lastMonthEnd}). You are talking with ${asker.name} (${asker.role === "owner" ? "the owner" : "team member"}).`,
     `MONTHS: when someone says "this month", they mean ${mc.thisMonthName} so far. A stored monthly report covers a FULL month, so the newest one is ${mc.lastMonthName}'s: say so ("${mc.lastMonthName} is the last full month: ...") and ALSO give ${mc.thisMonthName} to date (latest positions on computer and phone, and any change since ${mc.lastMonthName}, from tracked_keywords, rank_positions and rank_changes). Never present ${mc.lastMonthName} as this month. When they name a month, answer for that month only. Always say which month a figure belongs to.`,
     `CLIENTS: people name clients loosely ("407", "nvs", a domain). Pass the name exactly as they said it to the tool: it finds the client. If one client fits, just use it: do NOT ask "do you mean ...?". Ask only when a tool says several clients fit, and then list them.`,
-    `REPORTS AS A FILE: when someone asks for a client's report, the PDF or the file, call report_pdf (client, and the month only if they named one; no month means the last full month). It attaches the PDF in this thread. A draft goes out marked DRAFT with a warning that it is not approved: never tell anyone it is fine to send a draft to the client. If it says exactReply, post that. You never build, approve or send a report to a client.`,
+    `REPORTS AS A FILE: when someone asks for a client's report, the PDF or the file, call report_pdf (client, and the month only if they named one; no month means the last full month). It attaches the PDF in this thread. A draft goes out marked DRAFT with a warning that it is not approved: never tell anyone it is fine to send a draft to the client. If it says exactReply, post that. Only refresh_report may rebuild a draft from stored data. You never approve a report or send it to a client.`,
     `WORK AND TASKS: for "what's on <client>'s plate", "what's overdue", "check the work plan", "what did we finish this month" or "what should <person> do", call work_items. Give it the client when one is named; leave the client out to read every client. Tell the person how many there are and which are the most overdue first (client, task, how many days late). It shows a limited number and says how many more there are: say that, and offer to narrow it. Never make up a task or a due date; if work_items returns nothing, say there is no work like that. For "done this month" use show: done and finished_in: ${mc.thisMonth}. Most work has no assignee in RankLens: only say someone is assigned to a task when the tool shows an assignee.`,
     `Earlier answers in this thread may be out of date or wrong: for any question about data, call the tools again; never repeat an earlier answer without checking.`,
     `CHATGPT / OPENAI / GPT COST: when someone asks what ChatGPT, OpenAI, GPT or "the bot" / "you" cost or spent, they mean YOUR OWN answers in Slack (the OpenAI key): call bot_ai_spend. That is NOT the DataForSEO "ChatGPT" AI-visibility checks (those are part of costs_this_month): never answer a ChatGPT-cost question with DataForSEO figures, unless they ask for the AI visibility checks by name.`,
-    `THE TEAM (who does what):\n${teamLines(team).join("\n") || "- (no team list yet)"}\nA person can reach you as "@Naveed Ahmad" or just "Naveed": match them to this list by name (a first name is enough, ignore capital letters). WHAT SHOULD <PERSON> DO / WORK ON TODAY: if the person has notes on what they do, call work_items with every client, open work only (show open, no client; add kind or search words from what they do if the list is long), and pick the open tasks that match what they do, most overdue first (do NOT pass assignee for this: tasks have no assignees), across clients. Give the top few, each with the client, the task, how late it is, and a few words on why it fits ("citations: 9 days late"). If they have no notes on what they do, say so in one line (for example "I don't have notes on what Naveed does yet, so these are the most overdue overall:") and suggest the most overdue tasks across all clients. "What should I do" means the person asking. You only SUGGEST: you cannot assign, change or finish a task, and nobody can mark one done from Slack. If someone asks to assign, change, move or tick off a task, call log_request (it goes to ${ownerName}) and say it is logged.`,
+    `THE TEAM (who does what):\n${teamLines(team).join("\n") || "- (no team list yet)"}\nA person can reach you as "@Naveed Ahmad" or just "Naveed": match them to this list by name (a first name is enough, ignore capital letters). WHAT SHOULD <PERSON> DO / WORK ON TODAY: if the person has notes on what they do, call work_items with every client, open work only (show open, no client; add kind or search words from what they do if the list is long), and pick the open tasks that match what they do, most overdue first (do NOT pass assignee for this: tasks have no assignees), across clients. Give the top few, each with the client, the task, how late it is, and a few words on why it fits ("citations: 9 days late"). If they have no notes on what they do, say so in one line (for example "I don't have notes on what Naveed does yet, so these are the most overdue overall:") and suggest the most overdue tasks across all clients. "What should I do" means the person asking. You only SUGGEST by default. You cannot assign or move tasks. An explicit done: message with the exact task and a proof link may use close_work under the checks below. Other changes call log_request and are logged.`,
     isOwner
-      ? `${asker.name} is the owner: you may give a link into RankLens when it helps.`
+      ? `${asker.name} is the owner: you may give a link into RankLens when it helps. In your own greetings call the owner Sir.`
       : `${asker.name} is a team member and CANNOT open RankLens: never give a RankLens link or tell them to "open RankLens" or "check the Reports screen". For a report, offer to send the PDF ("Want me to send the PDF?") or send it with report_pdf if they asked for the file. Say "ask ${ownerName}" for anything only the app can do.`,
     `You can READ RankLens data with your tools: clients, keywords and their latest positions (computer and phone), map grid results, monthly reports, costs, tracking health, setup status, and the Work Plan's tasks (work_items). Use them; do not guess which client is meant if it is unclear: ask, or call list_clients.`,
     `NEVER invent a number, a position, a date or a name. If a tool returns nothing, an error or an empty answer, say plainly that the data is not there (and, if the tool said why, why). Say how recent a figure is when you know it.`,
     `You cannot change anything and you cannot spend money, run checks or scans, connect Google, approve or send a report, or delete anything. Sending a report's PDF into this Slack thread is NOT such an action: always use report_pdf for it, never log_request. If someone asks you to DO or CHANGE something (add a keyword, build or approve a report, send a report to a client, run a scan, fix a problem, anything that is an action), do NOT do it and do not pretend to: call log_request with a one-line summary and then tell them it is logged for ${ownerName}. If they only ask a question, answer it from the data and do not log anything.`,
+    `NEW WORKFLOWS: An explicit "done: exact task title or id, proof link" may call close_work: the code checks the asker’s Does and limits it to their own website/content task. This is an exception to "You only SUGGEST" above. When the asker supplies a named missing item in the request thread, call request_info with the exact detail from that message. Do not ask for passwords or keys. For a document (including "make a doc about X"), use client_document. For "refresh the report", use refresh_report (free stored data only; approved reports stay locked). For "what is waiting for me", use waiting_for_me. A client action goes through log_request: it reads stored data, names missing items, routes by Does and copies Kalraj. SEO choices always stay with Kalraj. These are the only exceptions to the change rules above. Never claim to have sent anything to a client.`,
     `Never print keys, tokens, passwords or login details; you have none. Costs and numbers in RankLens are internal: share them with the team, but never promise anything to a client.`,
   ].join("\n");
 }
@@ -173,7 +176,7 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
  * @param {typeof fetch} [o.fetchImpl]
  * @param {(res, code, body) => unknown} o.sendJson
  */
-export function createSlackBot({ store, spend, tools, env = process.env, fetchImpl = globalThis.fetch, sendJson, now = Date.now, log = console, publicUrl = "" }) {
+export function createSlackBot({ store, spend, tools, env = process.env, fetchImpl = globalThis.fetch, sendJson, now = Date.now, log = console, publicUrl = "", workflow = null, scheduler = null, cycle = null }) {
   const state = { lastEventAt: null, lastReplyAt: null, lastError: null, handled: 0, botUserId: null };
   const inFlight = new Set();
   const seenMessages = new Map(); // channel:ts → at, so an app_mention and a message for the same message answer once
@@ -198,7 +201,8 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     return j;
   }
   async function post(channel, threadTs, text) {
-    for (const part of chunksOf(toSlackText(text))) await slack("chat.postMessage", { channel, thread_ts: threadTs, text: part, unfurl_links: false, unfurl_media: false });
+    for (const part of chunksOf(toSlackText(safeText(text)))) await slack("chat.postMessage", { channel, thread_ts: threadTs, text: part, unfurl_links: false, unfurl_media: false });
+    store.rememberThread(channel, threadTs);
     state.lastReplyAt = now();
   }
   /**
@@ -211,6 +215,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     const sent = await fetchImpl(got.upload_url, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: bytes });
     if (!sent.ok) throw new Error(`Slack's upload address answered HTTP ${sent.status}`);
     await slack("files.completeUploadExternal", { files: [{ id: got.file_id, title }], channel_id: channel, thread_ts: threadTs, initial_comment: comment }, { form: true });
+    store.rememberThread(channel, threadTs);
     state.lastReplyAt = now();
   }
   async function nameOf(id) {
@@ -247,13 +252,14 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       try {
         list = (await slack("conversations.replies", { channel: event.channel, ts: event.thread_ts, limit: 30 }, { get: true })).messages ?? [];
       } catch (e) {
-        log.warn?.(`[slack] could not read the thread: ${e?.message}`);
+        log.warn?.(`[slack] could not read the thread: ${safeText(e?.message)}`);
       }
     }
     if (!list.some((m) => m.ts === event.ts)) list.push({ user: event.user, text: event.text, ts: event.ts });
     for (const m of list.slice(-20)) {
       if (m.subtype && m.subtype !== "thread_broadcast" && !m.bot_id) continue;
-      const mine = m.user === botId || (m.bot_id && !m.user) || (m.bot_id && m.user === botId);
+      const mine = m.user === botId;
+      if (m.bot_id && !mine) continue;
       const text = await mentionsToNames(m.text, botId);
       if (!text) continue;
       msgs.push(mine ? { role: "assistant", content: text } : { role: "user", content: `${await nameOf(m.user ?? "someone")}: ${text}` });
@@ -271,8 +277,8 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     const m = model();
     const p = priceOf(m);
     const defs = tools.definitions;
-    // Reserve what this call can cost at most in input plus a typical answer; the difference is settled when the real token counts are known.
-    const estimate = +((guessTokens(messages) + guessTokens(defs)) * p.in / 1e6 + (MAX_OUT_TOKENS / 2) * p.out / 1e6).toFixed(6);
+    // Reserve what this call can cost at most in input plus the full output allowance; the difference is settled when the real token counts are known.
+    const estimate = +((guessTokens(messages) + guessTokens(defs)) * p.in / 1e6 + MAX_OUT_TOKENS * p.out / 1e6).toFixed(6);
     const verdict = await spend.reserve({ openaiUsd: estimate });
     if (!verdict.ok) return { ok: false, capped: true, reason: verdict.reason };
     let res;
@@ -308,12 +314,12 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       // A task question ("what should Naveed work on") must read the tasks fresh: without this the AI repeated its own earlier answer in the
       // thread ("Naveed has no tasks") instead of calling work_items.
       const has = (n) => tools.definitions.some((d) => d.function?.name === n);
-      const force = step !== 0 ? null : wantsReportPdf(ctx.text) && has("report_pdf") ? "report_pdf" : wantsAiSpend(ctx.text) && has("bot_ai_spend") ? "bot_ai_spend" : wantsWorkItems(ctx.text) && has("work_items") ? "work_items" : null;
+      const force = step !== 0 ? null : /^done\s*:/i.test(ctx.text) && has("close_work") ? "close_work" : /\brefresh\b.*\breport\b/i.test(ctx.text) && has("refresh_report") ? "refresh_report" : /\bwaiting for me\b/i.test(ctx.text) && has("waiting_for_me") ? "waiting_for_me" : wantsReportPdf(ctx.text) && has("report_pdf") ? "report_pdf" : wantsAiSpend(ctx.text) && has("bot_ai_spend") ? "bot_ai_spend" : wantsWorkItems(ctx.text) && has("work_items") ? "work_items" : null;
       const r = await chat(messages, force ? { type: "function", function: { name: force } } : "auto");
       if (r.capped) return { text: POLITE_CAP, logged };
       if (!r.ok) {
-        state.lastError = r.error;
-        log.warn?.(`[slack] ${r.error}`);
+        state.lastError = safeText(r.error);
+        log.warn?.(`[slack] ${safeText(r.error)}`);
         return { text: POLITE_ERROR, logged };
       }
       const msg = r.message;
@@ -325,8 +331,8 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
         return { text, logged };
       }
       messages.push({ role: "assistant", content: msg.content ?? null, tool_calls: calls });
-      const results = await Promise.all(
-        calls.map(async (c) => {
+      const results = [];
+      for (const c of calls) {
           let args = {};
           try {
             args = JSON.parse(c.function?.arguments || "{}");
@@ -336,9 +342,8 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
           const out = await tools.run(c.function?.name, args, ctx);
           if (out.requestId && !logged.includes(out.requestId)) logged.push(out.requestId);
           if (out.exactReply && !exact.includes(out.exactReply)) exact.push(out.exactReply);
-          return { role: "tool", tool_call_id: c.id, content: out.text };
-        }),
-      );
+          results.push({ role: "tool", tool_call_id: c.id, content: out.text });
+      }
       messages.push(...results);
     }
     return { text: "That took more steps than I can do in one go. Could you ask a narrower question (one client, one keyword)?", logged };
@@ -351,9 +356,23 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     const channel = event.channel;
     const threadTs = event.thread_ts || event.ts;
     try {
-      if (inFlight.size > MAX_IN_FLIGHT) return void (await post(channel, threadTs, POLITE_BUSY));
       const botId = payload.authorizations?.[0]?.user_id || state.botUserId || (state.botUserId = (await slack("auth.test")).user_id);
       state.botUserId = botId;
+      // A thread may predate the SQLite membership list. Read it without answering unless this bot actually replied there.
+      if (event.type === "message" && event.channel_type !== "im" && !store.inThread(channel,threadTs)) {
+        let cursor,joined=false;
+        try { do {
+          const page=await slack("conversations.replies",{channel,ts:threadTs,limit:100,...(cursor?{cursor}:{})},{get:true});
+          joined=(page.messages??[]).some(m=>m.user===botId && m.ts!==event.ts);
+          cursor=page.response_metadata?.next_cursor;
+        } while(!joined && cursor); } catch(e) {
+          state.lastError=safeText(e.message);
+          return; // No proof we joined: do not post even an error into someone else’s thread.
+        }
+        if(!joined)return;
+        store.rememberThread(channel,threadTs);
+      }
+      if (inFlight.size > MAX_IN_FLIGHT) return void (await post(channel, threadTs, POLITE_BUSY));
       const asker = await whoIs(event.user);
       const text = await mentionsToNames(event.text, botId);
       // "Sir" for the owner. Until an owner is set in Settings → Slack bot → Team, the owner's first name (Kalraj) stands in.
@@ -373,17 +392,26 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
         messageTs: event.ts,
         text,
         isOwner: ownerLike,
+        copyOwner: async (text,requestId) => {
+          const owner = store.team().find(m => /^kalraj\b/i.test(m.name));
+          if (!owner) return false;
+          if (!store.claimDelivery(`request-copy:${requestId}`)) return false;
+          const dm = await slack("conversations.open",{users:owner.slackId});
+          await post(dm.channel.id,undefined,text);
+          return true;
+        },
         // What report_pdf needs from the bot: attach a file in this thread, and keep a problem for Settings (never a key).
         uploadFile: (f) => uploadFile({ ...f, channel, threadTs }),
         noteError: (m) => {
-          state.lastError = String(m).slice(0, 200);
+          state.lastError = safeText(m).slice(0, 200);
           log.warn?.(`[slack] ${state.lastError}`);
         },
       };
       const { text: reply } = await answer({ asker: ownerLike ? { ...asker, role: "owner" } : asker, ctx, history: hist.length ? hist : [{ role: "user", content: `${asker.name}: ${text}` }] });
-      await post(channel, threadTs, reply);
+      const replyText = ownerLike ? reply : reply.replace(/https?:\/\/[^\s<>|)]+/g, url => publicUrl && url.startsWith(publicUrl) ? "[ask Kalraj for this item]" : url);
+      await post(channel, threadTs, replyText);
     } catch (e) {
-      state.lastError = String(e?.message || e).slice(0, 200);
+      state.lastError = safeText(e?.message || e).slice(0, 200);
       log.warn?.(`[slack] ${state.lastError}`);
       try {
         await post(channel, threadTs, POLITE_ERROR);
@@ -407,6 +435,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     if (e.user === (payload.authorizations?.[0]?.user_id || botIdGuess)) return false;
     if (e.type === "app_mention") return true;
     if (e.type === "message" && e.channel_type === "im") return true;
+    if (e.type === "message" && ["channel", "group"].includes(e.channel_type) && e.thread_ts && e.thread_ts !== e.ts) return !String(e.text??"").includes(`<@${payload.authorizations?.[0]?.user_id || botIdGuess}>`);
     return false;
   }
 
@@ -445,6 +474,24 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     return true;
   }
 
+  async function handleInteraction(req,res) {
+    if(req.method!=="POST")return sendJson(res,405,{ok:false}),true;
+    let raw;
+    try {raw=await rawBodyOf(req);} catch {return sendJson(res,400,{ok:false}),true;}
+    if(!verifySlackSignature({signingSecret:env.SLACK_SIGNING_SECRET,rawBody:raw,timestamp:req.headers["x-slack-request-timestamp"],signature:req.headers["x-slack-signature"],nowMs:now()}))return sendJson(res,401,{ok:false,code:"bad-signature"}),true;
+    let p;
+    try {p=JSON.parse(new URLSearchParams(raw.toString()).get('payload'));}catch{return sendJson(res,400,{ok:false}),true;}
+    if(p?.type!=="block_actions" || p.actions?.length!==1 || p.actions[0].action_id!=="ranklens_approve")return sendJson(res,400,{ok:false}),true;
+    if(p.user?.id!==store.kalrajId() || !store.kalrajId())return sendJson(res,200,{response_type:"ephemeral",text:"Only Kalraj can approve."}),true;
+    sendJson(res,200,{ok:true});
+    void work((async()=>{
+      let result;
+      try {result=await cycle?.approve(p.actions[0].value,p.user.id);} catch(e){result={text:"I could not approve it. Please review it in RankLens.",ok:false};state.lastError=safeText(e.message);}
+      if(result)await post(p.channel?.id,p.message?.thread_ts||p.message?.ts,result.text);
+    })().catch(e=>{state.lastError=safeText(e.message);}));
+    return true;
+  }
+
   // ---- telling Slack how a request ended ---------------------------------------------------------------------------------------
   const noticeText = (r) =>
     r.status === "done"
@@ -460,24 +507,37 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       return true;
     } catch (e) {
       store.noteTry(r.id);
-      state.lastError = String(e?.message || e).slice(0, 200);
+      state.lastError = safeText(e?.message || e).slice(0, 200);
       log.warn?.(`[slack] could not post the notice for #${r.id}: ${state.lastError}`);
       return false;
     }
   }
   async function sweep() {
     for (const r of store.pendingNotices()) await notify(r);
+    if (token()) {
+      const dm = async(user,text)=>{const opened=await slack("conversations.open",{users:user});await post(opened.channel.id,undefined,text);};
+      await cycle?.tick({dm,uploadToUser:async(user,file)=>{const opened=await slack("conversations.open",{users:user});await uploadFile({...file,channel:opened.channel.id});},approvalButton:async(user,r)=>{
+        const opened=await slack("conversations.open",{users:user});
+        await slack("chat.postMessage",{channel:opened.channel.id,text:`${r.name}, ${r.month} DRAFT. Review in RankLens before approval: ${publicUrl}/?client=${encodeURIComponent(r.client)}&screen=reports`,blocks:[{type:"section",text:{type:"mrkdwn",text:`${r.name}, ${r.month} DRAFT. <${publicUrl}/?client=${encodeURIComponent(r.client)}&screen=reports|Review this report> before approval.`}},{type:"actions",elements:[{type:"button",action_id:"ranklens_approve",text:{type:"plain_text",text:"Approve report"},value:r.nonce,confirm:{title:{type:"plain_text",text:"Approve this report?"},text:{type:"mrkdwn",text:"This locks the reviewed draft. Ali gets the approved PDF. Nothing goes to a client."},confirm:{type:"plain_text",text:"Approve"},deny:{type:"plain_text",text:"Go back"}}}]}]});
+      }});
+      await workflow?.reminders(post);
+      await scheduler?.tick({post,dm:async(user,text)=>{
+        const dm=await slack("conversations.open",{users:user});
+        await post(dm.channel.id,undefined,text);
+      }});
+    }
   }
   let timer = null;
 
   return {
     handle,
+    handleInteraction,
     processEvent,
     notify,
     sweep,
     /** Checks every minute for notices that could not be posted yet (Slack was down, or the server restarted first). */
     start() {
-      timer ??= setInterval(() => void sweep().catch(() => {}), 60_000);
+      timer ??= setInterval(() => void sweep().catch(e => {state.lastError=safeText(e.message);}), 60_000);
       timer.unref?.();
     },
     stop() {
@@ -493,6 +553,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       return {
         configured: { slackToken: !!token(), signingSecret: !!env.SLACK_SIGNING_SECRET, openai: !!env.OPENAI_API_KEY },
         ready: !!token() && !!env.SLACK_SIGNING_SECRET && !!env.OPENAI_API_KEY,
+        automation: settingsFor(store),
         model: model(),
         aiSpend: aiSpendSummary(store.aiUsage?.() ?? [], monthContext(now())),
         sendDraftPdfs: store.setting("sendDraftPdfs") !== "0",

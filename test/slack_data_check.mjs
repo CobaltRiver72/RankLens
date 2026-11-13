@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {createSlackData,quoteSlackFresh} from '../server/slackData.mjs';
+import {documentHtml,cleanData} from '../server/slackWorkflow.mjs';
+const calls=[];
+const stored={get_project:{business:{hasMap:'https://maps.google.com/?cid=1'},serviceTerms:['tint']},onboarding_status:{summary:'Ready',missing:[]},positions_table:{columns:['keyword','device','position','checked'],rows:[['tint','phone',3,'2026-11-12']]},list_work_items:{rows:[{id:'w1',title:'Fix title'}]},list_tracked_keywords:{keywords:[{query:'tint',tier:'money'},{query:'news',tier:'supporting'}]},tracking_health_check:{ok:true}};
+const handlers=new Map(Object.entries(stored).map(([name,value])=>[name,async()=>({content:[{type:'text',text:JSON.stringify(value)}]})]));
+const get=async url=>{calls.push(url);assert.ok(!/pull|run|connect|scan\?/.test(url),'no paid or write path');if(url.includes('score_page'))return {results:[{scoredAt:123,payload:{page:'https://soflo.test/',changes:[{what:'Use the stored title',why:'Fits the page'}]}}]};if(url.includes('site-plan'))return {cards:[]};if(url.includes('grid/plan'))return {cost:{usd:0.0294}};if(url.includes('gbpx/plan'))return {usd:0.1};if(url.includes('preview'))return {costUsd:0.2};return {};};
+let reportMonth;
+const data=await createSlackData({get,reads:async()=>handlers,readIssues:async()=>[{title:'Missing title',severity:'high'}],readReport:async(_c,m)=>{reportMonth=m;return {status:'draft'};},now:()=>Date.parse('2026-11-13T18:00:00Z')})('c1');
+assert.equal(reportMonth,'2026-10');assert.equal(data.gbpLink,'https://maps.google.com/?cid=1');assert.deepEqual(data.moneyKeywords,['tint']);assert.equal(data.rankings.rows[0].position,3);assert.equal(data.website.issues[0].severity,'high');assert.equal(data.website.pageChanges[0].changes[0].what,'Use the stored title');assert.deepEqual(data.unavailable,[]);
+assert.match(await quoteSlackFresh(get,'c1','scan tint',data),/\$0.0294/);assert.match(await quoteSlackFresh(get,'c1','fresh GBP read',data),/\$0.1/);assert.match(await quoteSlackFresh(get,'c1','check ranks',data),/\$0.2/);assert.equal(await quoteSlackFresh(get,'c1','Ahrefs please',data),null);
+const html=documentHtml('# SoFlo — client snapshot\nDRAFT\n## Stored data\n<script>alert(1)</script>');assert.ok(html.includes('&lt;script&gt;'));assert.ok(!html.includes('<script>'));assert.match(html,/<h2>Stored data<\/h2>/);
+const safe=cleanData({token:'must-never-show',key:'other',text:'Bearer test-secret',url:'https://ranklens.test/?client=c1'},'https://ranklens.test',false);assert.ok(!JSON.stringify(safe).includes('must-never-show'));assert.ok(!safe.url.includes('ranklens.test'));assert.equal(safe.text,'[removed]');
+console.log('slack_data_check: all passed (stored source shapes, exact page changes, fixed free price reads, safe document HTML)');

@@ -21,19 +21,22 @@ interface Member {
   role: "owner" | "team";
   /** What they work on, free text ("link building, citations"). Empty: nothing noted. */
   does: string;
+  timeZone: string;
 }
 interface Draft {
   slackId: string;
   name: string;
   role: "owner" | "team";
   does: string;
+  timeZone: string;
 }
-const EMPTY_DRAFT: Draft = { slackId: "", name: "", role: "team", does: "" };
+const EMPTY_DRAFT: Draft = { slackId: "", name: "", role: "team", does: "", timeZone: "" };
 interface Status {
   configured: { slackToken: boolean; signingSecret: boolean; openai: boolean };
   ready: boolean;
   model: string;
   sendDraftPdfs: boolean;
+  automation: Record<string, boolean | string>;
   defaultModel: string;
   models: { id: string; inPerMillion: number; outPerMillion: number }[];
   requestUrl: string;
@@ -163,6 +166,15 @@ export function SlackSettings() {
                 </span>
               </span>
             </label>
+            {st.automation && <div className="space-y-3">
+              <h4 className="text-sm font-medium">Digests and alerts</h4>
+              {Object.entries({teamDigest:"Team morning DM (9 AM local time)",ownerDigest:"Kalraj morning queue (9 AM Pacific)",carlosDigest:"Carlos weekly DM (Monday, 9 AM Pacific)",alertWins:"Search wins",alertDrops:"Ranking and map drops",alertGbp:"GBP changes",alertTracking:"Failed tracking",alertSpend:"Spend near the daily limit"}).map(([key,label])=>(
+                <label key={key} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={st.automation[key] === true} disabled={!!busy} onChange={e=>void run(key,async()=>void(await call("/api/slack/settings","PUT",{[key]:e.target.checked})),"Saved.")} />{label}</label>
+              ))}
+              <Field label="Alerts channel" help="Invite @RankLens to this channel first.">
+                <Input defaultValue={String(st.automation.alertsChannel)} key={String(st.automation.alertsChannel)} onBlur={e=>{if(e.target.value!==st.automation.alertsChannel)void run("channel",async()=>void(await call("/api/slack/settings","PUT",{alertsChannel:e.target.value})),"Saved.");}} />
+              </Field>
+            </div>}
             <div>
               <h4 className="text-sm font-medium">Setup, step by step</h4>
               <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
@@ -190,9 +202,9 @@ export function SlackSettings() {
                 <div className="min-w-0">
                   <span className="font-medium">{m.name}</span> <Chip variant={m.role === "owner" ? "info" : "neutral"}>{m.role}</Chip>{" "}
                   <span className="text-xs text-muted-foreground">{m.slackId}</span>
-                  <div className="text-xs text-muted-foreground">{m.does ? `Does: ${m.does}` : "Does: not set yet"}</div>
+                  <div className="text-xs text-muted-foreground">{m.does ? `Does: ${m.does}` : "Does: not set yet"} · {m.timeZone || (/^(ali|naveed)\b/i.test(m.name) ? "Asia/Karachi" : "America/Los_Angeles")}</div>
                 </div>
-                <Button size="sm" variant="ghost" aria-label={`Edit ${m.name}`} disabled={!!busy} onClick={() => setDraft({ slackId: m.slackId, name: m.name, role: m.role, does: m.does })}>
+                <Button size="sm" variant="ghost" aria-label={`Edit ${m.name}`} disabled={!!busy} onClick={() => setDraft({ slackId: m.slackId, name: m.name, role: m.role, does: m.does, timeZone: m.timeZone })}>
                   <Pencil />
                   Edit
                 </Button>
@@ -224,6 +236,9 @@ export function SlackSettings() {
           </Field>
           <Field label="Does (what they work on)" help="Optional. For example: link building, citations, GBP posts.">
             <Input value={draft.does} maxLength={300} onChange={(e) => setDraft({ ...draft, does: e.target.value })} placeholder="link building, citations, GBP posts" />
+          </Field>
+          <Field label="Time zone" help="Leave blank for the default: Karachi for Ali and Naveed, Pacific for others.">
+            <Input value={draft.timeZone} onChange={e=>setDraft({...draft,timeZone:e.target.value})} placeholder="Asia/Karachi" />
           </Field>
           <div>
             <Button type="submit" disabled={!!busy || !draft.slackId || !draft.name.trim()}>

@@ -10,9 +10,9 @@
 // ---------------------------------------------------------------------------
 
 const PET = "(?:ranklens|rank lens|darling|dear|babe|baby|buddy|bud|bro|brother|boss|sweetheart|honey|bot|man|my friend|friend|mate)";
-const TAIL = `(?:\\s+(?:so much|so so much|a lot|lots|too|very much|3000|forever))*(?:\\s+${PET})*`;
+const TAIL = `(?:\\s+(?:so much|so so much|a lot|lots|too|very much|3000|forever))*(?:[\\s,]+${PET})*`;
 const END = "[\\s!?.,~\\p{Extended_Pictographic}\\uFE0F\\u200D<3]*$";
-const re = (core) => new RegExp(`^(?:hey\\s+|hi\\s+|oh\\s+)?(?:${PET}\\s*,?\\s*)?${core}${TAIL}${END}`, "iu");
+const re = (core) => new RegExp(`^(?:hey[\\s,]+|hi[\\s,]+|oh[\\s,]+)?(?:${PET}[\\s,]*)?${core}${TAIL}${END}`, "iu");
 
 // Fun questions: anything short after the core ("who do you love most, ranklens or seo or me?").
 const ANY = "(?:[\\s,]+[\\p{L}\\p{N}'\\s,]{0,60})?";

@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS slack_team (
   updated_at INTEGER NOT NULL,
   does TEXT                          -- what this person works on (free text, optional); added to older databases below
 );
+CREATE TABLE IF NOT EXISTS slack_thread (channel TEXT NOT NULL, thread_ts TEXT NOT NULL, PRIMARY KEY(channel, thread_ts));
 CREATE TABLE IF NOT EXISTS slack_event (
   event_id TEXT PRIMARY KEY,
   at INTEGER NOT NULL
@@ -84,12 +85,15 @@ CREATE TABLE IF NOT EXISTS slack_setting (
 );
 `;
 
-const text = (v, max = MAX_TEXT) => String(v ?? "").trim().slice(0, max);
+const text = (v, max = MAX_TEXT) => String(v ?? "").replace(/xox[a-z]-[A-Za-z0-9-]+|sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+/gi,"[removed]").trim().slice(0, max);
 const bad = (message) => Object.assign(new Error(message), { status: 400 });
 
 const rowOut = (r) =>
   r && {
     id: r.id,
+    missing: JSON.parse(r.missing_json ?? "[]"),
+    supplied: JSON.parse(r.supplied_json ?? "{}"),
+    reminderCount: r.reminder_count ?? 0,
     from: { name: r.from_name, slackId: r.from_slack_id },
     for: r.for_name,
     client: r.client_id || r.client_name ? { id: r.client_id ?? null, name: r.client_name ?? null } : null,
@@ -116,6 +120,14 @@ export async function openSlackStore(file, { now = Date.now } = {}) {
     db.exec(SCHEMA);
     // Older databases have no "does" column: add it (add-only; existing rows keep working, with nothing in it).
     if (!db.prepare("PRAGMA table_info(slack_team)").all().some((c) => c.name === "does")) db.exec("ALTER TABLE slack_team ADD COLUMN does TEXT");
+    for (const [name, type] of [['missing_json', "TEXT NOT NULL DEFAULT '[]'"], ['reminder_count', 'INTEGER NOT NULL DEFAULT 0'], ['reminder_day', 'TEXT'], ['supplied_json', "TEXT NOT NULL DEFAULT '{}'"]]) {
+      if (!db.prepare("PRAGMA table_info(slack_request)").all().some(c => c.name === name)) db.exec(`ALTER TABLE slack_request ADD COLUMN ${name} ${type}`);
+    }
+    db.exec("CREATE TABLE IF NOT EXISTS slack_completion (task TEXT PRIMARY KEY, client TEXT NOT NULL, title TEXT NOT NULL, by_name TEXT NOT NULL, proof TEXT NOT NULL, at INTEGER NOT NULL)");
+    db.exec("CREATE TABLE IF NOT EXISTS slack_approval (nonce TEXT PRIMARY KEY, client TEXT NOT NULL, month TEXT NOT NULL, built_at INTEGER NOT NULL)");
+    db.exec("CREATE TABLE IF NOT EXISTS slack_alert (alert_key TEXT PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL)");
+    db.exec("CREATE TABLE IF NOT EXISTS slack_delivery (delivery_key TEXT PRIMARY KEY, at INTEGER NOT NULL)");
+    if (!db.prepare("PRAGMA table_info(slack_team)").all().some(c => c.name === "time_zone")) db.exec("ALTER TABLE slack_team ADD COLUMN time_zone TEXT");
     return { ok: true, store: create(db, now) };
   } catch (e) {
     return { ok: false, reason: String(e?.message || e) };
@@ -161,6 +173,29 @@ function create(db, now) {
       return { request: get(id), created: true };
     },
     getRequest: get,
+    supplyInfo(id,item,detail) {
+      const current=get(id),supplied={...current.supplied,[item]:{detail,at:now(),source:'Slack; needs Kalraj to check'}};
+      q("UPDATE slack_request SET supplied_json = ?, missing_json = ? WHERE id = ?").run(JSON.stringify(supplied),JSON.stringify(current.missing.filter(m=>m!==item)),id);
+    },
+    setIntake(id, missing) { q("UPDATE slack_request SET missing_json = ? WHERE id = ?").run(JSON.stringify(missing),id); },
+    reminderRequests(day) { return q("SELECT * FROM slack_request WHERE status IN ('new','accepted') AND missing_json <> '[]' AND reminder_count < 5 AND (reminder_day IS NULL OR reminder_day < ?) AND created_at < ? AND channel IS NOT NULL").all(day,now()-86400_000).map(rowOut); },
+    noteReminder(id,day) { q("UPDATE slack_request SET reminder_count = reminder_count + 1, reminder_day = ? WHERE id = ?").run(day,id); },
+    recordCompletion({task,client,title,by,proof}) { q("INSERT INTO slack_completion VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(task) DO UPDATE SET by_name=excluded.by_name, proof=excluded.proof, at=excluded.at").run(task,client,title,by,proof,now()); },
+    recentCompletions(since) { return q("SELECT * FROM slack_completion WHERE at >= ? ORDER BY at DESC").all(since); },
+    kalrajId() {
+      const pinned=this.setting('kalrajSlackId');
+      if (pinned) return this.teamMember(pinned)?.role === 'owner' ? pinned : null;
+      const member=this.team().find(m=>m.role==='owner' && /^kalraj\b/i.test(m.name));
+      if(member)this.setSetting('kalrajSlackId',member.slackId);
+      return member?.slackId ?? null;
+    },
+    issueApproval(nonce, {client,month,builtAt}) { q("INSERT INTO slack_approval VALUES (?, ?, ?, ?)").run(nonce,client,month,builtAt); },
+    approval(nonce) { const r=q("SELECT * FROM slack_approval WHERE nonce = ?").get(String(nonce));return r ? {client:r.client,month:r.month,builtAt:r.built_at} : null; },
+    saveAlert(key,kind,message) { q("INSERT OR IGNORE INTO slack_alert VALUES (?, ?, ?, ?)").run(key,now(),kind,message); },
+    recentAlerts(since) { return q("SELECT kind,message,at FROM slack_alert WHERE at >= ? ORDER BY at DESC LIMIT 100").all(since); },
+    hasDelivery(key) { return !!q("SELECT 1 FROM slack_delivery WHERE delivery_key = ?").get(key); },
+    claimDelivery(key) { return Number(q("INSERT OR IGNORE INTO slack_delivery VALUES (?, ?)").run(key,now()).changes) > 0; },
+
     /** Filtered by who asked (name or Slack id, any case), who it is for, status, client (id or part of the name). Newest first. */
     listRequests({ from, forName, status, client, limit = 200, offset = 0 } = {}) {
       const where = [];
@@ -231,30 +266,35 @@ function create(db, now) {
 
     // ---- team -----------------------------------------------------------------------------------------------------------------
     team() {
-      return q("SELECT slack_id, name, role, does, updated_at FROM slack_team ORDER BY (role = 'owner') DESC, lower(name)").all().map((r) => ({ slackId: r.slack_id, name: r.name, role: r.role, does: r.does ?? "", updatedAt: r.updated_at }));
+      return q("SELECT slack_id, name, role, does, time_zone, updated_at FROM slack_team ORDER BY (role = 'owner') DESC, lower(name)").all().map((r) => ({ slackId: r.slack_id, name: r.name, role: r.role, does: r.does ?? "", timeZone: r.time_zone ?? "", updatedAt: r.updated_at }));
     },
     /**
      * Adds a person or updates one (by Slack id). `does` is what they work on, free text: left out, an update keeps what was there; given (even
      * empty), it replaces it. There is no way to remove a person.
      */
-    setTeamMember({ slackId, name, role, does }) {
+    setTeamMember({ slackId, name, role, does, timeZone }) {
       const id = text(slackId, 40);
       if (!/^[UW][A-Z0-9]{4,}$/.test(id)) throw bad("A Slack member id looks like U01ABCDEF (Slack → the person's profile → ⋮ → Copy member ID).");
       const n = text(name, 120);
       if (!n) throw bad("A name is needed.");
       if (!ROLES.includes(role)) throw bad(`role must be one of ${ROLES.join(", ")}`);
       if (does !== undefined && does !== null && typeof does !== "string") throw bad("does must be text (for example: link building, citations, GBP posts).");
+      if (timeZone !== undefined) {
+        if (typeof timeZone !== 'string') throw bad('Time zone must be text.');
+        if (timeZone) try { new Intl.DateTimeFormat('en-US',{timeZone}).format(); } catch {throw bad('Use a time zone like Asia/Karachi or America/Los_Angeles.');}
+      }
       const keep = does === undefined || does === null;
       const d = text(does, MAX_DOES).replace(/\s+/g, " ") || null;
       q(
-        `INSERT INTO slack_team (slack_id, name, role, does, updated_at) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO slack_team (slack_id, name, role, does, time_zone, updated_at) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(slack_id) DO UPDATE SET name = excluded.name, role = excluded.role, does = CASE WHEN ? THEN slack_team.does ELSE excluded.does END, updated_at = excluded.updated_at`,
-      ).run(id, n, role, keep ? null : d, now(), keep ? 1 : 0);
+      ).run(id, n, role, keep ? null : d, timeZone || null, now(), keep ? 1 : 0);
+      if (timeZone !== undefined) q("UPDATE slack_team SET time_zone = ? WHERE slack_id = ?").run(timeZone || null,id);
       return this.team();
     },
     teamMember(slackId) {
-      const r = q("SELECT slack_id, name, role, does FROM slack_team WHERE slack_id = ?").get(text(slackId, 40));
-      return r ? { slackId: r.slack_id, name: r.name, role: r.role, does: r.does ?? "" } : null;
+      const r = q("SELECT slack_id, name, role, does, time_zone FROM slack_team WHERE slack_id = ?").get(text(slackId, 40));
+      return r ? { slackId: r.slack_id, name: r.name, role: r.role, does: r.does ?? "", timeZone: r.time_zone ?? "" } : null;
     },
     /** The name requests are "for" by default: the first owner ADDED to the team list (editing a row does not change it), else Kalraj. */
     ownerName() {
@@ -270,6 +310,11 @@ function create(db, now) {
       if (value == null || value === "") q("DELETE FROM slack_setting WHERE key = ?").run(String(key));
       else q("INSERT INTO slack_setting (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(String(key), String(value), now());
     },
+
+    rememberThread(channel, threadTs) {
+      if (channel && threadTs) q("INSERT OR IGNORE INTO slack_thread VALUES (?, ?)").run(channel, threadTs);
+    },
+    inThread(channel, threadTs) { return !!q("SELECT 1 FROM slack_thread WHERE channel = ? AND thread_ts = ?").get(channel, threadTs); },
 
     // ---- events already handled -----------------------------------------------------------------------------------------------
     /** True the first time an event id is seen, false after. Ids older than two days are dropped. */
