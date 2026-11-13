@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { openMarketStore } from "../server/marketStore.mjs";
-import { buildReport } from "../src/lib/report/monthly.ts";
+import { buildReport, renderReportHtml } from "../src/lib/report/monthly.ts";
 import { buildLocalSections, fromGridApi, hiddenGridsOf, readLocalInput } from "../src/lib/report/local.ts";
 import { reportReadiness } from "../src/lib/report/health.ts";
 import { monthlyInput } from "./lib/brandFixture.ts";
@@ -144,6 +144,34 @@ try {
     assert.equal(local.gridPictures.some((x) => x.keyword === "ppf miami"), false, "the bad grid's picture is not even read");
     ok("the bad grid's picture is not drawn, so a good grid takes the slot");
   }
+  // --- the page: data with pictures always renders them (SoFlo's page said "No map results" while its data had a map) --------------------
+  {
+    const mapSection = (html) => {
+      const at = html.indexOf('id="map-sec"');
+      return at < 0 ? null : html.slice(at, html.indexOf("</section>", at));
+    };
+    const page = (local, edit = (r) => r) => mapSection(renderReportHtml(edit(buildReport({ ...monthlyInput(), month: MONTH, local }))));
+    const withPictures = async (client) => await readLocal(client);
+    const good = await withPictures("c1");
+    assert.ok(good.gridPictures.length >= 2);
+    const keepsPictures = (label, edit) => {
+      const html = page(good, edit);
+      assert.ok(html, `${label}: the map section is on the page`);
+      assert.doesNotMatch(html, /No map results are saved/, `${label}: not the empty note`);
+      for (const k of ["ceramic coating miami", "window tint miami"]) assert.match(html, new RegExp(k), `${label}: ${k} is drawn`);
+      assert.doesNotMatch(html, /ppf miami/, `${label}: the hidden grid is not drawn`);
+    };
+    keepsPictures("plain", (r) => r);
+    keepsPictures("empty choices", (r) => ({ ...r, custom: { ...(r.custom ?? {}), selection: {} } }));
+    keepsPictures("choices for other sections", (r) => ({ ...r, custom: { ...(r.custom ?? {}), selection: { rankings: { limit: 3 } } } }));
+    keepsPictures("phone settings", (r) => ({ ...r, custom: { ...(r.custom ?? {}), settings: { device: "mobile" } } }));
+    keepsPictures("a note from another source", (r) => ({ ...r, notes: [...r.notes, "Work preparation needs review: x"] }));
+    // The old rule's note on a report that has pictures must not blank them (the page used to empty every picture when any note of it was there).
+    keepsPictures("an old whole-map note", (r) => ({ ...r, notes: [...r.notes, "Map identity needs review: a month scan found no listing, but a later matching scan found it."] }));
+    assert.match(page(await readLocal("c2")), /No map results are saved/, "every grid hidden: the page says there is no map result");
+    ok("the page: pictures in the data are always drawn (whatever other choices or notes the report carries); only the hidden grid is left off");
+  }
+
   // --- the read-only script lists the same grids from the stored data ---------------------------------------------------------
   {
     const run = (...a) => execFileSync("npx", ["tsx", "scripts/map-grid-hidden-report.mjs", ...a], { env: { ...process.env, TSX_TSCONFIG_PATH: "./tsconfig.app.json", RANKLENS_URL: srv.base, RANKLENS_PASSWORD: "throwaway check" }, encoding: "utf8" });
