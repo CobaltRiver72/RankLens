@@ -103,11 +103,11 @@ const bot = createSlackBot({ store, spend, tools, env: { SLACK_BOT_TOKEN: TOKEN,
 const api = createSlackApi({ store, bot, sendJson, log: quiet });
 
 let n = 0;
-async function ask(text, { user = "UCARLOS01" } = {}) {
+async function ask(text, { user = "UCARLOS01", dm = false } = {}) {
   n++;
-  await bot.processEvent({ authorizations: [{ user_id: "UBOT00001" }], event: { type: "app_mention", user, channel: "C1", ts: `1700000${n}.000100`, text: `<@UBOT00001> ${text}` } });
+  await bot.processEvent({ authorizations: [{ user_id: "UBOT00001" }], event: dm ? { type: "message", channel_type: "im", user, channel: "D1", ts: `1700000${n}.000100`, text } : { type: "app_mention", user, channel: "C1", ts: `1700000${n}.000100`, text: `<@UBOT00001> ${text}` } });
 }
-const posts = () => slackCalls.filter((c) => c.method === "chat.postMessage").map((c) => c.params.text);
+const posts = () => slackCalls.filter((c) => c.method === "chat.postMessage").map((c) => c.params.text).filter((t) => !String(t).startsWith("⏳")); // the "On it…" line is replaced in real Slack
 const reset = () => ((slackCalls.length = 0), (uploads.length = 0), (openaiCalls.length = 0), (openaiScript = []), (pdfCalls.length = 0), (pdfMode = "ok"), (scopeMissing = false), (uploadUrlStatus = 200), (completeError = null));
 const toolResult = (i = 1) => openaiCalls[i].messages.findLast((m) => m.role === "tool").content;
 const flow = () => slackCalls.map((c) => c.method).filter((m) => m.startsWith("files."));
@@ -165,8 +165,28 @@ const flow = () => slackCalls.map((c) => c.method).filter((m) => m.startsWith("f
   await ask("can I get the nvs report file?");
   assert.equal(slackCalls.filter(c=>c.method.startsWith('files.')).length,0);
   assert.equal(pdfCalls.length,0);
-  assert.match(posts().join(' '),/Readiness: owner approval is still required/);
-  ok('unapproved report is neither rendered nor uploaded, regardless of legacy setting');
+  assert.match(posts().join(' '),/isn't approved yet, so I can't send it\. I've asked Kalraj to approve it \(#\d+\)/);
+  assert.ok(!/Readiness:/.test(posts().join(' ')), 'no readiness list pasted into Slack');
+  const firstId = posts().join(' ').match(/#(\d+)/)[1];
+  reset();
+  openaiScript = [callTool("report_pdf", { project: "nvs" }), say("Sent.")];
+  await ask("nvs report pdf please");
+  assert.equal(posts().join(' ').match(/#(\d+)/)[1], firstId, 'asking again points at the same open request, no new one');
+  ok('unapproved report for the team: one short line, neither rendered nor uploaded; the approve request is logged once');
+}
+{
+  // The owner, who approves, gets the DRAFT PDF itself.
+  reset();
+  openaiScript = [callTool("report_pdf", { project: "nvs" }), say("Attached.")];
+  await ask("send me the nvs report", { user: "UKALRAJ01" });
+  assert.equal(slackCalls.filter((c) => c.method === "files.getUploadURLExternal").length, 0, "in a channel: the owner gets the short line, no draft PDF");
+  reset();
+  openaiScript = [callTool("report_pdf", { project: "nvs" }), say("Attached.")];
+  await ask("send me the nvs report", { user: "UKALRAJ01", dm: true });
+  const done = slackCalls.find((c) => c.method === "files.getUploadURLExternal");
+  assert.ok(done, "the draft PDF is uploaded for the owner");
+  assert.match(String(done.params.filename), /^DRAFT-/);
+  ok('owner asks for an unapproved report: in a channel the short line; in a DM with the bot, the DRAFT- PDF');
 }
 {
   reset();
@@ -181,8 +201,8 @@ const flow = () => slackCalls.map((c) => c.method).filter((m) => m.startsWith("f
   assert.equal(pdfCalls.length, 0, "a held draft is not even printed");
   assert.equal(flow().length, 0, "and nothing is uploaded");
   const t = posts().join("\n");
-  assert.match(t, /still a draft, waiting for Kalraj's approval/);
-  assert.match(t, /logged a request for Kalraj to approve it \(#\d+\)/);
+  assert.match(t, /isn't approved yet, so I can't send it/);
+  assert.match(t, /asked Kalraj to approve it \(#\d+\)/);
   const r = store.listRequests({ limit: 1 }).requests[0];
   assert.match(r.summary, /Approve the October 2026 report for NVS Customs/);
   assert.equal(r.for, "Kalraj");

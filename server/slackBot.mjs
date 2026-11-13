@@ -67,12 +67,16 @@ export const costOf = (model, usage) => {
 
 /** The original GPT-5 requires reasoning and rejects temperature; Luna supports tools here with reasoning off. */
 function modelOptions(model) {
-  if (baseModel(model) === "gpt-5-nano") return { reasoning_effort: "minimal", max_completion_tokens: 4096, service_tier: "default" };
+  if (baseModel(model) === "gpt-5-nano") return { reasoning_effort: "low", max_completion_tokens: 4096, service_tier: "default" };
   if (baseModel(model) === "gpt-6-luna") return { reasoning_effort: "none", max_completion_tokens: 900, service_tier: "default" };
   return { temperature: 0.2, max_completion_tokens: 900 };
 }
 
 const MAX_BODY = 1024 * 1024;
+const HOLD_AFTER_MS = 4000;
+const HOLD_TEXT = "⏳ On it… give me a few seconds.";
+/** A message cut off by a restart is answered again when the server is back, if it is this recent. */
+const RESUME_WITHIN_MS = 15 * 60_000;
 const TIMESTAMP_WINDOW_S = 300;
 const MAX_STEPS = 6;
 const MAX_IN_FLIGHT = 5;
@@ -211,7 +215,7 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
  * @param {typeof fetch} [o.fetchImpl]
  * @param {(res, code, body) => unknown} o.sendJson
  */
-export function createSlackBot({ store, spend, tools, env = process.env, fetchImpl = globalThis.fetch, sendJson, now = Date.now, log = console, publicUrl = "", workflow = null, scheduler = null, cycle = null }) {
+export function createSlackBot({ store, spend, tools, env = process.env, fetchImpl = globalThis.fetch, sendJson, now = Date.now, log = console, publicUrl = "", workflow = null, scheduler = null, cycle = null, holdAfterMs = HOLD_AFTER_MS }) {
   const state = { lastEventAt: null, lastReplyAt: null, lastError: null, handled: 0, botUserId: null };
   const inFlight = new Set();
   const seenMessages = new Map(); // channel:ts → at, so an app_mention and a message for the same message answer once
@@ -403,6 +407,14 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
   // ---- one Slack event ---------------------------------------------------------------------------------------------------------
   /** Works on one app_mention or direct message. Never throws: a failure becomes a plain reply. */
   async function processEvent(payload) {
+    try {
+      return await processEventOnce(payload);
+    } finally {
+      const e = payload?.event;
+      if (e) store.clearPending?.(`${e.channel}:${e.ts}`);
+    }
+  }
+  async function processEventOnce(payload) {
     const event = payload.event;
     const channel = event.channel;
     const threadTs = event.thread_ts || event.ts;
@@ -420,6 +432,31 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
         }
         return false;
       }
+    };
+    // "⏳ On it…" when the answer takes more than a few seconds (2026-11-13, Kalraj: the asker could not tell RankLens was working).
+    // The answer then replaces that message, so the thread does not keep a stale "working" line.
+    let holdTimer = null, holding = null;
+    const startHolding = () => {
+      holdTimer = setTimeout(() => {
+        holding = slack("chat.postMessage", { channel, thread_ts: threadTs, text: HOLD_TEXT, unfurl_links: false, unfurl_media: false })
+          .then((j) => j?.ts ?? null)
+          .catch(() => null);
+      }, holdAfterMs);
+      holdTimer.unref?.();
+    };
+    const sendReply = async (text) => {
+      clearTimeout(holdTimer);
+      const ts = holding ? await holding : null;
+      if (!ts) return post(channel, threadTs, text);
+      const [first, ...rest] = chunksOf(toSlackText(safeText(text)));
+      try {
+        await slack("chat.update", { channel, ts, text: first });
+      } catch {
+        await post(channel, threadTs, first);
+      }
+      for (const part of rest) await slack("chat.postMessage", { channel, thread_ts: threadTs, text: part, unfurl_links: false, unfurl_media: false });
+      store.rememberThread(channel, threadTs);
+      state.lastReplyAt = now();
     };
     const finish = async (name) => {
       if (seen) await react("eyes", true);
@@ -450,10 +487,12 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       const first = (s) => String(s ?? "").trim().split(/\s+/)[0].toLowerCase();
       const ownerLike = asker.role === "owner" || (noOwnerSet && first(asker.name) === first(store.ownerName()));
       const sweet = sweetReply(text, ownerLike ? { ...asker, role: "owner" } : asker);
-      if (sweet) return void (await post(channel, threadTs, sweet));
+      // Greetings and fun replies are instant: no 👀, but still a ✅ so every message shows it was handled.
+      if (sweet) return void (await post(channel, threadTs, sweet), await react("white_check_mark"));
       if (!env.OPENAI_API_KEY) return void (await post(channel, threadTs, POLITE_NOT_READY));
       if (!text) return void (await post(channel, threadTs, "Hi! Ask me about a client's keywords, rankings, map grid, reports, costs or tracking. If you want something done, I'll log it for Kalraj."));
       seen = await react("eyes");
+      startHolding();
       const hist = await history(event, botId);
       const ctx = {
         fromName: asker.name,
@@ -463,6 +502,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
         messageTs: event.ts,
         text,
         isOwner: ownerLike,
+        isDm: event.channel_type === "im",
         copyOwner: async (text,requestId) => {
           const owner = store.team().find(m => /^kalraj\b/i.test(m.name));
           if (!owner) return false;
@@ -480,14 +520,14 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       };
       const { text: reply } = await answer({ asker: ownerLike ? { ...asker, role: "owner" } : asker, ctx, history: hist.length ? hist : [{ role: "user", content: `${asker.name}: ${text}` }] });
       const replyText = ownerLike ? reply : reply.replace(/https?:\/\/[^\s<>|)]+/g, url => publicUrl && url.startsWith(publicUrl) ? "[ask Kalraj for this item]" : url);
-      await post(channel, threadTs, replyText);
+      await sendReply(replyText);
       await finish("white_check_mark");
     } catch (e) {
       await finish("warning");
       state.lastError = safeText(e?.message || e).slice(0, 200);
       log.warn?.(`[slack] ${state.lastError}`);
       try {
-        await post(channel, threadTs, POLITE_ERROR);
+        await sendReply(POLITE_ERROR);
       } catch {
         /* Slack itself is the problem: nothing more to do */
       }
@@ -543,6 +583,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     seenMessages.set(key, now());
     for (const [k, at] of seenMessages) if (now() - at > 600_000) seenMessages.delete(k);
     state.handled++;
+    store.savePending?.(key, payload);
     void work(processEvent(payload));
     return true;
   }
@@ -619,18 +660,18 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       if (testingModel) return {ok:false,error:"A model test is already running. Try again shortly."};
       testingModel = true;
       try {
-        const proof = crypto.randomBytes(8).toString("hex");
-        const definitions = [{type:"function",function:{name:"ranklens_model_check",description:"Read the test value.",parameters:{type:"object",properties:{},additionalProperties:false}}}];
-        const messages = [{role:"system",content:"Call ranklens_model_check once. After it returns, reply with its value exactly."},{role:"user",content:"Check the tool connection."}];
+        const proof = String(crypto.randomInt(100,1000));
+        const definitions = [{type:"function",function:{name:"ranklens_model_check",description:"Read the saved rank for a synthetic RankLens test keyword.",parameters:{type:"object",properties:{},additionalProperties:false}}}];
+        const messages = [{role:"system",content:"For this connection test, call ranklens_model_check once to read a saved rank. After it returns, reply with its value as digits only. Never guess the rank."},{role:"user",content:"What is the saved rank for the test keyword?"}];
         const options = {modelId,definitions,purpose:"model-test"};
         const first = await chat(messages,{type:"function",function:{name:"ranklens_model_check"}},options);
         if(!first.ok)return {ok:false,error:first.error??first.reason??"Daily AI allowance reached."};
         const calls = first.message.tool_calls??[];
         if(calls.length!==1||calls[0].function?.name!=="ranklens_model_check")return {ok:false,error:"The model did not complete the requested tool call."};
-        messages.push(first.message,{role:"tool",tool_call_id:calls[0].id,content:JSON.stringify({value:proof})});
+        messages.push(first.message,{role:"tool",tool_call_id:calls[0].id,content:JSON.stringify({keyword:"RankLens connection test",value:proof})});
         const second = await chat(messages,"none",options);
         if(!second.ok)return {ok:false,error:second.error??second.reason??"Daily AI allowance reached."};
-        if(!String(second.message.content??"").includes(proof))return {ok:false,error:"The model did not read the tool result correctly."};
+        if(!String(second.message.content??"").includes(proof))return {ok:false,error:"The model did not read the tool result correctly.",diagnostics:{finishReason:second.finish,reply:safeText(String(second.message.content??"").slice(0,300))}};
         return {ok:true,model:modelId,toolCalling:true,costUsd:first.usd===null||second.usd===null?null:first.usd+second.usd,
           message:`${modelId} passed: it called a tool and read the result. Test usage is recorded in AI costs.`};
       } finally {testingModel=false;}
@@ -642,6 +683,23 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     sweep,
     /** Checks every minute for notices that could not be posted yet (Slack was down, or the server restarted first). */
     start() {
+      // Messages a restart cut off: recent ones are answered now; older ones get a short note to ask again. Never twice.
+      const cutOff = store.pending?.() ?? [];
+      if (cutOff.length && token()) void (async () => {
+        for (const p of cutOff) {
+          const e = p.payload?.event;
+          if (!e) { store.clearPending(p.key); continue; }
+          if (now() - p.at <= RESUME_WITHIN_MS) {
+            const k = `${e.channel}:${e.ts}`;
+            if (seenMessages.has(k)) continue;
+            seenMessages.set(k, now());
+            await work(processEvent(p.payload)).catch(() => {});
+          } else {
+            store.clearPending(p.key);
+            await post(e.channel, e.thread_ts || e.ts, "Sorry, I restarted while I was working on this. Please ask me again.").catch(() => {});
+          }
+        }
+      })();
       timer ??= setInterval(() => void sweep().catch(e => {state.lastError=safeText(e.message);}), 60_000);
       timer.unref?.();
     },

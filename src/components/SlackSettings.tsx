@@ -93,7 +93,7 @@ export function SlackSettings() {
       setMsg({ tone: "good", text: ok });
       await load();
     } catch (e) {
-      setMsg({ tone: "bad", text: `Not saved. ${e instanceof Error ? e.message : String(e)}` });
+      setMsg({ tone: "bad", text: `${key === "test-model" ? "Test failed" : "Not saved"}. ${e instanceof Error ? e.message : String(e)}` });
     } finally {
       setBusy(null);
     }
@@ -142,12 +142,12 @@ export function SlackSettings() {
             </Field>
             <div className="flex flex-wrap items-end gap-3">
               <Field label="AI model" help="GPT-6 Luna is recommended. Each answer counts against Daily limits → Slack bot (OpenAI answers).">
-                <Select value={selectedModel ? model.trim() : "__custom"} onChange={(e) => setModel(e.target.value === "__custom" ? "" : e.target.value)} className="w-64">
+                <Select disabled={!!busy} value={selectedModel ? model.trim() : "__custom"} onChange={(e) => setModel(e.target.value === "__custom" ? "" : e.target.value)} className="w-64">
                   {st.models.map((m) => <option key={m.id} value={m.id}>{m.id}{m.id === st.defaultModel ? " (recommended)" : ""}</option>)}
                   <option value="__custom">Custom model…</option>
                 </Select>
               </Field>
-              {!selectedModel && <Field label="Custom model ID"><Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="Enter a model ID" className="w-64" /></Field>}
+              {!selectedModel && <Field label="Custom model ID"><Input disabled={!!busy} value={model} onChange={(e) => setModel(e.target.value)} placeholder="Enter a model ID" className="w-64" /></Field>}
               <Button disabled={!!busy || !model.trim() || model.trim() === st.model} onClick={() => void run("model", async () => { const saved = await call("/api/slack/settings", "PUT", { model: model.trim() }); setModel(saved.model); }, "Model saved. New Slack answers will use this model.")}>
                 {busy === "model" && <Loader2 className="animate-spin" />}Save model
               </Button>

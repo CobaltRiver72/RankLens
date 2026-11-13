@@ -196,7 +196,7 @@ try {
     const pdf = JSON.parse((await tools.run('report_pdf', { project: client, month }, { text:'Send the October report PDF',fromName:'Kalraj',fromSlackId:'U_OWNER',isOwner:true,uploadFile: async value => { file = value; } })).text);
     assert.equal(pdf.status, 'draft', JSON.stringify(pdf)); assert.equal(pdf.approvedVersions.length, 1);
     assert.equal(file,undefined,'reopened unapproved draft is never uploaded to Slack');
-    assert.match(pdf.exactReply,/Readiness/);
+    assert.match(pdf.exactReply,/isn't approved yet.*so I can't send it/);
   } finally { slack.close(); }
   assert.match(draftReportHtml(current.html), /data-report-draft[^>]*>DRAFT<\/div>/);
   // Real PDF maker must print the current draft, not the history. No external upload.
