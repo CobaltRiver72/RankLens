@@ -544,9 +544,18 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     for (const r of store.pendingNotices()) await notify(r);
     if (token()) {
       const dm = async(user,text)=>{const opened=await slack("conversations.open",{users:user});await post(opened.channel.id,undefined,text);};
-      await cycle?.tick({dm,uploadToUser:async(user,file)=>{const opened=await slack("conversations.open",{users:user});await uploadFile({...file,channel:opened.channel.id});},approvalButton:async(user,r)=>{
+      await cycle?.tick({dm,uploadToUser:async(user,file)=>{const opened=await slack("conversations.open",{users:user});await uploadFile({...file,channel:opened.channel.id});},approvalButton:async(user,batch)=>{
+        // One message per month: a header, then per draft a line (name + review link) with its own Approve button. Slack allows 50 blocks a
+        // message, so a very long month is split into parts of 45.
         const opened=await slack("conversations.open",{users:user});
-        await slack("chat.postMessage",{channel:opened.channel.id,text:`${r.name}, ${r.month} DRAFT. Review in RankLens before approval: ${publicUrl}/?client=${encodeURIComponent(r.client)}&screen=reports`,blocks:[{type:"section",text:{type:"mrkdwn",text:`${r.name}, ${r.month} DRAFT. <${publicUrl}/?client=${encodeURIComponent(r.client)}&screen=reports|Review this report> before approval.`}},{type:"actions",elements:[{type:"button",action_id:"ranklens_approve",text:{type:"plain_text",text:"Approve report"},value:r.nonce,confirm:{title:{type:"plain_text",text:"Approve this report?"},text:{type:"mrkdwn",text:"This locks the reviewed draft. Ali gets the approved PDF. Nothing goes to a client."},confirm:{type:"plain_text",text:"Approve"},deny:{type:"plain_text",text:"Go back"}}}]}]});
+        const items=batch.items??[];
+        for(let i=0;i<items.length;i+=45){
+          const part=items.slice(i,i+45);
+          const blocks=[{type:"section",text:{type:"mrkdwn",text:i===0?`*${batch.head}*`:`*${batch.monthName}, continued*`}},
+            ...part.map(r=>({type:"section",text:{type:"mrkdwn",text:`*${r.name}* · <${publicUrl}/?client=${encodeURIComponent(r.client)}&screen=reports|Review>`},
+              accessory:{type:"button",action_id:"ranklens_approve",text:{type:"plain_text",text:"Approve"},value:r.nonce,confirm:{title:{type:"plain_text",text:"Approve this report?"},text:{type:"mrkdwn",text:`${r.name}, ${batch.monthName}. This locks the reviewed draft. Ali gets the approved PDF. Nothing goes to a client.`},confirm:{type:"plain_text",text:"Approve"},deny:{type:"plain_text",text:"Go back"}}}}))];
+          await slack("chat.postMessage",{channel:opened.channel.id,text:i===0?batch.head:`${batch.monthName}, continued`,blocks});
+        }
       }});
       await workflow?.reminders(post);
       await scheduler?.tick({post,dm:async(user,text)=>{
