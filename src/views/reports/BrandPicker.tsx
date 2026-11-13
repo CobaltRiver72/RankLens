@@ -55,13 +55,13 @@ export async function chooseBrand(clientId: string, v: string): Promise<string |
  * The brand of the open client, as a compact select in the top bar beside the month (Reports → Monthly, Since we started, Year in review).
  * It sets this client's brand. "Manage in Settings →" opens Reports → Settings, where agencies are added and edited.
  */
-export function BrandSelect({ clientId, onChanged, onSettings }: { clientId: string | null; onChanged: () => void | Promise<void>; onSettings: () => void }) {
+export function BrandSelect({ clientId, onChanged, onSettings, mayChange }: { clientId: string | null; onChanged: () => void | Promise<void>; onSettings: () => void; mayChange?: () => boolean }) {
   const brand = useBrandChoice(clientId);
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState<string | null>(null);
   async function choose(v: string) {
     if (v === SETTINGS) return onSettings();
-    if (!clientId) return;
+    if (!clientId || (mayChange && !mayChange())) return;
     setBusy(true);
     setErr(null);
     try {

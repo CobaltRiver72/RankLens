@@ -10,7 +10,6 @@ import {downloadMonthlyPdf} from "@/lib/reports/client";
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { useLiveQuery } from "dexie-react-hooks";
 import { Check, FileText, Loader2, Lock, RefreshCw } from "lucide-react";
 import { db } from "@/lib/db";
 import { flushSync } from "@/lib/vault";
@@ -70,11 +69,15 @@ const TABS: readonly TabItem<ReportView>[] = [
 /** The Reports screen: the monthly reports, and the baseline-against-now report. */
 export function Reports() {
   const [view, setView] = useScreenTab<ReportView>("monthly", TABS.map((x) => x.id));
+  const dirty = React.useRef(false);
+  const onDirtyChange = React.useCallback((value: boolean) => { dirty.current = value; }, []);
+  const changeView = (next: ReportView) => {
+    if (next !== view && (!dirty.current || window.confirm("This report has edits you haven't saved. Leave without saving?"))) setView(next);
+  };
   return (
     <ScrollView>
-      <PackageWarning client={useAppState().projectId}/>
-      <PageHeader title="Reports" subtitle="Read a client's report, approve it, and send it yourself. RankLens never sends one." />
-      <Tabs label="Kind of report" tabs={TABS} value={view} onChange={setView} />
+      <PageHeader title="Reports" subtitle="Review and edit client reports, then approve them. You choose when to share." />
+      <Tabs label="Kind of report" tabs={TABS} value={view} onChange={changeView} />
       {view === "since" || view === "year" ? (
         <SinceReports key={view} kind={view} onSettings={() => setView("settings")} />
       ) : view === "portfolio" ? (
@@ -82,14 +85,13 @@ export function Reports() {
       ) : view === "settings" ? (
         <ReportSettings />
       ) : (
-        <MonthlyReports onSettings={() => setView("settings")} />
+        <MonthlyReports onSettings={() => setView("settings")} onDirtyChange={onDirtyChange} />
       )}
     </ScrollView>
   );
 }
 
-function MonthlyReports({ onSettings }: { onSettings: () => void }) {
-  const projects = useLiveQuery(() => db.project.toArray(), []);
+function MonthlyReports({ onSettings, onDirtyChange }: { onSettings: () => void; onDirtyChange: (value: boolean) => void }) {
   // The month still running comes first as a preview ("so far"): it can be read and rebuilt, not approved; the finished one builds itself on the 4th.
   const current = React.useMemo(() => isoDay(Date.now()).slice(0, 7), []);
   const months = React.useMemo(() => [current, ...lastMonths(12)], [current]);
@@ -104,31 +106,40 @@ function MonthlyReports({ onSettings }: { onSettings: () => void }) {
   const [client, setClient] = React.useState<string | null>(null);
   const [error, setError] = React.useState<Failure | null>(null);
   const request = React.useRef(0);
+  const listRequest = React.useRef<AbortController | null>(null);
   // The open report has edits that are not saved: switching client or month would drop them, so it asks first.
   const dirty = React.useRef(false);
   const setDirty = React.useCallback((v: boolean) => {
     dirty.current = v;
-  }, []);
+    onDirtyChange(v);
+  }, [onDirtyChange]);
   const mayLeave = () => !dirty.current || window.confirm("This report has edits you haven't saved. Leave without saving?");
 
   const refresh = React.useCallback(async () => {
     const mine = ++request.current;
+    listRequest.current?.abort();
+    const controller = new AbortController();
+    listRequest.current = controller;
+    setError(null);
     try {
-      const r = await reportList(month);
+      const r = await reportList(month, controller.signal);
       if (mine === request.current) {
         setRows(r.reports);
         setExcluded(r.excluded ?? []);
         setAuto(r.auto);
+        setClient((selected) => [...r.reports, ...(r.excluded ?? [])].some((r) => r.client === selected) ? selected : null);
         setError(null);
       }
     } catch (e) {
-      if (mine === request.current) setError(fail(e, "load the reports"));
+      if (!controller.signal.aborted && mine === request.current) setError(fail(e, "load the reports"));
     }
   }, [month]);
   React.useEffect(() => {
     setRows(null);
-    setClient(null);
+    setExcluded([]);
+    setAuto(null);
     void refresh();
+    return () => { ++request.current; listRequest.current?.abort(); };
   }, [refresh]);
   // A report can be built elsewhere (the automatic pass, Claude, another tab): the list and its counts are read again when this tab is shown.
   React.useEffect(() => {
@@ -143,10 +154,10 @@ function MonthlyReports({ onSettings }: { onSettings: () => void }) {
   return (
     <div className="space-y-3">
       <Toolbar
-        className="items-end"
+        className="[&>div]:items-start"
         left={
           <>
-            <Field label="Month">
+            <Field label="Month" className="w-52 max-w-full">
               <Select value={month} onChange={(e) => mayLeave() && setMonth(e.target.value)}>
                 {months.map((m) => (
                   <option key={m} value={m}>
@@ -156,19 +167,19 @@ function MonthlyReports({ onSettings }: { onSettings: () => void }) {
                 ))}
               </Select>
             </Field>
-            <BrandSelect clientId={client} onChanged={() => setBrandVersion((v) => v + 1)} onSettings={() => mayLeave() && onSettings()} />
+            <BrandSelect clientId={client} mayChange={mayLeave} onChanged={() => setBrandVersion((v) => v + 1)} onSettings={() => mayLeave() && onSettings()} />
           </>
         }
       />
-      <p className="text-xs text-muted-foreground">Reports build themselves as drafts on the 4th of each month. You review one, edit what you like, and approve it.</p>
-      <ErrorNote error={error} />
-      {!projects || !rows ? (
+      <p className="text-xs text-muted-foreground">Monthly drafts are created on the 4th. Select a client below to review their report.</p>
+      <ErrorNote error={error} onRetry={() => void refresh()} />
+      {!rows ? (
         error ? null : <Reading />
       ) : rows.length === 0 && excluded.length === 0 ? (
         <EmptyState icon={FileText} title="No clients yet" description="Add a client project first." />
       ) : (
-        <div className="grid items-start gap-3 xl:grid-cols-[20rem_1fr]">
-          <div className="min-w-0 space-y-2">
+        <div className="grid items-start gap-4 xl:grid-cols-[20rem_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-2 xl:sticky xl:top-0">
             <p className="text-xs text-muted-foreground">
               {monthLabel(month)}: {drafts} ready for review{missing ? `, ${missing} not built yet` : ""}.{auto?.last ? ` The last automatic pass built ${auto.last.built}${auto.last.failed ? ` and could not build ${auto.last.failed}` : ""}.` : ""}
             </p>
@@ -182,7 +193,10 @@ function MonthlyReports({ onSettings }: { onSettings: () => void }) {
           </div>
           <div className="min-w-0 space-y-3">
             {open ? (
-              <ReportPanel key={`${open.client}|${month}`} row={open} month={month} preparedBy={preparedBy} brandVersion={brandVersion} onChanged={refresh} onDirty={setDirty} />
+              <React.Fragment key={`${open.client}|${month}`}>
+                <PackageWarning client={open.client} month={month} compact />
+                <ReportPanel row={open} month={month} preparedBy={preparedBy} brandVersion={brandVersion} onChanged={refresh} onDirty={setDirty} />
+              </React.Fragment>
             ) : (
               <EmptyState compact icon={FileText} title="Pick a client" description={`Open a client to read their ${monthLabel(month)} report.`} />
             )}
@@ -201,32 +215,35 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
   const buildPoll=React.useRef<AbortController|null>(null);
   React.useEffect(()=>()=>buildPoll.current?.abort(),[]);
   const [error, setError] = React.useState<Failure | null>(null);
+  const [loadAttempt, setLoadAttempt] = React.useState(0);
   // Edits still in the editor (headline or a work line): Approve would lock the page without them, so it waits until they are saved or undone.
   const [unsaved, setUnsaved] = React.useState(false);
   const frame = React.useRef<HTMLIFrameElement>(null);
   const [full, setFull] = React.useState(false);
   const [earlier, setEarlier] = React.useState<{ id: number; html: string } | null>(null);
   React.useEffect(() => {
-    let live = true;
-    reportOne(row.client, month).then(
+    const controller = new AbortController();
+    setRep(undefined);
+    setError(null);
+    reportOne(row.client, month, controller.signal).then(
       (r) => {
-        if (!live) return;
+        if (controller.signal.aborted) return;
         setRep(r.report);
         // The list was read before this report was built or approved elsewhere: read it again, so its chip and the counts agree with the panel.
         if ((r.report?.status ?? "none") !== row.status) void onChanged();
       },
-      (e) => live && setError(fail(e, "open this report")),
+      (e) => !controller.signal.aborted && setError(fail(e, "open this report")),
     );
     return () => {
-      live = false;
+      controller.abort();
     };
-  }, [row.client, month, brandVersion]);
+  }, [row.client, month, brandVersion, loadAttempt]);
   // Unsaved lines are asked about before the screen, the client or the month changes (the sidebar goes through the nav guard).
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     onDirty(unsaved);
     return () => onDirty(false);
   }, [unsaved, onDirty]);
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     if (!unsaved) return;
     return registerNavGuard(() => window.confirm("This report has edits you haven't saved. Leave without saving?"));
   }, [unsaved, registerNavGuard]);
@@ -251,7 +268,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
       setRep(result.report);setBuildMessage('Draft updated.');await onChanged();
     }).catch(e=>{if(!controller.signal.aborted){setBuildMessage(null);setError(fail(e,'check the report update'));}}).finally(()=>{if(!controller.signal.aborted)setBusy(null);});
   };
-  if (rep === undefined) return error ? <ErrorNote error={error} /> : <Reading />;
+  if (rep === undefined) return <Card className="space-y-3 p-4"><h2 className="text-base font-semibold">{row.name} · {monthLabel(month)}</h2>{error ? <ErrorNote error={error} onRetry={() => setLoadAttempt((v) => v + 1)} /> : <Reading label={`Opening ${row.name}’s report…`} />}</Card>;
   if (rep === null && row.eligibility?.included === false) return <Card className="p-4 text-sm">Excluded from SEO reporting: {row.eligibility.reason}. No stored report for this month.</Card>;
   if (rep === null)
     return (
@@ -372,7 +389,7 @@ function Editor({ rep, locked, onUnsaved, onSaved, onRebuild }: { rep: StoredRep
   const problems = lines.map((l) => (l.trim() ? lineProblem(l) : null));
   const dirty = JSON.stringify(lines) !== JSON.stringify(report.headline);
   const workDirty = workLinesDirty(report, workEdits);
-  React.useEffect(() => onUnsaved(dirty || workDirty), [dirty, workDirty, onUnsaved]);
+  React.useLayoutEffect(() => onUnsaved(dirty || workDirty), [dirty, workDirty, onUnsaved]);
   const workLines = report.workGroups.flatMap((g) => g.items.map((i) => ({ ...i, group: g.label })));
   // The work lines that now read differently from what the report shows.
   const changedWork = workLines.filter((w) => workEdits[w.id] !== undefined && workEdits[w.id] !== w.line);

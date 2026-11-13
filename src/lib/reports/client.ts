@@ -52,8 +52,10 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
   return out;
 }
 const q = encodeURIComponent;
-export const reportList = (month: string) => call<{ reports: ReportListRow[]; excluded: ReportListRow[]; auto: { lastRunAt: number | null; last: { built: number; failed: number } | null; lastError: string | null } }>("GET", `?month=${q(month)}`);
-export const reportOne = (client: string, month: string) => call<{ report: StoredReport | null }>("GET", `/one?client=${q(client)}&month=${q(month)}`);
+// Bound reads, including the response body, so an unavailable server cannot leave the screen loading forever.
+const readSignal = (signal?: AbortSignal) => AbortSignal.any([AbortSignal.timeout(45_000), ...(signal ? [signal] : [])]);
+export const reportList = (month: string, signal?: AbortSignal) => call<{ reports: ReportListRow[]; excluded: ReportListRow[]; auto: { lastRunAt: number | null; last: { built: number; failed: number } | null; lastError: string | null } }>("GET", `?month=${q(month)}`, undefined, readSignal(signal));
+export const reportOne = (client: string, month: string, signal?: AbortSignal) => call<{ report: StoredReport | null }>("GET", `/one?client=${q(client)}&month=${q(month)}`, undefined, readSignal(signal));
 export const reportBuild = (client: string, month: string, preparedBy?: string) => call<{ report: StoredReport }>("POST", `/build?client=${q(client)}&month=${q(month)}`, { preparedBy });
 export interface ReportBuildJob { id:string|null;client:string;month:string;state:'idle'|'running'|'complete'|'failed'|'interrupted';startedAt?:number;finishedAt?:number|null;error?:{code:string;message:string};message?:string }
 export async function reportBuildBackground(client:string,month:string,preparedBy?:string,options:{signal?:AbortSignal;onProgress?:(job:ReportBuildJob)=>void;pollMs?:number;maxWaitMs?:number}={}):Promise<{report:StoredReport;job:ReportBuildJob}|{pending:true;job:ReportBuildJob}> {
