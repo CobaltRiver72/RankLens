@@ -577,24 +577,29 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         const label = `${c.name}, ${monthName(month)}`;
         const owner = store.ownerName();
         const reply = (exactReply, extra = {}) => ({ text: JSON.stringify({ sent: false, exactReply, instruction: "Post exactReply as your answer, in your own words only if you must shorten it.", ...extra }), isError: false, wrote: !!extra.requestId, exactReply, ...(extra.requestId ? { requestId: extra.requestId } : {}) });
-        const logIt = (summary) => addRequestFor(ctx, { summary, client: c }).request.id;
+        // The same ask (approve / build this client's month) is logged once: a second ask points at the open request instead of adding #7, #8…
+        const logIt = (summary) => {
+          const open = store.listRequests({ status: ["new", "accepted"], limit: 500 }).requests.find((r) => r.summary === summary && (r.client?.id ?? null) === c.id);
+          return open ? open.id : addRequestFor(ctx, { summary, client: c }).request.id;
+        };
         const noReport = () => {
           const id = logIt(`Build the ${monthName(month)} report for ${c.name}: the team asked for its PDF and none is built yet.`);
           return reply(`There is no ${monthName(month)} report for ${c.name} yet, so there is no PDF to send. I've logged a request for ${owner} to build it (#${id}).`, { requestId: id });
         };
+        // A draft is held back from the team in ONE short line (2026-11-13: the whole readiness list was pasted into Slack). The owner, who
+        // approves, gets the DRAFT PDF itself (below).
         const draftHeld = (row) => {
-          const readiness=row?.report?.readiness??row?.readiness;
-          const blockers=(readiness?.exceptions??[]).map(e=>`${e.message} ${e.action??''}`);
-          const detail=blockers.length?` Readiness: ${blockers.join(' ')}`:' Readiness: owner approval is still required.';
+          const readiness = row?.report?.readiness ?? row?.readiness;
+          const n = (readiness?.exceptions ?? []).length;
           const id = logIt(`Approve the ${monthName(month)} report for ${c.name}: the team asked for its PDF but it is still a draft.`);
-          return reply(`The ${monthName(month)} report for ${c.name} is still a draft, waiting for ${owner}'s approval, so I can't send the PDF yet.${detail} I've logged a request for ${owner} to approve it (#${id}).`, { requestId: id, status:"draft", approvedVersions:row?.approvedVersions??[] });
-
+          return reply(`The ${monthName(month)} report for ${c.name} isn't approved yet${n ? ` (${n} thing${n === 1 ? "" : "s"} for ${owner} to review)` : ""}, so I can't send it. I've asked ${owner} to approve it (#${id}).`, { requestId: id, status: "draft", approvedVersions: row?.approvedVersions ?? [] });
         };
+        const ownerGetsDraft = !!ctx?.isOwner;
         if (!reportPdf || !ctx?.uploadFile) return { text: JSON.stringify({ error: "Sending a PDF is not available here." }), isError: true, wrote: false };
         // Cheap look first: no report, or a draft the setting holds back, needs no PDF at all.
         const row = await readReport(c.id, month);
         if (!row) return noReport();
-        if (row.status !== "approved") return draftHeld(row);
+        if (row.status !== "approved" && !ownerGetsDraft) return draftHeld(row);
 
         let made;
         try {
@@ -605,10 +610,10 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
           return reply(e?.status === 429 ? "The PDF maker is busy, try again in a minute." : "I couldn't make the PDF just now. Please try again in a minute; if it keeps happening, tag " + owner + ".");
         }
         const approved = made.stored?.status === "approved";
-        if (!approved) return draftHeld(made.stored);
+        if (!approved && !ownerGetsDraft) return draftHeld(made.stored);
 
         const base = reportFileName({ kind: "monthly", client: made.stored?.report?.client?.name || c.name, month });
-        const filename = `${base}.pdf`;
+        const filename = `${approved ? "" : "DRAFT-"}${base}.pdf`;
         const comment = approved ? `${label} report (approved).` : `${label} report (DRAFT).\nThis is a DRAFT, not approved by ${owner} yet. Don't send it to the client.`;
         try {
           await ctx.uploadFile({ filename, bytes: made.bytes, title: filename, comment });
