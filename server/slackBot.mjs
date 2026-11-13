@@ -82,6 +82,7 @@ const RESUME_WITHIN_MS = 15 * 60_000;
 const TIMESTAMP_WINDOW_S = 300;
 const MAX_STEPS = 6;
 const MAX_IN_FLIGHT = 5;
+const DOCUMENT_TOOLS = new Set(["report_pdf", "refresh_report", "client_document"]);
 const SLACK_CHUNK = 3500;
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
 
@@ -217,7 +218,7 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
  * @param {typeof fetch} [o.fetchImpl]
  * @param {(res, code, body) => unknown} o.sendJson
  */
-export function createSlackBot({ store, spend, tools, env = process.env, fetchImpl = globalThis.fetch, sendJson, now = Date.now, log = console, publicUrl = "", workflow = null, scheduler = null, cycle = null, holdAfterMs = HOLD_AFTER_MS, answerTimeoutMs = 90_000, networkTimeoutMs = 60_000 }) {
+export function createSlackBot({ store, spend, tools, env = process.env, fetchImpl = globalThis.fetch, sendJson, now = Date.now, log = console, publicUrl = "", workflow = null, scheduler = null, cycle = null, holdAfterMs = HOLD_AFTER_MS, answerTimeoutMs = 90_000, documentAnswerTimeoutMs = 300_000, networkTimeoutMs = 60_000 }) {
   const state = { lastEventAt: null, lastReplyAt: null, lastError: null, handled: 0, botUserId: null };
   const inFlight = new Set();
   let activeAnswers=0;
@@ -413,6 +414,8 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
           } catch {
             /* a malformed call is answered with the tool's own "missing" error */
           }
+          // Queueing, rendering and uploading a document share one longer, still bounded answer budget.
+          if(DOCUMENT_TOOLS.has(c.function?.name) && has(c.function.name))answerScope.getStore()?.extendForDocument();
           const out = await guarded(()=>tools.run(c.function?.name, args, ctx));
           if (out.requestId && !logged.includes(out.requestId)) logged.push(out.requestId);
           if (out.exactReply && !exact.includes(out.exactReply)) exact.push(out.exactReply);
@@ -432,7 +435,10 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     const total=deadline(answerTimeoutMs);
     const workBudget=deadline(answerTimeoutMs-Math.min(5000,answerTimeoutMs/5),total.signal);
     const e=payload.event;
-    const scope={signal:workBudget.signal,canReply:e.type==='app_mention'||e.channel_type==='im'||store.inThread(e.channel,e.thread_ts||e.ts)};
+    const scope={signal:workBudget.signal,extendForDocument:()=>{
+      total.extendTo(documentAnswerTimeoutMs);
+      workBudget.extendTo(documentAnswerTimeoutMs-Math.min(5000,documentAnswerTimeoutMs/5));
+    },canReply:e.type==='app_mention'||e.channel_type==='im'||store.inThread(e.channel,e.thread_ts||e.ts)};
     try {
       return await answerScope.run(scope,()=>guarded(()=>admitted?processEventOnce(payload):scope.canReply?post(e.channel,e.thread_ts||e.ts,POLITE_BUSY):undefined));
     } catch(error) {

@@ -63,5 +63,33 @@
     "gate": "PM measures /healthz loopLagMs under representative ranking/report load after deploying fixes 1-5. Add workers only if pauses remain.",
     "limitation": "Timers cannot preempt synchronous database work. The local health smoke test passed, but is not a production load measurement."
   },
-  "deliveryLimit": "If Slack is unavailable, timeout delivery can fail; the answer slot is still released. Existing tool work may finish, while later model and Slack stages are blocked after expiry."
+  "deliveryLimit": "If Slack is unavailable, timeout delivery can fail; the answer slot is still released. Existing tool work may finish, while later model and Slack stages are blocked after expiry.",
+  "reviewFollowups": {
+    "cache": {
+      "branch": "codex/perf-06-cache-headroom",
+      "perTableBudgetBytes": 4194304,
+      "totalBudgetBytes": 16777216,
+      "oversizeLog": "Once per table per vault version, with full JSON byte size and estimated string memory; never includes row contents.",
+      "fixture": {
+        "projectJsonBytes": 480022,
+        "trackedKeywordJsonBytes": 1200022,
+        "cacheableBefore": false,
+        "cacheableAfter": true
+      },
+      "test": "test/vault_table_cache_budget_check.mjs"
+    },
+    "documentDeadline": {
+      "branch": "codex/perf-07-document-deadline",
+      "tools": [
+        "report_pdf",
+        "refresh_report",
+        "client_document"
+      ],
+      "normalAnswerBudgetMs": 90000,
+      "documentAnswerBudgetMs": 300000,
+      "policy": "Extend the original answer deadline once a registered document tool is selected. Queue, render, upload and final answer share the longer total budget; repeated calls do not restart it. Network stages remain bounded, as do five answer slots.",
+      "test": "test/slack_document_deadline_check.mjs",
+      "fixture": "Each document tool queued behind another serialPdf job, then rendered and uploaded in about 364 ms under a 700 ms test budget. An ordinary read expired at 146 ms under its 180 ms budget. Stalled documents expire and release admission."
+    }
+  }
 }

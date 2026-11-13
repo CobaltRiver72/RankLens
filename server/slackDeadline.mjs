@@ -13,7 +13,15 @@ export function beforeAbort(signal, fn) {
 export function deadline(ms, parent=null) {
   const controller=new AbortController();
   const error=Object.assign(new Error('Slack answer deadline exceeded'),{name:'TimeoutError'});
-  const timer=setTimeout(()=>controller.abort(error),ms);
+  const started=performance.now();
+  let budget=ms, timer=setTimeout(()=>controller.abort(error),ms);
+  // Extend the original end time, never restart the clock or revive an aborted signal.
+  const extendTo=totalMs=>{
+    if(controller.signal.aborted || parent?.aborted || totalMs<=budget)return;
+    budget=totalMs;
+    clearTimeout(timer);
+    timer=setTimeout(()=>controller.abort(error),Math.max(0,started+budget-performance.now()));
+  };
   const signal=parent?AbortSignal.any([parent,controller.signal]):controller.signal;
-  return {signal,close(){clearTimeout(timer);controller.abort(error);}};
+  return {signal,extendTo,close(){clearTimeout(timer);controller.abort(error);}};
 }
