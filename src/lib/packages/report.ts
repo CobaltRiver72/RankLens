@@ -1,13 +1,16 @@
 import type {ClientReport} from '../report/monthly.ts';
 import {SECTION_IDS} from '../report/custom.ts';
-import {packageAllows,packageAllowsWebsite,type ClientPackage} from './model.ts';
+import {packageAllows,packageAllowsWebsite,isWebsiteKind,type ClientPackage} from './model.ts';
+import {withoutAi} from '../report/aiOff.ts';
 
 /** Identify website work only in the next plan, never in historical results. */
 export const websiteWorkText = (s:string):boolean => /\b(?:website|web\s*site|webpages?|web pages?|service pages?|location pages?|landing pages?|home pages?|page (?:fixes|improvements|optimizations?|updates)|headings?|blogs?|articles?|on[- ]page|technical seo|schema|sitemap|canonical|indexing|redirects?|site speed|page titles?|title tags?|meta descriptions?|website copy)\b/i.test(s);
 /** Remove only sentences describing website work, retaining other saved words. */
 export const mapsOnlyNextText = (s:string):string => s.split(/(?<=[.!?])\s+|\n+/).filter(part=>!websiteWorkText(part)&&/\b(?:listing|business profile|google profile|maps?|local area report|profile backlinks?)\b/i.test(part)).join(' ').trim();
 /** Current contract controls presentation; saved owner plans and completed facts remain intact. */
-export function packageReport(r:ClientReport):ClientReport {
+export function packageReport(input:ClientReport):ClientReport {
+ // The AI rule holds for the month's own package from the day it is assigned, even before its start date (Kalraj, 2026-11-13). Every other rule below waits for the start date.
+ const r=withoutAi(input);
  const p=r.clientPackage,n=r.nextClientPackage??p;
  if(p?.state!=='set'&&n?.state!=='set')return r;
  const terms=p?.state==='set'?p.effective:null;
@@ -35,10 +38,15 @@ export function packageReport(r:ClientReport):ClientReport {
   // Keep only lines clearly about the profile, Maps or profile backlinks.
   return !!kind||/\b(?:google (?:business )?(?:profile|listing|maps)|business profile|maps|map results|backlinks? to (?:the |your )?(?:google )?(?:business )?profile)\b/i.test(w.title);
  };
+ // Google Maps only: the lines of finished website work leave "Progress We Made For You" too, from the package's start date on (this month's own package, never the next month's).
+ const mapsOnlyNow=p?.state==='set'&&!packageAllowsWebsite(p);
+ const doneWebsite=(w:{kind?:string;line:string})=>w.kind?isWebsiteKind(w.kind):websiteWorkText(w.line);
+ const workGroups=mapsOnlyNow?r.workGroups.map(g=>({...g,items:g.items.filter(w=>!doneWebsite(w))})).filter(g=>g.items.length):r.workGroups;
+ if(mapsOnlyNow&&custom.extraWork)custom.extraWork=custom.extraWork.filter(x=>!websiteWorkText(x.text));
  const nextItems=r.next.items.filter(filter);
  // A qualitative monthly obligation is a proposal, not a saved or completed task.
  if(mapsOnly&&n?.effective?.monthlyGbpOptimization===true&&!nextItems.length&&!custom.priorities?.length){
   custom.priorities=[{text:'Proposed: Review and optimize your Google Business Profile.',date:`In ${r.next.monthLabel}`}];
  }
- return {...r,hidden:[...new Set([...(r.hidden??[]),...hidden])],custom,next:{...r.next,items:nextItems,backlog:r.next.backlog?.filter(filter),groups:r.next.groups?.map(g=>({...g,items:g.items.filter(filter)})).filter(g=>g.items.length)}};
+ return {...r,workGroups,hidden:[...new Set([...(r.hidden??[]),...hidden])],custom,next:{...r.next,items:nextItems,backlog:r.next.backlog?.filter(filter),groups:r.next.groups?.map(g=>({...g,items:g.items.filter(filter)})).filter(g=>g.items.length)}};
 }

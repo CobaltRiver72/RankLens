@@ -269,3 +269,37 @@ export const monthBefore = (month: string): string => {
   const [y, m] = month.split("-").map(Number);
   return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
 };
+
+function definitionWithout(definition: string, places: readonly SharePlace[]): string {
+  try {
+    const d = JSON.parse(definition) as { places?: string[]; supporting?: unknown[] };
+    if (Array.isArray(d.places)) d.places = d.places.filter((p) => !(places as readonly string[]).includes(p));
+    if (Array.isArray(d.supporting)) d.supporting = d.supporting.map((x, i) => ((places as readonly string[]).includes(SHARE_PLACES[i]) ? null : x));
+    return JSON.stringify(d);
+  } catch {
+    return `${definition}|without:${[...places].sort().join(",")}`;
+  }
+}
+/**
+ * The snapshot as if the given places had never been measured (a client whose report shows no AI data: "ai", "aiOverview"). Each market's share is the
+ * average of the places that are left, and the overall share is made from those, so the score is computed WITHOUT them, never just hidden. A market left with
+ * fewer than MIN_SHARE_PLACES places has no share, as everywhere else. Pure: the stored snapshot is not changed.
+ */
+export function withoutPlaces(s: ShareSnapshot | null | undefined, places: readonly SharePlace[]): ShareSnapshot | null {
+  if (!s || s.kind === "unavailable" || !places.length) return s ?? null;
+  const out = new Set<string>(places);
+  const markets: ShareMarket[] = s.markets.map((m) => {
+    const cells = { ...m.cells } as Record<Place, ShareCell>;
+    for (const p of places) if (cells[p]) cells[p] = { ...cells[p], measured: false, state: "off", value: null, label: "not measured", leader: null, youLead: false };
+    const { share, measured } = marketShareOf(cells);
+    return {
+      ...m,
+      cells,
+      share,
+      measured,
+      notMeasured: [...new Set([...m.notMeasured, ...places])] as Place[],
+      ...(m.definition ? { definition: definitionWithout(m.definition, places) } : {}),
+    };
+  });
+  return { ...s, overall: overallShare(markets), markets, notMeasured: s.notMeasured.filter((n) => !out.has(n.place)) };
+}

@@ -11,6 +11,7 @@ import { kindLabel } from "../work/types.ts";
 import { startMonthOf } from "../work/months.ts";
 import { clientKindLabel } from "./brand/plain.ts";
 import { pageLabel, safeLine } from "./evidence.ts";
+import { isPlanningLine, progressLine } from "./progressLines.ts";
 
 export interface GroupWork {
   id: string;
@@ -26,6 +27,8 @@ export interface GroupWork {
   observed?: string;
   clientLine?: string;
   doneBy?: string;
+  targetService?: string;
+  deliveredCount?: number;
   proof?: { source: string; at: string; before?: string; after?: string };
 }
 
@@ -85,7 +88,16 @@ export function defaultLine(w: GroupWork): string {
   return `${clientKindLabel(w.kind, kindLabel(w.kind))}${where}.`.replace(/\.\.$/, ".");
 }
 
+/** The line for finished work: the item's own client line, else the Fix 10 line for its kind (src/lib/report/progressLines.ts), else the kind's plain label. */
+export function doneLine(w: GroupWork, posts = 1): string {
+  const own = w.clientLine && !isPlanningLine(w.clientLine) ? w.clientLine : undefined;
+  const made = progressLine(w, posts);
+  return safeLine(own || made || w.clientLine || defaultLine(w), made || defaultLine(w));
+}
+
 export function buildWorkGroups(done: readonly GroupWork[]): WorkGroup[] {
+  const postsIn = new Map<string, number>();
+  for (const w of done) if (w.kind === "gmb-post") { const m = (w.doneOn || w.doneMonth || "").slice(0, 7); postsIn.set(m, (postsIn.get(m) ?? 0) + 1); }
   const order = [...WORK_GROUPS.map((g) => ({ key: g.key, label: g.label, side: g.side as WorkSide | "other" })), OTHER];
   return order
     .map((g) => ({
@@ -97,7 +109,7 @@ export function buildWorkGroups(done: readonly GroupWork[]): WorkGroup[] {
           // A redirect or a placed link keeps page addresses in its proof: the client line already says it in words, so the addresses are left off the page.
           const wordsOnly = w.proof?.source === "redirect" || w.proof?.source === "placement";
           const ba = !wordsOnly && (w.proof?.before || w.proof?.after) ? `${w.proof?.before ? `${w.proof.before} → ` : ""}${w.proof?.after ?? ""}` : "";
-          return { id: w.id, kind: w.kind, line: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), doneOn: (w.doneOn || w.doneMonth) as string, ...(startMonthOf(w) ? { startedMonth: startMonthOf(w) } : {}), ...(w.reportMonth ? { reportMonth: w.reportMonth } : {}), ...(ba ? { beforeAfter: ba } : {}), proven: w.doneBy === "evidence", ...(w.proof?{proof:w.proof}:{}) };
+          return { id: w.id, kind: w.kind, line: doneLine(w, postsIn.get((w.doneOn || w.doneMonth || "").slice(0, 7)) ?? 1), doneOn: (w.doneOn || w.doneMonth) as string, ...(startMonthOf(w) ? { startedMonth: startMonthOf(w) } : {}), ...(w.reportMonth ? { reportMonth: w.reportMonth } : {}), ...(ba ? { beforeAfter: ba } : {}), proven: w.doneBy === "evidence", ...(w.proof?{proof:w.proof}:{}) };
         }),
     }))
     .filter((g) => g.items.length);

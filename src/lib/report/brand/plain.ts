@@ -153,6 +153,9 @@ const CLIENT_KIND: Record<string, string> = {
   "monthly-report": "Monthly report",
   "client-call": "Check-in call",
   audit: "Review of the site",
+  "ai-sources": "AI sources review",
+  "ai-compare": "AI comparison with nearby competitors",
+  "map-report": "Local area map report",
 };
 export const clientKindLabel = (kind: string, fallback: string): string => CLIENT_KIND[kind] ?? plainText(fallback);
 

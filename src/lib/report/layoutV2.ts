@@ -21,7 +21,8 @@ import { ORBITRON_TTF } from "./brand/assets.ts";
 import { esc } from "./brand/parts.ts";
 import { clientReason, plainText, pageName } from "./brand/plain.ts";
 import { withId, layOut, type IdSection } from "./custom.ts";
-import { reportCopy, priorityDescriptionEdits, clientWorkVolumeHtml, clientPresentationHtml } from "./content.ts";
+import { reportCopy, priorityDescriptionEdits, clientWorkVolumeHtml, clientPresentationHtml, stripAiHtml } from "./content.ts";
+import { hasAiTrace } from "./aiOff.ts";
 import { serviceQueryTable } from "./serviceQueryTable.ts";
 import { priorityGroupCards } from "./priorityGroups.ts";
 import { resolveEditorial, noteHtml, glossaryEntries } from "./editorial.ts";
@@ -39,7 +40,8 @@ export const V2_ORDER = [...V2_PART1,"marketShare","rankings","mapGrid","pr","gb
 /** The one line a client reads about tracking setup, in the client's starting month only. */
 export const TRACKING_LINE = "Saved your starting point and started checking where you show up on Google and the map.";
 const E = (s: unknown) => {
-  const names = ["Google Search Console","Google Analytics","RankLens"];
+  // Kept word for word: the three tool names, and the owner-approved "Progress We Made For You" sentence that says "redirects" (src/lib/report/progressLines.ts).
+  const names = ["Google Search Console","Google Analytics","RankLens","Fixed broken pages and redirects so visitors and Google reach the right page."];
   let text=String(s??"").replace(/\bGoogle AI Overviews?\b/g,"Google AI box");
   names.forEach((name,i)=>{text=text.split(name).join(`REPORTTOOL${i}TOKEN`)});
   text=plainText(text);
@@ -124,8 +126,8 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   const statChoices: Record<string,string> = {
     clicks:tile("People who clicked from Google",num(s?.totals.clicks),s?change(s.vsPrevious?.clicks):"Search data is not connected.","clicks"),
     leads:tile("Leads from Google visits",num(a?.leads?.now),a?.leads?change(a.leads.changePct):"Lead tracking is not available.","leads"),
-    visibility:tile("Search visibility",m?`${num(m.overall.share)}<small> /100</small>`:"Not available yet",m?(m.overall.was==null?"Starting point. Blends your Google, map and AI results.":change(m.overall.share-m.overall.was,false," points")):"No visibility reading this month.","visibility"),
-    ai:tile("AI answers that named you",ai?`${num(ai.hits)}<small> of ${num(ai.of)}</small>`:"Not available yet",ai?ai.before==null?noEarlier:change(ai.hits-ai.before,false," answers"):"No AI answers saved this month.","ai"),
+    visibility:tile("Search visibility",m&&!m.scorePending?`${num(m.overall.share)}<small> /100</small>`:"Not available yet",m&&!m.scorePending?(m.overall.was==null?`Starting point. Blends your Google, ${r.aiOff?"and map":"map and AI"} results.`.replace("Google, and map","Google and map"):change(m.overall.share-m.overall.was,false," points")):"No visibility reading this month.","visibility"),
+    ai:r.aiOff?"":tile("AI answers that named you",ai?`${num(ai.hits)}<small> of ${num(ai.of)}</small>`:"Not available yet",ai?ai.before==null?noEarlier:change(ai.hits-ai.before,false," answers"):"No AI answers saved this month.","ai"),
     page1:tile("Searches on page 1",page1.value,page1.detail,"page1"),
     impressions:tile("Times shown in Google",num(s?.totals.impressions),s?change(s.vsPrevious?.impressions):"Search data is not connected.","impressions"),
     links:tile("New links confirmed live",num(r.links?.items.filter(l=>l.status==="verified").length??0),"From saved link checks.","links"),
@@ -157,7 +159,7 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   const serviceResults=(setup?.services??[]).map(service=>({service,...corePositions(service,r)})).sort((a,b)=>b.win-a.win);
   add("baselineSetup","Your services","Your core services",serviceResults.length?table(["Service","Google","Google map"],serviceResults.map(v=>row([E(v.service.name),E(v.google.text),E(v.map.text)])).join("")):empty("No service results are saved for your shop this month."));
   const currentWins=cards.wins.length?[]:winningNow(r),wins=cards.wins.length?cards.wins:currentWins;
-  add("wins","Wins",currentWins.length?"Where you are winning":"What got better",wins.length?`<div class="cards">${wins.map((w,i)=>`<div class="win" data-report-key="win.${i}"><div class="big">${E(w.number)}</div><b>${E(w.title)}</b><p>${E(w.sentence)}</p></div>`).join("")}</div>`:empty("No leading positions or AI mentions are saved for your shop yet."),"keep-source");
+  add("wins","Wins",currentWins.length?"Where you are winning":"What got better",wins.length?`<div class="cards">${wins.map((w,i)=>`<div class="win" data-report-key="win.${i}"><div class="big">${E(w.number)}</div><b>${E(w.title)}</b><p>${E(w.sentence)}</p></div>`).join("")}</div>`:empty(r.aiOff?"No leading positions are saved for your shop yet.":"No leading positions or AI mentions are saved for your shop yet."),"keep-source");
   const leadDrop=leadDropAction(a);
   const drops=leadDrop&&!cards.drops.some(d=>/\bleads?\b/i.test(d.title))?[...cards.drops,leadDrop]:cards.drops;
   const honest=groupedHonest(r,drops);
@@ -170,7 +172,7 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
     const leader=(service:typeof services[number])=>{const lead=service.rows.find(x=>x.place==='organic')?.leader;return lead?.you?'':competingShop(lead?.name)??'';};
     const hasLeader=services.some(leader);
     const value=(service:typeof services[number],place:'organic'|'mapPack'|'ai')=>{const cell=service.rows.find(c=>c.place===place);if(!cell)return 'Not checked';if(place==='ai'){const n=/named in (\d+) of (\d+)/i.exec(cell.now);return n?Number(n[2])>=5?`${n[1]} of ${n[2]} answers`:'Few answers':'Not checked';}return cell.now.replace(/\s+\(outside.*\)/,'').replace(/^not /,'Not ');};
-    add("marketShare","Search results","Results by service and city",table(["Service","Google","Google map","AI answers",...(hasLeader?["Who leads on Google"]:[])],services.map(v=>row([E(v.title),E(value(v,'organic')),E(value(v,'mapPack')),E(value(v,'ai')),...(hasLeader?[`<span data-competitor-cell="true">${E(leader(v))}</span>`]:[])])).join('')));
+    add("marketShare","Search results","Results by service and city",table(["Service","Google","Google map",...(r.aiOff?[]:["AI answers"]),...(hasLeader?["Who leads on Google"]:[])],services.map(v=>row([E(v.title),E(value(v,'organic')),E(value(v,'mapPack')),...(r.aiOff?[]:[E(value(v,'ai'))]),...(hasLeader?[`<span data-competitor-cell="true">${E(leader(v))}</span>`]:[])])).join('')));
   }else add("marketShare","Search results","Results by service and city",empty("No service comparison is saved for your shop this month."));
   const ranks = r.rankings;
   const curatedRankTable=r.custom?.blocks?.some(b=>/^.+?: Google (?:\d+|not found); Maps /im.test(b.text));
@@ -344,18 +346,19 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   const note=noteHtml(editorial.note);
   const closing=`<footer class="end" data-report-scope="closing"><h2>${E(r.monthLabel)} in review</h2><p>Ask us about any part of this report.</p><!--sp:brand--><div class="f">&copy; ${brand.kind==="sp"?"Shop Positioner LLC":esc(brand.name)} ${E((r.builtOn??r.month).slice(0,4))}${r.preparedBy?` · prepared by ${esc(r.preparedBy)}`:""}${brand.website?` · ${esc(brand.website)}`:""}</div><!--/sp:brand--></footer>`;
   const coverBits=[r.client.domain,r.startedOn&&/^\d{4}-(0[1-9]|1[0-2])(?:-\d{2})?$/.test(r.startedOn)?`${day(r.startedOn)} is your starting month`:null].filter(Boolean).map(E).join(" · ");
-  let html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><!--sp:brand--><meta name="report-brand" content="${esc(brandKey(brand))}"><meta name="report-brand-name" content="${esc(brand.name)}"><!--/sp:brand--><title>${E(r.client.name)} · ${E(r.monthLabel)} SEO report</title><style id="sp-assets">@font-face{font-family:Orbitron;font-style:normal;font-weight:400 900;src:url(data:font/ttf;base64,${ORBITRON_TTF}) format('truetype')}${LAYOUT_V2_FONTS}</style><style>${LAYOUT_V2_CSS}${V2_EXTRA_CSS}</style></head><body><main class="page" data-report-layout="v2"><header class="cover" data-report-scope="cover"><div class="k">SEO progress report</div><h1>${E(r.client.name)}<br>${E(r.monthLabel)}<span>SEO Report</span></h1><div class="m">${coverBits}</div><div class="toc"><div><b>Part 1 · The one-minute read</b><br>At a glance · What we did · Next priorities · Visits and leads · What Google sent you · What went down · Wins · Core services</div><div><b>Part 2 · The details</b><br>Results by service · Google results · Map · Press and links · Google listing · AI · Words used</div></div></header>${note}${sections}<!--report:glossary-->${closing}</main></body></html>`;
+  let html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><!--sp:brand--><meta name="report-brand" content="${esc(brandKey(brand))}"><meta name="report-brand-name" content="${esc(brand.name)}"><!--/sp:brand--><title>${E(r.client.name)} · ${E(r.monthLabel)} SEO report</title><style id="sp-assets">@font-face{font-family:Orbitron;font-style:normal;font-weight:400 900;src:url(data:font/ttf;base64,${ORBITRON_TTF}) format('truetype')}${LAYOUT_V2_FONTS}</style><style>${LAYOUT_V2_CSS}${V2_EXTRA_CSS}</style></head><body><main class="page" data-report-layout="v2"><header class="cover" data-report-scope="cover"><div class="k">SEO progress report</div><h1>${E(r.client.name)}<br>${E(r.monthLabel)}<span>SEO Report</span></h1><div class="m">${coverBits}</div><div class="toc"><div><b>Part 1 · The one-minute read</b><br>At a glance · What we did · Next priorities · Visits and leads · What Google sent you · What went down · Wins · Core services</div><div><b>Part 2 · The details</b><br>Results by service · Google results · Map · Press and links · Google listing${r.aiOff?"":" · AI"} · Words used</div></div></header>${note}${sections}<!--report:glossary-->${closing}</main></body></html>`;
   // Generic edits apply before matching glossary terms. Fixed note/glossary have dedicated controls.
   const stablePriorities=!r.custom?.priorities&&!!(r.next.groups&&priorityGroupCards(r.next.groups,r.next.month));
   html=automaticCopy?html:reportCopy(html,stablePriorities?priorityDescriptionEdits(r.custom?.clientContent??r.custom?.content):r.custom?.clientContent??r.custom?.content,stablePriorities?priorityDescriptionEdits(r.custom?.draftContent):r.custom?.draftContent).html;
   const catalogHtml=html;
   html=clientResultText(html,r.setup?.services.map(s=>s.name));
-  const terms=glossaryEntries(html.replace(closing,""),editorial);
+  const terms=glossaryEntries(html.replace(closing,""),editorial,{ai:!r.aiOff});
   const glossary=`<section id="glossary"><div class="ey" data-report-scope="glossaryLabel">Words used</div><h2 data-report-scope="glossaryTitle">Words used in this report</h2><div class="gloss">${terms.map(t=>`<p data-report-scope="glossaryEntry.${encodeURIComponent(t.term.toLowerCase())}"><strong>${esc(t.term)}:</strong> ${esc(t.definition)}</p>`).join("")}</div></section>`;
   const glossaryEdits = (edits:Record<string,unknown> | undefined) => Object.fromEntries(Object.entries(edits??{}).filter(([key])=>/^glossary(?:Label|Title|Entry\.)/.test(key)&&!key.startsWith("glossaryEntry.cloud%20links")&&!key.startsWith("glossaryEntry.search%20visibility")));
   const finalGlossary=automaticCopy?glossary:reportCopy(glossary,glossaryEdits(r.custom?.clientContent??r.custom?.content) as never,glossaryEdits(r.custom?.draftContent) as never).html;
   const result=clientResultText(html.replace("<!--report:glossary-->",finalGlossary),r.setup?.services.map(s=>s.name)).replace(/—|&mdash;|&#8212;/g,",");
-  return internalCatalog ? catalogHtml.replace("<!--report:glossary-->",glossary) : clientPresentationHtml(workMonthHtml(dedupeWorkList(clientWorkVolumeHtml(result))),r.startedOn,r.month,gone.includes('search')?undefined:r.search?.period,leadDropAction(gone.includes('analytics')?null:r.analytics)?.whatWeDo,!gone.includes('marketShare')&&!!r.marketShare,!gone.includes('ai')&&!!r.ai,!gone.includes('analytics')&&r.analytics&&((r.analytics.leadEvents?.length??0)>0||r.analytics.leads!=null)?leadRateWords(r.analytics).detail:undefined,page1Words(r.rankings?.summary),r.publicationCampaigns?.some(c=>c.campaignMonth===r.month&&c.placements.length>0));
+  const finished=internalCatalog ? catalogHtml.replace("<!--report:glossary-->",glossary) : clientPresentationHtml(workMonthHtml(dedupeWorkList(clientWorkVolumeHtml(result))),r.startedOn,r.month,gone.includes('search')?undefined:r.search?.period,leadDropAction(gone.includes('analytics')?null:r.analytics)?.whatWeDo,!gone.includes('marketShare')&&!!r.marketShare&&!r.marketShare.scorePending,!gone.includes('ai')&&!!r.ai,!gone.includes('analytics')&&r.analytics&&((r.analytics.leadEvents?.length??0)>0||r.analytics.leads!=null)?leadRateWords(r.analytics).detail:undefined,page1Words(r.rankings?.summary),r.publicationCampaigns?.some(c=>c.campaignMonth===r.month&&c.placements.length>0),!!r.aiOff);
+  return r.aiOff&&!internalCatalog?stripAiHtml(finished,t=>hasAiTrace(r.client?.name?t.split(r.client.name).join(' '):t)):finished;
 }
 
 /** Internal editor catalog only: exposes original source-copy IDs; never serve as client HTML. */

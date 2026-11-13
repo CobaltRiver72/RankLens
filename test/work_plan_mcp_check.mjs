@@ -275,8 +275,8 @@ async function main() {
   assert.ok(one.report.search.totals.clicks > 0, "last month's Search Console numbers");
   assert.ok(one.report.search.vsPrevious, "against the month before");
   assert.equal(one.report.search.vsLastYear, null, "no data stored for a year ago: not invented");
-  assert.ok(one.report.workGroups.some((g) => g.items.some((w) => /Blog post/.test(w.line))), "the work in plain lines, grouped");
-  assert.ok(!JSON.stringify(one.report.workGroups).includes("aftercare"), "the internal title is not what the client reads");
+  assert.ok(one.report.workGroups.some((g) => g.items.some((w) => /blog post: Ceramic coating aftercare\./.test(w.line))), "the work in plain lines, grouped: the Fix 10 blog line, with the item's own title");
+  assert.ok(!JSON.stringify(one.report.workGroups).includes("Blog: ceramic"), "the Work Plan label is not what the client reads");
   assert.match(one.html, /^<!doctype html>/);
   assert.match(one.html, /prepared by Test Agency/);
   assert.match(one.html, /Plan Test Detailer/);

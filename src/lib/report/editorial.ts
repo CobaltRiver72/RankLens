@@ -17,6 +17,9 @@ We believe Google is working to fix this. Part of our job is to watch for it eve
 export interface GlossaryTerm { term: string; forms: string[]; definition: string; off?: boolean }
 const seed = (term: string, definition: string, forms: string[] = []): GlossaryTerm => ({term, definition, forms});
 export const VISIBILITY_DEFINITION = 'A score out of 100 for how well your shop shows up. It blends Google, the Google map and AI answers for the searches we track.';
+/** The same sentence for a client whose report shows no AI data. */
+export const VISIBILITY_DEFINITION_NO_AI = 'A score out of 100 for how well your shop shows up. It blends your Google and map results for the searches we track.';
+export const AI_GLOSSARY_TERMS = ["ai search", "google's ai box"];
 export const REPORT_GLOSSARY: readonly GlossaryTerm[] = [
   seed("Ranking", "where your shop shows up on Google's list. The top shop appears first.", ["rank", "ranks", "rankings", "position"]),
   seed("Average position", "Google's measured average across the search appearances it recorded. It varies by search, device, place and date."),
@@ -116,15 +119,18 @@ function firstForm(text: string, term: GlossaryTerm): number {
   }
   return first;
 }
-export function glossaryEntries(html: string, editorial: ReportEditorial): (GlossaryTerm & {source:"agency"|"draft"; first:number})[] {
+export function glossaryEntries(html: string, editorial: ReportEditorial, o: {ai?: boolean} = {}): (GlossaryTerm & {source:"agency"|"draft"; first:number})[] {
+  const visibility = o.ai === false ? VISIBILITY_DEFINITION_NO_AI : VISIBILITY_DEFINITION;
   const text = normalized(renderedText(html));
   const terms=editorial.glossary.filter(t=>!["cloud links","search visibility"].includes(termKey(t.term)));
-  terms.push(seed("Cloud links",CLOUD_DEFINITION,["cloud link"]),seed("Search visibility",VISIBILITY_DEFINITION,["market share","share of the market"]));
+  terms.push(seed("Cloud links",CLOUD_DEFINITION,["cloud link"]),seed("Search visibility",visibility,["market share","share of the market"]));
   return terms.flatMap(term => {
-    const key = termKey(term.term), override = editorial.overrides[key];
+    const key = termKey(term.term).replace(/’/g,"'"), override = editorial.overrides[termKey(term.term)];
+    // A client whose report shows no AI data never reads the AI words, whatever the opening note says.
+    if (o.ai === false && AI_GLOSSARY_TERMS.includes(key)) return [];
     if (!["cloud links","search visibility"].includes(key) && (term.off || override === false)) return [];
     const first = firstForm(text, term);
-    return Number.isFinite(first) ? [{...term, definition:key==="cloud links"?CLOUD_DEFINITION:key==="search visibility"?VISIBILITY_DEFINITION:typeof override === "string" ? override : term.definition, source:!["cloud links","search visibility"].includes(key) && typeof override === "string" ? "draft" as const : "agency" as const, first}] : [];
+    return Number.isFinite(first) ? [{...term, definition:key==="cloud links"?CLOUD_DEFINITION:key==="search visibility"?visibility:typeof override === "string" ? override : term.definition, source:!["cloud links","search visibility"].includes(key) && typeof override === "string" ? "draft" as const : "agency" as const, first}] : [];
   }).sort((a,b) => a.first-b.first);
 }
 export function glossaryHtml(entries: ReturnType<typeof glossaryEntries>): string {

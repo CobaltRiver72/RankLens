@@ -74,10 +74,10 @@ const ID = { domain: "shop.example", cids: ["c-you"], names: ["The Shop"] };
   assert.deepEqual(g.map((x) => x.label), ["Pages cleaned up", "Page improvements", "Internal links", "Google Business Profile", "Other"], "in the shop owner's order; empty groups left out");
   assert.equal(g[0].items[0].proven, true);
   assert.equal(g[0].items[0].beforeAfter, undefined, "a redirect keeps page addresses in its proof: the client line says it in words, so the addresses stay off the page");
-  assert.equal(g[1].items[0].line, "Page wording on your ceramic coating page.", "no client line: the kind of work and the page, never the internal title");
+  assert.equal(g[1].items[0].line, "Optimized your ceramic coating page: headings, content and internal links.", "no client line: the Fix 10 line for the kind of work, with the page's own service, never the internal title");
   assert.equal(g[1].items[0].proven, false, "a tick is not 'seen by RankLens'");
   assert.equal(g[3].items[0].beforeAfter, "12 → 31");
-  assert.equal(g[2].items[0].line, "Links between your pages.", "a client line that names the agency is never printed: the standard wording instead");
+  assert.equal(g[2].items[0].line, "Connected your service and location pages with stronger internal links.", "a client line that names the agency is never printed: the standard wording instead");
   assert.equal(defaultLine({ id: "x", kind: "schema", title: "t", subjectKind: "page", subjectValue: "https://shop.example/" }), "Business details code (schema) on your home page.");
   ok("work groups: shop-owner order, the plain line (or the standard wording), 'seen by RankLens' only for evidence, before → after kept, a line with the agency's name never printed");
 }
