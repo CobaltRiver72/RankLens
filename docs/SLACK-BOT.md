@@ -50,6 +50,20 @@ omits temperature, and allows 4,096 completion tokens so reasoning leaves room f
 The spending guard reserves the full allowance. Dated model IDs use the same pricing and request settings.
 The OpenAI connection test also reports whether the account lists each model; this is a free model-list call.
 
+Settings → Slack bot has a model dropdown, Save model, and Test selected model. The saved model is
+captured at the start of each answer and used throughout that answer's tool loop. Tests make two
+guarded AI calls with a harmless test tool; they do not post to Slack or change the saved selection.
+
+Costs → AI costs shows all entered/tracked AI provider costs and a paginated OpenAI call history.
+`slack_ai_call` records an attempt before the request, then stores the actual model, provider request ID,
+numeric usage, cache reads/writes, reasoning, rates and calculated USD. No message text or credentials
+are stored. Completion tokens already include reasoning; cache writes replace ordinary input charges.
+Luna's long-context surcharge is applied above 272,000 input tokens. Missing usage and interrupted
+attempts stay unknown, never zero. Unknown model/tier prices are marked estimated. Daily historical
+totals are preserved without inventing model attribution. Finalization is idempotent and atomic with
+the daily total. OpenAI usage also appears in the Costs overview. These are usage calculations, not
+invoice reconciliation; provider credits, taxes and calls outside RankLens are not inferred.
+
 Sources: [Luna](https://developers.openai.com/api/docs/models/gpt-6-luna),
 [GPT-5 nano](https://developers.openai.com/api/docs/models/gpt-5-nano),
 [retirement dates](https://developers.openai.com/api/docs/deprecations).

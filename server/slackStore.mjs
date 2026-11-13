@@ -16,6 +16,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { createAiLedger } from "./slackAiLedger.mjs";
 
 export const REQUEST_STATUSES = ["new", "accepted", "done", "declined"];
 export const ROLES = ["owner", "team"];
@@ -214,18 +215,7 @@ function create(db, now) {
       const rows = q(`SELECT * FROM slack_request ${w} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`).all(...args, Math.min(Math.max(Number(limit) || 200, 1), 500), Math.max(Number(offset) || 0, 0));
       return { total, requests: rows.map(rowOut) };
     },
-    /** Counts by status, for the sidebar badge and the Requests header. */
-    /** Adds one OpenAI call's real cost to its day (Pacific). */
-    addAiUsage({ day, usd = 0, tokensIn = 0, tokensOut = 0 }) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day))) return;
-      q("INSERT INTO slack_ai_usage (day, usd, calls, tokens_in, tokens_out, updated_at) VALUES (?, ?, 1, ?, ?, ?) ON CONFLICT(day) DO UPDATE SET usd = usd + excluded.usd, calls = calls + 1, tokens_in = tokens_in + excluded.tokens_in, tokens_out = tokens_out + excluded.tokens_out, updated_at = excluded.updated_at").run(
-        String(day), Number(usd) || 0, Math.round(Number(tokensIn) || 0), Math.round(Number(tokensOut) || 0), now(),
-      );
-    },
-    /** The bot's OpenAI cost by day, oldest first (all days kept). */
-    aiUsage() {
-      return q("SELECT day, usd, calls, tokens_in, tokens_out FROM slack_ai_usage ORDER BY day").all().map((r) => ({ day: r.day, usd: r.usd, calls: r.calls, tokensIn: r.tokens_in, tokensOut: r.tokens_out }));
-    },
+    ...createAiLedger(db, now),
     counts() {
       const out = Object.fromEntries(REQUEST_STATUSES.map((s) => [s, 0]));
       for (const r of q("SELECT status, count(*) AS n FROM slack_request GROUP BY status").all()) out[r.status] = r.n;

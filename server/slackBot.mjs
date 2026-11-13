@@ -30,27 +30,45 @@ export const DEFAULT_MODEL = "gpt-6-luna";
 export const MODEL_PRICES = {
   "gpt-6-luna": { in: 0.1, out: 0.5, cachedIn: 0.01 },
   "gpt-5-nano": { in: 0.05, out: 0.4, cachedIn: 0.005 },
-  "gpt-4.1-mini": { in: 0.4, out: 1.6 },
-  "gpt-4.1": { in: 2, out: 8 },
-  "gpt-4.1-nano": { in: 0.1, out: 0.4 },
-  "gpt-4o-mini": { in: 0.15, out: 0.6 },
-  "gpt-4o": { in: 2.5, out: 10 },
+  "gpt-4.1-mini": { in: 0.4, out: 1.6, cachedIn: 0.1 },
+  "gpt-4.1": { in: 2, out: 8, cachedIn: 0.5 },
+  "gpt-4.1-nano": { in: 0.1, out: 0.4, cachedIn: 0.025 },
+  "gpt-4o-mini": { in: 0.15, out: 0.6, cachedIn: 0.075 },
+  "gpt-4o": { in: 2.5, out: 10, cachedIn: 1.25 },
 };
 /** A model not in the table is priced high rather than low, so the daily limit still holds. */
 const UNKNOWN_PRICE = { in: 5, out: 20 };
-const baseModel = (model) => String(model ?? "").replace(/-\d{4}-\d{2}-\d{2}$/, "");
+const baseModel = (model) => {
+  const id = String(model ?? "");
+  if (/^(gpt-6-luna|gpt-5-nano)-\d{4}-\d{2}-\d{2}$/.test(id) || /^gpt-4\.1(?:-mini|-nano)?-2025-04-14$/.test(id) || /^gpt-4o-mini-2024-07-18$/.test(id) || /^gpt-4o-2024-(08-06|11-20)$/.test(id)) return id.replace(/-\d{4}-\d{2}-\d{2}$/, "");
+  return id;
+};
 export const priceOf = (model) => MODEL_PRICES[baseModel(model)] ?? UNKNOWN_PRICE;
-export const costOf = (model, usage) => {
+export function chargeFor(model, usage, serviceTier = "default") {
+  if (!Number.isFinite(usage?.prompt_tokens) || !Number.isFinite(usage?.completion_tokens) || usage.prompt_tokens < 0 || usage.completion_tokens < 0) return null;
   const p = priceOf(model);
-  const input = Math.max(0, Number(usage?.prompt_tokens) || 0);
-  const cached = Math.min(input, Math.max(0, Number(usage?.prompt_tokens_details?.cached_tokens) || 0));
-  return ((input - cached) * p.in + cached * (p.cachedIn ?? p.in) + (Number(usage?.completion_tokens) || 0) * p.out) / 1e6;
+  const input = usage.prompt_tokens, output = usage.completion_tokens;
+  const details = usage.prompt_tokens_details ?? {};
+  const cached = Math.max(0, Number(details.cached_tokens) || 0);
+  const writes = Math.max(0, Number(details.cache_write_tokens) || 0);
+  const write12h = Math.max(0, Number(details.cache_write_tokens_details?.ttl_12h_tokens) || 0);
+  if (cached + writes > input || write12h > writes) return null;
+  const long = baseModel(model) === "gpt-6-luna" && input > 272000;
+  const rates = { input: p.in * (long ? 2 : 1), cachedInput: (p.cachedIn ?? p.in) * (long ? 2 : 1), output: p.out * (long ? 1.5 : 1) };
+  const usd = ((input - cached - writes) * rates.input + cached * rates.cachedInput + (writes - write12h) * rates.input * 1.25 + write12h * rates.input * 2.5 + output * rates.output) / 1e6;
+  return { usd, basis: MODEL_PRICES[baseModel(model)] && serviceTier === "default" ? "calculated" : "estimated",
+    tokensIn: input, cachedTokens: cached, cacheWriteTokens: writes, tokensOut: output,
+    reasoningTokens: Math.max(0, Number(usage.completion_tokens_details?.reasoning_tokens) || 0),
+    rates: { ...rates, cacheWrite30m: rates.input * 1.25, cacheWrite12h: rates.input * 2.5, serviceTier, checkedOn: "2026-11-13" } };
+}
+export const costOf = (model, usage) => {
+  return chargeFor(model, { ...usage, prompt_tokens: usage?.prompt_tokens ?? 0, completion_tokens: usage?.completion_tokens ?? 0 })?.usd ?? 0;
 };
 
 /** The original GPT-5 requires reasoning and rejects temperature; Luna supports tools here with reasoning off. */
 function modelOptions(model) {
-  if (baseModel(model) === "gpt-5-nano") return { reasoning_effort: "minimal", max_completion_tokens: 4096 };
-  if (baseModel(model) === "gpt-6-luna") return { reasoning_effort: "none", max_completion_tokens: 900 };
+  if (baseModel(model) === "gpt-5-nano") return { reasoning_effort: "minimal", max_completion_tokens: 4096, service_tier: "default" };
+  if (baseModel(model) === "gpt-6-luna") return { reasoning_effort: "none", max_completion_tokens: 900, service_tier: "default" };
   return { temperature: 0.2, max_completion_tokens: 900 };
 }
 
@@ -290,40 +308,55 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
   /**
    * One OpenAI call, reserved first. Returns { ok: true, message } | { ok: false, capped: true } | { ok: false, error }.
    */
-  async function chat(messages, toolChoice = "auto") {
-    const m = model();
+  async function chat(messages, toolChoice = "auto", { modelId = model(), definitions = tools.definitions, purpose = "slack-answer" } = {}) {
+    const m = modelId;
     const p = priceOf(m);
-    const defs = tools.definitions;
+    const defs = definitions;
     const options = modelOptions(m);
     // Reserve what this call can cost at most in input plus the full output allowance; the difference is settled when the real token counts are known.
-    const estimate = +((guessTokens(messages) + guessTokens(defs)) * p.in / 1e6 + options.max_completion_tokens * p.out / 1e6).toFixed(6);
+    const inputGuess = guessTokens(messages) + guessTokens(defs);
+    const long = baseModel(m) === "gpt-6-luna" && inputGuess > 272000;
+    const estimate = +((inputGuess * p.in * (baseModel(m) === "gpt-6-luna" ? 2.5 : 1) * (long ? 2 : 1) + options.max_completion_tokens * p.out * (long ? 1.5 : 1)) / 1e6).toFixed(6);
     const verdict = await spend.reserve({ openaiUsd: estimate });
     if (!verdict.ok) return { ok: false, capped: true, reason: verdict.reason };
+    const id = crypto.randomUUID(), at = now(), day = monthContext(at).today;
+    try {store.beginAiCall?.({id,day,model:m,purpose,estimatedUsd:estimate});}
+    catch {return {ok:false,error:"AI cost recording is unavailable. The model was not called."};}
+    const finish = (fields) => {
+      try {store.finishAiCall?.(id,{latencyMs:Math.max(0,now()-at),...fields});}
+      catch {state.lastError="An AI call's cost could not be finalized; it remains pending in Costs → AI costs.";}
+    };
     let res;
     try {
       res = await fetchImpl(OPENAI_URL, {
         method: "POST",
         headers: { authorization: `Bearer ${env.OPENAI_API_KEY}`, "content-type": "application/json" },
         body: JSON.stringify({ model: m, messages, tools: defs, tool_choice: toolChoice, ...options }),
+        signal: AbortSignal.timeout(60000),
       });
     } catch (e) {
-      return { ok: false, error: `OpenAI could not be reached (${e?.message ?? e})` };
+      finish({model:m,status:"error"});
+      return { ok: false, error: safeText(`OpenAI could not be reached (${e?.message ?? e})`) };
     }
     const j = await res.json().catch(() => null);
-    if (!res.ok || !j?.choices?.[0]?.message) return { ok: false, error: `OpenAI answered HTTP ${res.status}${j?.error?.message ? `: ${String(j.error.message).slice(0, 160)}` : ""}` };
-    const actual = costOf(m, j.usage);
+    const charge = chargeFor(j?.model ?? m, j?.usage, j?.service_tier ?? "default");
+    const good = res.ok && !!j?.choices?.[0]?.message;
+    finish({model:j?.model??m,status:good?"ok":"error",charge,usage:charge?j.usage:null,requestId:res.headers?.get?.("x-request-id"),responseId:j?.id,httpStatus:res.status});
+    if (!good) return { ok: false, error: safeText(`OpenAI answered HTTP ${res.status}${j?.error?.message ? `: ${String(j.error.message).slice(0, 160)}` : ""}`) };
+    const actual = charge?.usd ?? 0;
     if (actual > estimate) await spend.record({ openaiUsd: +(actual - estimate).toFixed(6) });
     // The real cost, kept by day for "how much has ChatGPT cost" (Slack: bot_ai_spend; Settings -> Slack bot). Never fails an answer.
     try {
-      store.addAiUsage?.({ day: monthContext(now()).today, usd: actual, tokensIn: j.usage?.prompt_tokens, tokensOut: j.usage?.completion_tokens });
+      if (!store.finishAiCall && charge) store.addAiUsage?.({ day, usd: actual, tokensIn: j.usage?.prompt_tokens, tokensOut: j.usage?.completion_tokens });
     } catch {
       /* the store is busy: the answer still goes out */
     }
-    return { ok: true, message: j.choices[0].message, finish: j.choices[0].finish_reason, usd: actual };
+    return { ok: true, message: j.choices[0].message, finish: j.choices[0].finish_reason, usd: charge?.usd ?? null };
   }
 
   /** The reply for one question: the tool loop. */
   async function answer({ asker, ctx, history: hist }) {
+    const answerModel = model(); // A settings change applies to the next answer, not halfway through a tool loop.
     const messages = [{ role: "system", content: systemPrompt({ asker, ownerName: store.ownerName(), nowMs: now(), isOwner: ctx.isOwner, team: store.team() }) }, ...hist];
     const logged = [];
     const exact = []; // replies a tool wants said as they are (a refusal, a missing permission): not left to the AI's wording
@@ -333,7 +366,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       // thread ("Naveed has no tasks") instead of calling work_items.
       const has = (n) => tools.definitions.some((d) => d.function?.name === n);
       const force = step !== 0 ? null : /^done\s*:/i.test(ctx.text) && has("close_work") ? "close_work" : /\brefresh\b.*\breport\b/i.test(ctx.text) && has("refresh_report") ? "refresh_report" : /\bwaiting for me\b/i.test(ctx.text) && has("waiting_for_me") ? "waiting_for_me" : wantsReportPdf(ctx.text) && has("report_pdf") ? "report_pdf" : wantsAiSpend(ctx.text) && has("bot_ai_spend") ? "bot_ai_spend" : wantsReportsStatus(ctx.text) && has("reports_status") ? "reports_status" : wantsWorkItems(ctx.text) && has("work_items") ? "work_items" : null;
-      const r = await chat(messages, force ? { type: "function", function: { name: force } } : "auto");
+      const r = await chat(messages, force ? { type: "function", function: { name: force } } : "auto", { modelId: answerModel });
       if (r.capped) return { text: POLITE_CAP, logged };
       if (!r.ok) {
         state.lastError = safeText(r.error);
@@ -568,8 +601,31 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     }
   }
   let timer = null;
+  let testingModel = false;
 
   return {
+    /** Two small guarded AI calls prove a tool round trip. No Slack message or RankLens business data is used. */
+    async testModel(modelId) {
+      if (!env.OPENAI_API_KEY) return {ok:false,error:"Save an OpenAI API key first."};
+      if (testingModel) return {ok:false,error:"A model test is already running. Try again shortly."};
+      testingModel = true;
+      try {
+        const proof = crypto.randomBytes(8).toString("hex");
+        const definitions = [{type:"function",function:{name:"ranklens_model_check",description:"Read the test value.",parameters:{type:"object",properties:{},additionalProperties:false}}}];
+        const messages = [{role:"system",content:"Call ranklens_model_check once. After it returns, reply with its value exactly."},{role:"user",content:"Check the tool connection."}];
+        const options = {modelId,definitions,purpose:"model-test"};
+        const first = await chat(messages,{type:"function",function:{name:"ranklens_model_check"}},options);
+        if(!first.ok)return {ok:false,error:first.error??first.reason??"Daily AI allowance reached."};
+        const calls = first.message.tool_calls??[];
+        if(calls.length!==1||calls[0].function?.name!=="ranklens_model_check")return {ok:false,error:"The model did not complete the requested tool call."};
+        messages.push(first.message,{role:"tool",tool_call_id:calls[0].id,content:JSON.stringify({value:proof})});
+        const second = await chat(messages,"none",options);
+        if(!second.ok)return {ok:false,error:second.error??second.reason??"Daily AI allowance reached."};
+        if(!String(second.message.content??"").includes(proof))return {ok:false,error:"The model did not read the tool result correctly."};
+        return {ok:true,model:modelId,toolCalling:true,costUsd:first.usd===null||second.usd===null?null:first.usd+second.usd,
+          message:`${modelId} passed: it called a tool and read the result. Test usage is recorded in AI costs.`};
+      } finally {testingModel=false;}
+    },
     handle,
     handleInteraction,
     processEvent,

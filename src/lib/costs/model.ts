@@ -137,6 +137,7 @@ export const FEATURE_LABELS: Record<string, string> = {
   volumes: "Search volumes",
   screenshots: "Results page pictures",
   "ai-visibility": "AI visibility runs",
+  "slack-bot": "Slack bot AI answers and model tests",
   gbp: "Business Profile reads",
   backlinks: "Competitor links pulled",
   "index-checks": "Placement index checks",
