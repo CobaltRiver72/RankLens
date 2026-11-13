@@ -22,9 +22,9 @@ const transport={dm:async(...x)=>dms.push(x),uploadToUser:async(...x)=>files.pus
 store.rememberThread("COLD","1");
 await cycle.tick(transport);assert.equal(built,0,'before the 4th nothing is built and nobody is told');assert.equal(dms.length,0);
 time=Date.parse('2026-12-04T17:05:00Z'); // the 4th: the monthly pass starts
-await cycle.tick(transport);assert.equal(built,1);assert.equal(buttons.length,1);assert.equal(files.length,0);assert.match(dms[0][1],/1 drafts ready for November 2026/);
-store.close();({store}=await openSlackStore(file,{now:()=>time}));cycle=createSlackCycle(options());assert.ok(store.inThread("COLD","1"));await cycle.tick(transport);assert.equal(built,1);assert.equal(buttons.length,1);assert.equal(dms.length,1);
-const nonce=buttons[0][1].nonce;
+await cycle.tick(transport);assert.equal(built,1);assert.equal(buttons.length,1,'one message for the month');assert.equal(files.length,0);assert.match(buttons[0][1].head,/^1 draft ready for November 2026/);assert.equal(buttons[0][1].items.length,1);assert.equal(dms.length,0,'the count is in the same message');
+store.close();({store}=await openSlackStore(file,{now:()=>time}));cycle=createSlackCycle(options());assert.ok(store.inThread("COLD","1"));await cycle.tick(transport);assert.equal(built,1);assert.equal(buttons.length,1);assert.equal(dms.length,0);
+const nonce=buttons[0][1].items[0].nonce;
 assert.equal((await cycle.approve(nonce,'UCARLOS01')).ok,false);assert.equal(approved,0);
 assert.equal((await cycle.approve('made-up','UKALRAJ01')).ok,false);
 const original=reports.get('c1:2026-11');reports.set('c1:2026-11',{...original,builtAt:time+1});assert.match((await cycle.approve(nonce,'UKALRAJ01')).text,/draft changed/i);reports.set('c1:2026-11',original);

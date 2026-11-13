@@ -133,6 +133,7 @@ export function SlackSettings() {
                 <span className="block text-xs text-muted-foreground">
                   {st.aiSpend.since ? `Counted from ${st.aiSpend.since}.` : "Counted from 12 Nov 2026."} Earlier days are on platform.openai.com → Usage. Not the DataForSEO ChatGPT checks.
                 </span>
+                <a className="text-xs text-primary underline" href="/?screen=costs&tab=ai">Open AI costs: models, token usage and call history</a>
               </p>
             )}
             {st.lastError && <Note tone="warning">The last problem: {st.lastError}</Note>}
@@ -141,15 +142,19 @@ export function SlackSettings() {
             </Field>
             <div className="flex flex-wrap items-end gap-3">
               <Field label="AI model" help="GPT-6 Luna is recommended. Each answer counts against Daily limits → Slack bot (OpenAI answers).">
-                <Input list="slack-models" value={model} onChange={(e) => setModel(e.target.value)} className="w-56" placeholder={st.defaultModel} />
+                <Select value={selectedModel ? model.trim() : "__custom"} onChange={(e) => setModel(e.target.value === "__custom" ? "" : e.target.value)} className="w-64">
+                  {st.models.map((m) => <option key={m.id} value={m.id}>{m.id}{m.id === st.defaultModel ? " (recommended)" : ""}</option>)}
+                  <option value="__custom">Custom model…</option>
+                </Select>
               </Field>
-              <datalist id="slack-models">
-                {st.models.map((m) => (
-                  <option key={m.id} value={m.id}>{`$${m.inPerMillion} in / $${m.outPerMillion} out per million tokens`}</option>
-                ))}
-              </datalist>
-              <Button disabled={!!busy || model === st.model} onClick={() => void run("model", async () => void (await call("/api/slack/settings", "PUT", { model })), "Model saved.")}>
+              {!selectedModel && <Field label="Custom model ID"><Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="Enter a model ID" className="w-64" /></Field>}
+              <Button disabled={!!busy || !model.trim() || model.trim() === st.model} onClick={() => void run("model", async () => { const saved = await call("/api/slack/settings", "PUT", { model: model.trim() }); setModel(saved.model); }, "Model saved. New Slack answers will use this model.")}>
                 {busy === "model" && <Loader2 className="animate-spin" />}Save model
+              </Button>
+              <Button variant="outline" disabled={!!busy || !model.trim()} onClick={() => void run("test-model", async () => {
+                await call("/api/slack/models/test", "POST", { model: model.trim() });
+              }, `${model.trim()} passed the tool connection test. Usage is recorded in AI costs.`)}>
+                {busy === "test-model" && <Loader2 className="animate-spin" />}Test selected model
               </Button>
             </div>
             {selectedModel && (
@@ -159,6 +164,7 @@ export function SlackSettings() {
               </p>
             )}
             {selectedModel?.notice && <Note tone="warning">{selectedModel.notice}</Note>}
+            <p className="text-xs text-muted-foreground">Testing makes two small AI calls within your daily allowance. It does not send a Slack message or change your saved model.</p>
             <p className="text-sm text-muted-foreground">Only approved report PDFs are shared in Slack. Draft requests show the readiness items that need review.</p>
 
             {st.automation && <div className="space-y-3">
