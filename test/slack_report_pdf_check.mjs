@@ -103,9 +103,9 @@ const bot = createSlackBot({ store, spend, tools, env: { SLACK_BOT_TOKEN: TOKEN,
 const api = createSlackApi({ store, bot, sendJson, log: quiet });
 
 let n = 0;
-async function ask(text, { user = "UCARLOS01" } = {}) {
+async function ask(text, { user = "UCARLOS01", dm = false } = {}) {
   n++;
-  await bot.processEvent({ authorizations: [{ user_id: "UBOT00001" }], event: { type: "app_mention", user, channel: "C1", ts: `1700000${n}.000100`, text: `<@UBOT00001> ${text}` } });
+  await bot.processEvent({ authorizations: [{ user_id: "UBOT00001" }], event: dm ? { type: "message", channel_type: "im", user, channel: "D1", ts: `1700000${n}.000100`, text } : { type: "app_mention", user, channel: "C1", ts: `1700000${n}.000100`, text: `<@UBOT00001> ${text}` } });
 }
 const posts = () => slackCalls.filter((c) => c.method === "chat.postMessage").map((c) => c.params.text).filter((t) => !String(t).startsWith("⏳")); // the "On it…" line is replaced in real Slack
 const reset = () => ((slackCalls.length = 0), (uploads.length = 0), (openaiCalls.length = 0), (openaiScript = []), (pdfCalls.length = 0), (pdfMode = "ok"), (scopeMissing = false), (uploadUrlStatus = 200), (completeError = null));
@@ -179,10 +179,14 @@ const flow = () => slackCalls.map((c) => c.method).filter((m) => m.startsWith("f
   reset();
   openaiScript = [callTool("report_pdf", { project: "nvs" }), say("Attached.")];
   await ask("send me the nvs report", { user: "UKALRAJ01" });
+  assert.equal(slackCalls.filter((c) => c.method === "files.getUploadURLExternal").length, 0, "in a channel: the owner gets the short line, no draft PDF");
+  reset();
+  openaiScript = [callTool("report_pdf", { project: "nvs" }), say("Attached.")];
+  await ask("send me the nvs report", { user: "UKALRAJ01", dm: true });
   const done = slackCalls.find((c) => c.method === "files.getUploadURLExternal");
   assert.ok(done, "the draft PDF is uploaded for the owner");
   assert.match(String(done.params.filename), /^DRAFT-/);
-  ok('owner asks for an unapproved report: gets the DRAFT- PDF');
+  ok('owner asks for an unapproved report: in a channel the short line; in a DM with the bot, the DRAFT- PDF');
 }
 {
   reset();

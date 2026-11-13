@@ -502,6 +502,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
         messageTs: event.ts,
         text,
         isOwner: ownerLike,
+        isDm: event.channel_type === "im",
         copyOwner: async (text,requestId) => {
           const owner = store.team().find(m => /^kalraj\b/i.test(m.name));
           if (!owner) return false;

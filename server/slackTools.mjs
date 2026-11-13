@@ -594,7 +594,8 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
           const id = logIt(`Approve the ${monthName(month)} report for ${c.name}: the team asked for its PDF but it is still a draft.`);
           return reply(`The ${monthName(month)} report for ${c.name} isn't approved yet${n ? ` (${n} thing${n === 1 ? "" : "s"} for ${owner} to review)` : ""}, so I can't send it. I've asked ${owner} to approve it (#${id}).`, { requestId: id, status: "draft", approvedVersions: row?.approvedVersions ?? [] });
         };
-        const ownerGetsDraft = !!ctx?.isOwner;
+        // Only in Kalraj's direct messages with the bot: a draft PDF never lands in a channel the team (and so a client) could see.
+        const ownerGetsDraft = !!ctx?.isOwner && !!ctx?.isDm;
         if (!reportPdf || !ctx?.uploadFile) return { text: JSON.stringify({ error: "Sending a PDF is not available here." }), isError: true, wrote: false };
         // Cheap look first: no report, or a draft the setting holds back, needs no PDF at all.
         const row = await readReport(c.id, month);
