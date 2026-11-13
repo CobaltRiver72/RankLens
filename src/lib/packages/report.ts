@@ -2,7 +2,7 @@ import type {ClientReport} from '../report/monthly.ts';
 import {SECTION_IDS} from '../report/custom.ts';
 import {packageAllows,packageAllowsWebsite,isWebsiteKind,type ClientPackage} from './model.ts';
 import {withoutAi} from '../report/aiOff.ts';
-import {sayWeReplied} from '../report/neverEmpty.ts';
+import {sayWeReplied,withoutSentences} from '../report/neverEmpty.ts';
 
 /** Identify website work only in the next plan, never in historical results. */
 export const websiteWorkText = (s:string):boolean => /\b(?:website|web\s*site|webpages?|web pages?|service pages?|location pages?|landing pages?|home pages?|page (?:fixes|improvements|optimizations?|updates)|headings?|blogs?|articles?|on[- ]page|technical seo|schema|sitemap|canonical|indexing|redirects?|site speed|page titles?|title tags?|meta descriptions?|website copy)\b/i.test(s);
@@ -20,7 +20,7 @@ export function withoutOurReplies(r:ClientReport):ClientReport {
  if(!hit)return r;
  const ok=<T,>(xs:T[]|undefined):T[]|undefined=>xs?.filter(x=>!says(x as never));
  return {...r,
-  headline:ok(r.headline)??[],...(r.builtHeadline?{builtHeadline:ok(r.builtHeadline)}:{}),
+  headline:r.headline.map(l=>withoutSentences(l,sayWeReplied)).filter(Boolean),...(r.builtHeadline?{builtHeadline:r.builtHeadline.map(l=>withoutSentences(l,sayWeReplied)).filter(Boolean)}:{}),
   workGroups:(r.workGroups??[]).map(g=>({...g,items:g.items.filter(w=>!says(w as never))})).filter(g=>g.items.length),
   didItWork:ok(r.didItWork)??[],market:ok(r.market)??[],
   next:{...r.next,items:ok(r.next.items)??[],...(r.next.backlog?{backlog:ok(r.next.backlog)}:{}),...(r.next.groups?{groups:r.next.groups.map(g=>({...g,items:g.items.filter(w=>!says(w as never))})).filter(g=>g.items.length)}:{})},

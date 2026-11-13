@@ -226,7 +226,7 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
     links:tile("New links confirmed live",num(r.links?.items.filter(l=>l.status==="verified").length??0),"From saved link checks.","links"),
     work:tile("Pieces of work finished",num(r.work.total),"From this month's Work Log.","work"),
   };
-  const authored = r.builtHeadline && JSON.stringify(r.headline)!==JSON.stringify(r.builtHeadline) ? `<div class="summary-lines" data-report-scope="short">${r.headline.map(line=>`<p>${E(line)}</p>`).join("")}</div>` : "";
+  const authored = r.builtHeadline && JSON.stringify(r.headline)!==JSON.stringify(r.builtHeadline) ? `<div class="summary-lines" data-report-scope="short">${r.headline.map(line=>`<p>${esc(line)}</p>`).join("")}</div>` : "";
   const strip=(r.custom?.numberStrip??["clicks","leads","visibility","impressions"]).map(id=>id==="ai"?"impressions":id).filter((id,i,all)=>all.indexOf(id)===i);
   const late=r.firstLook;
   const stripHtml=strip.filter(id=>!['links','work'].includes(id)&&(!late||!['visibility','ai'].includes(id))).map(id=>statChoices[id]??'').join('')+(late?`<div class="tile" style="grid-column:span 2" data-first-tracking-card="true"><p>${E(lateTrackingLine(late,r.next.monthLabel.replace(/\s+\d{4}$/, '')))}</p></div>`:'');
@@ -464,9 +464,14 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   // Generic edits apply before matching glossary terms. Fixed note/glossary have dedicated controls.
   const stablePriorities=!r.custom?.priorities&&!!(r.next.groups&&priorityGroupCards(r.next.groups,r.next.month));
   html=automaticCopy?html:reportCopy(html,stablePriorities?priorityDescriptionEdits(r.custom?.clientContent??r.custom?.content):r.custom?.clientContent??r.custom?.content,stablePriorities?priorityDescriptionEdits(r.custom?.draftContent):r.custom?.draftContent).html;
+  // The owner's own headline lines (At a glance) are kept out of every pass below that rewrites words, numbers, dates or statuses (plain words, work volumes, dates,
+  // "press release is published", the AI guard) and put back word for word at the end. Only the AI sentence of an AI-off client was taken out earlier (aiOff.ts).
+  const ownerLines:string[]=[];
+  html=html.replace(/(<div class="summary-lines"[^>]*>)([\s\S]*?)(<\/div>)/,(_m,a:string,b:string,c:string)=>a+b.replace(/<p>([\s\S]*?)<\/p>/g,(_x,t:string)=>{ownerLines.push(t);return `<p>OWNERHEADLINE${ownerLines.length-1}TOKEN</p>`;})+c);
+  const putBack=(h:string)=>h.replace(/OWNERHEADLINE(\d+)TOKEN/g,(_m,i:string)=>ownerLines[Number(i)]??"");
   const catalogHtml=html;
   html=clientResultText(html,r.setup?.services.map(s=>s.name));
-  const terms=glossaryEntries(html.replace(closing,"").replace(/<!--sp:toc-->[\s\S]*?<!--\/sp:toc-->/,""),editorial,{ai:!r.aiOff});
+  const terms=glossaryEntries(putBack(html).replace(closing,"").replace(/<!--sp:toc-->[\s\S]*?<!--\/sp:toc-->/,""),editorial,{ai:!r.aiOff});
   const part2Toc=(h:string)=>h.replace("<!--toc:part2-->",[...toc.part2,...(terms.length?["Words used"]:[])].length?`<div><b>Part 2 · The details</b><br>${[...toc.part2,...(terms.length?["Words used"]:[])].join(" · ")}</div>`:"");
   const glossary=!terms.length?"":`<section id="glossary"><div class="ey" data-report-scope="glossaryLabel">Words used</div><h2 data-report-scope="glossaryTitle">Words used in this report</h2><div class="gloss">${terms.map(t=>`<p data-report-scope="glossaryEntry.${encodeURIComponent(t.term.toLowerCase())}"><strong>${esc(t.term)}:</strong> ${esc(t.definition)}</p>`).join("")}</div></section>`;
   const glossaryEdits = (edits:Record<string,unknown> | undefined) => Object.fromEntries(Object.entries(edits??{}).filter(([key])=>/^glossary(?:Label|Title|Entry\.)/.test(key)&&!key.startsWith("glossaryEntry.cloud%20links")&&!key.startsWith("glossaryEntry.search%20visibility")));
@@ -475,7 +480,7 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   const finished=internalCatalog ? part2Toc(catalogHtml).replace("<!--report:glossary-->",glossary) : clientPresentationHtml(workMonthHtml(dedupeWorkList(clientWorkVolumeHtml(result))),r.startedOn,r.month,gone.includes('search')?undefined:r.search?.period,leadDropAction(gone.includes('analytics')?null:r.analytics)?.whatWeDo,!gone.includes('marketShare')&&!!r.marketShare&&!r.marketShare.scorePending,!gone.includes('ai')&&!!r.ai,!gone.includes('analytics')&&r.analytics&&((r.analytics.leadEvents?.length??0)>0||r.analytics.leads!=null)?leadRateWords(r.analytics).detail:undefined,page1Words(r.rankings?.summary),r.publicationCampaigns?.some(c=>c.campaignMonth===r.month&&c.placements.length>0),!!r.aiOff);
   const clientPage=r.aiOff&&!internalCatalog?stripAiHtml(finished,t=>hasAiTrace(r.client?.name?t.split(r.client.name).join(' '):t)):finished;
   // Fix 15: the guards above blank some cells on purpose (work volumes); a column that ends up empty in every row is not printed.
-  return internalCatalog?clientPage:dropEmptyColumns(clientPage);
+  return putBack(internalCatalog?clientPage:dropEmptyColumns(clientPage));
 }
 
 /** Internal editor catalog only: exposes original source-copy IDs; never serve as client HTML. */

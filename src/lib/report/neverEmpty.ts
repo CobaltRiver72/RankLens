@@ -150,3 +150,12 @@ export function dropEmptyColumns(html: string): string {
     return `<table><thead><tr>${th}</tr></thead><tbody>${tr}</tbody></table>`;
   });
 }
+
+/**
+ * A headline line without the sentences `bad` names. The owner's own words are never changed except by taking out a sentence that breaks a rule (an AI sentence for
+ * a client whose package shows no AI, a sentence that says we replied to reviews): every other sentence stays word for word. "" when nothing is left.
+ */
+export const withoutSentences = (line: string, bad: (sentence: string) => boolean): string => {
+  const parts = String(line ?? "").split(/(?<=[.!?])\s+/);
+  return parts.some(bad) ? parts.filter((x) => !bad(x)).join(" ").trim() : line;
+};

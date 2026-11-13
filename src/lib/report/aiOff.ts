@@ -8,6 +8,7 @@
 // Pure: the stored report is not changed; the caller gets a copy.
 
 import { aiInReportOf } from "../packages/model.ts";
+import { withoutSentences } from "./neverEmpty.ts";
 import type { ClientReport } from "./monthly.ts";
 import { AI_WORK_KINDS, LINE } from "./progressLines.ts";
 import type { WorkGroup } from "./workGroups.ts";
@@ -67,8 +68,9 @@ export function withoutAi(r: ClientReport): ClientReport {
     ai: null,
     aiKeywords: undefined,
     hidden: [...new Set([...(r.hidden ?? []), ...gone])],
-    headline: (r.headline ?? []).filter((l) => !trace(l)),
-    ...(r.builtHeadline ? { builtHeadline: r.builtHeadline.filter((l) => !trace(l)) } : {}),
+    // A line keeps its other sentences (an owner's own words are changed only by taking the AI sentence out of them).
+    headline: (r.headline ?? []).map((l) => withoutSentences(l, trace)).filter(Boolean),
+    ...(r.builtHeadline ? { builtHeadline: r.builtHeadline.map((l) => withoutSentences(l, trace)).filter(Boolean) } : {}),
     notes: (r.notes ?? []).filter((n) => !trace(n)),
     workGroups,
     didItWork: (r.didItWork ?? []).filter((d) => !trace(d.line)),

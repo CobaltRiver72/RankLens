@@ -26,7 +26,7 @@ import { reportMetricAllowed } from "../src/lib/report/sources.ts";
 // RANKLENS_REPORTS=0 turns the monthly timer off.
 
 import { reportCopy, clientCopyItems, numbersAllowed, copyText, priorityDescriptionEdits, priorityDescriptionTarget } from "../src/lib/report/content.ts";
-import { syncHeadlineNumbers, headlineNumberWarnings } from "../src/lib/report/headlineNumbers.ts";
+import { syncHeadlineNumbers, syncUnlessOwner, headlineNumberWarnings } from "../src/lib/report/headlineNumbers.ts";
 import { lineProblem } from "../src/lib/report/evidence.ts";
 import { renderReportHtml, renderReportCatalogHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections, reportLeftOut, reportStats } from "../src/lib/report/monthly.ts";
 import { groupMarkets } from "../src/lib/market/markets.ts";
@@ -328,7 +328,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if(!ownerHeadline&&!base.builtHeadline && base.rankings?.summary.comparable!==base.rankings?.summary.tracked)base.headline=base.headline.map(line=>line.replace(/^(\d+ of the \d+ searches we track are on page 1 of Google(?: \((?:phone|computer)\))?), against \d+ of \d+ at the start of the month\.$/,'$1.'));
     const custom = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
     if(custom?.selection?.pr){const {include,limit,...rest}=custom.selection.pr;custom.selection.pr=rest;}
-    if(base.rankings?.summary)base.headline=syncHeadlineNumbers(base.headline,base);
+    if(base.rankings?.summary)base.headline=syncUnlessOwner(base.headline,base);
     if (custom?.kpis) custom.kpis = custom.kpis.filter((k) => reportMetricAllowed(k.metric, settingsOf(prefsFor(clientId))));
     const next = nextMonthOf(month);
     const goals = buildGoalsPart({ month, nextMonth: next, last: store.goals.get(clientId, month)?.goals, next: store.goals.get(clientId, next)?.goals, marketShare: base.marketShare, measurementBasis:base.setup?.cohort&&base.setup?.version?{calculationVersion:base.setup.version,cohort:base.setup.cohort}:null });
