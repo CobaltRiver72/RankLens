@@ -1,4 +1,4 @@
-// "What we did this month": work items carry start/report/finish months, the work list shows the agency's real work, one press release is one
+// "Progress We Made For You": work items carry start/report/finish months, the work list shows the agency's real work, one press release is one
 // work item, and sections are numbered and split into parts by their final position. Run: node test/report_work_list_check.ts
 import assert from "node:assert/strict";
 import { monthlyInput } from "./lib/brandFixture.ts";
@@ -158,7 +158,7 @@ const headings = (html: string) => [...html.matchAll(/<div class="ey">(\d+) · [
   const report = soflo();
   const html = renderReportHtml(report);
   const list = workList(html);
-  console.log("\n--- What we did this month (SoFlo-shaped October fixture) ---\n" + list.map((l) => "  • " + l).join("\n"));
+  console.log("\n--- Progress We Made For You (SoFlo-shaped October fixture) ---\n" + list.map((l) => "  • " + l).join("\n"));
   assert.ok(list.includes(`${TRACKING_LINE} [October 2026]`), "ONE tracking line in the starting month");
   assert.equal(list.filter((l) => /starting point|checking where you show up/i.test(l)).length, 1);
   assert.ok(list.includes(`${CLOUD_WORK} [October 2026]`), "cloud links, no count, month only");
@@ -171,7 +171,7 @@ const headings = (html: string) => [...html.matchAll(/<div class="ey">(\d+) · [
   assert.equal(html.split(CLOUD_WORK).length - 1, 1, "the cloud sentence is printed once in the whole report");
   const h = headings(html);
   console.log("\n--- headings ---\n" + h.map((x) => "  " + x).join("\n"));
-  assert.deepEqual(h.map((x) => x.replace(/^\d+\. /, "")).slice(0, 8), ["This month at a glance", "What we did this month", "Our next priorities", "Visits and leads from Google", "What Google sent you", "What went down, and what we are doing", "What got better", "Your core services"].map((t, i) => (i === 6 && !h[6].includes("What got better") ? "Where you are winning" : t)));
+  assert.deepEqual(h.map((x) => x.replace(/^\d+\. /, "")).slice(0, 8), ["This month at a glance", "Progress We Made For You", "Our next priorities", "Visits and leads from Google", "What Google sent you", "What went down, and what we are doing", "What got better", "Your core services"].map((t, i) => (i === 6 && !h[6].includes("What got better") ? "Where you are winning" : t)));
   assert.deepEqual(h.map((x) => Number(x.split(".")[0])), h.map((_, i) => i + 1), "numbers run 1, 2, 3 with no gap or repeat");
   assert.equal((html.match(/class="part/g) ?? []).length, 2, "one Part 1 band and one Part 2 band");
   const partTwo = html.indexOf('class="part two"');

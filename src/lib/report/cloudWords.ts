@@ -1,6 +1,6 @@
 // Kalraj's verbatim shared copy, November 9, 2026. Quantities remain in work records.
 export const CLOUD_DONE = 'Stronger trust signals for your shop. This month we built well-made cloud links that point to your shop. They went live a little at a time, which looks natural to Google.';
-/** The line in "What we did this month" for cloud links: no count (the number stays on the work record). */
+/** The line in "Progress We Made For You" for cloud links: no count (the number stays on the work record). */
 export const CLOUD_WORK = 'Added cloud links that tell Google who you are and what you do.';
 export const CLOUD_NEXT = 'Stronger trust signals for your shop. We are building more cloud links and listing your shop on well-known business directories. They help Google understand exactly who you are and what you do, so it trusts your business more.';
 export const CLOUD_DEFINITION = 'pages on big, trusted platforms (like Google, Amazon and Microsoft cloud) that point to your website and confirm your business details.';

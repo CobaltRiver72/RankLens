@@ -22,7 +22,7 @@ export function workMonthHtml(html: string): string {
   });
 }
 
-/** One line per sentence in "What we did this month": a later line with the same words as an earlier one is dropped, whatever put the words there (an owner edit typed over another row included). */
+/** One line per sentence in "Progress We Made For You": a later line with the same words as an earlier one is dropped, whatever put the words there (an owner edit typed over another row included). */
 export function dedupeWorkList(html: string): string {
   return html.replace(/<section\b[^>]*\bid="onpageWork"[\s\S]*?<\/section>/,(section)=>{
     const seen=new Set<string>();

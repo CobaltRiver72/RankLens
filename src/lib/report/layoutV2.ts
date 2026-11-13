@@ -158,7 +158,7 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   const work = [...trackingWork,...eligibleWork.filter(w=>!TRACKING_KINDS.has(w.kind??"")&&!internalSetupLine(w.line))].filter(w=>{const line=methodFreeText(E(cloudDone(w.line,w.kind)));if(workWords.has(line))return false;workWords.add(line);return true;});
   const extraWork=(r.custom?.extraWork??[]).filter(x=>{const line=methodFreeText(E(x.text));if(workWords.has(line))return false;workWords.add(line);return true;});
   const workItems=work.map(w=>`<li data-report-key="work.${E(w.id)}">${E(cloudDone(w.line,w.kind))}<span class="work-date">${E(workDateLabel(w))}</span></li>`).concat(extraWork.map((x,i)=>`<li data-report-key="work.extra.${i}">${E(x.text)}<span class="work-date">${E(x.date)}</span></li>`));
-  add("onpageWork","Our work","What we did this month",workItems.length?`<ul class="check">${workItems.join("")}</ul>`:empty("No finished work was recorded for this month."));
+  add("onpageWork","Our work","Progress We Made For You",workItems.length?`<ul class="check">${workItems.join("")}</ul>`:empty("No finished work was recorded for this month."));
   const setup=r.setup;
   const serviceResults=(setup?.services??[]).map(service=>({service,...corePositions(service,r)})).sort((a,b)=>b.win-a.win);
   add("baselineSetup","Your services","Your core services",serviceResults.length?table(["Service","Google","Google map"],serviceResults.map(v=>row([E(v.service.name),E(v.google.text),E(v.map.text)])).join("")):empty("No service results are saved for your shop this month."));

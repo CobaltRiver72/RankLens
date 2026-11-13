@@ -1550,7 +1550,7 @@ Write (dryRun: true first, show the owner). Changes ONE client's DRAFT monthly r
 | `note` | { text: string } \| null |  | This draft opening note. null reverts to the client or agency. Plain paragraphs and a **bold title**; always before the short version. |
 | `glossary` | object |  | { term: definition \| null \| false }: override a definition for this draft, revert to shared, or hide. Terms from report_layout.glossary. Final visible words choose entries automatically; glossary is always last. |
 | `numberStrip` | `clicks` \| `page1` \| `reviews` \| `ai` \| `leads` \| `links` \| `impressions` \| `work`[] \| null |  | Numbers to show, in order; null uses the client default. |
-| `extraWork` | { text: string, date: string }[] \| null |  | Up to 12 lines this draft adds to "What we did this month" (the sentence and its date words, for example "October 2026"). A line whose words already appear in the list is shown once. null removes them. |
+| `extraWork` | { text: string, date: string }[] \| null |  | Up to 12 lines this draft adds to "Progress We Made For You" (the sentence and its date words, for example "October 2026"). A line whose words already appear in the list is shown once. null removes them. |
 | `resyncNumbers` | boolean |  | Refresh recognized ranking, traffic and AI counts in edited headline lines from the current sections, preserving the rest of the wording. |
 | `order` | string[] \| null |  | This draft's section order (the listed ones first), or null for the client's usual order. |
 | `hide` | string[] |  |  |

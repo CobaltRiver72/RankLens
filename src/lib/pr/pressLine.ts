@@ -1,4 +1,4 @@
-// The plain line a client reads about one press release in "What we did this month", and which outlets lead it. Pure.
+// The plain line a client reads about one press release in "Progress We Made For You", and which outlets lead it. Pure.
 //
 // "Wrote and sent your press release about <topic>. It went live on <2 or 3 top outlets> and local TV news sites."
 // The topic is the release's focus service and city. The outlets are the live placements, best known first (the same order the report's

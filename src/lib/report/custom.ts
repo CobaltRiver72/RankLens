@@ -99,7 +99,7 @@ function stripIds(raw: unknown): string[] {
 export interface WinCard { number: string; title: string; sentence: string }
 export interface DropCard { title: string; why: string; whatWeDo: string }
 export interface PriorityCard { text: string; date: string }
-/** A line this draft adds to "What we did this month": the sentence and its date words (for example "October 2026"). */
+/** A line this draft adds to "Progress We Made For You": the sentence and its date words (for example "October 2026"). */
 export interface ExtraWorkLine { text: string; date: string }
 export interface ReportCards { wins?: WinCard[]; drops?: DropCard[]; priorities?: PriorityCard[] }
 /** null restores data-derived cards. Each field is independently reversible. */
@@ -235,7 +235,7 @@ export interface SectionNote {
   on: boolean;
 }
 export interface DraftEdits extends ReportCards {
-  /** Lines this draft adds to "What we did this month" (not a card: it is not in `ReportCards`). */
+  /** Lines this draft adds to "Progress We Made For You" (not a card: it is not in `ReportCards`). */
   extraWork?: ExtraWorkLine[];
   note?: { text: string };
   glossary?: GlossaryEdits;
@@ -262,7 +262,7 @@ export interface DraftPatch {
   wins?: WinCard[] | null;
   drops?: DropCard[] | null;
   priorities?: PriorityCard[] | null;
-  /** Lines this draft adds to "What we did this month" (up to 12); null removes them. */
+  /** Lines this draft adds to "Progress We Made For You" (up to 12); null removes them. */
   extraWork?: ExtraWorkLine[] | null;
   note?: { text: string } | null;
   glossary?: Record<string, string | null | false>;
