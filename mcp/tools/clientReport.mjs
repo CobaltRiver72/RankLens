@@ -106,13 +106,14 @@ async function gbpFor(p, month, enc = encodeURIComponent) {
 }
 
 /** One client's report from the tables already read. */
-export async function reportFor(p, { month, today, preparedBy, tables, withResults, share = null, hidden = [], selection = {}, kpis = [], shareAt = null }) {
+export async function reportFor(p, { month, today, preparedBy, tables, withResults, share = null, hidden = [], selection = {}, kpis = [], shareAt = null, aiInReport = true }) {
   let reportSettings = p.reportSettings;
   if (!reportSettings) {
     const body = await soft(async () => (await authedFetch(`/api/reports/settings?client=${encodeURIComponent(p.id)}`)).json());
     reportSettings = body?.settings;
   }
-  const settings = settingsOf({ settings: reportSettings });
+  // A client whose package shows no AI data (Fix 11) is built without AI at all: its AI sources are off for this report only; the saved settings are not changed.
+  const settings = aiInReport ? settingsOf({ settings: reportSettings }) : (() => { const s = settingsOf({ settings: reportSettings }); return { ...s, sources: { ...s.sources, aiAnswers: false, aiOverview: false } }; })();
   const sources = settings.sources;
   selection = { ...selection, rankings: { ...selection.rankings, devices: reportDevices(settings) } };
   hidden = [...new Set([...hidden, "authority", ...(!sources.ranks ? ["rankings", "marketChanges", "googleShots"] : []), ...(!sources.searchConsole ? ["search"] : []), ...(!sources.mapGrid ? ["mapGrid"] : []), ...(!sources.businessProfile ? ["gbp", "gbpTable"] : []), ...(!sources.aiAnswers ? ["ai"] : []), ...(!sources.analytics ? ["analytics"] : [])])];
@@ -163,7 +164,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   }
   // Each tracked search against the AI tools and Google's AI box (free reads of stored answers).
   let aiKeywords = null;
-  try {
+  if (aiInReport) try {
     const res = await authedFetch(`/api/ai/report-keywords?client=${encodeURIComponent(p.id)}&month=${encodeURIComponent(month)}`);
     const body = await res.json().catch(() => null);
     if (res.ok && body?.ok) aiKeywords = body.part ?? null;
@@ -172,7 +173,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   }
   // What the AIs said in the month, from the server's AI tracker (nothing when it has no answers for the month: then no section).
   let ai = null;
-  try {
+  if (aiInReport) try {
     const res = await authedFetch(`/api/ai/report?client=${encodeURIComponent(p.id)}&month=${encodeURIComponent(month)}`);
     const body = await res.json().catch(() => null);
     if (res.ok && body?.ok) ai = body.part ?? null;
@@ -228,7 +229,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
     }
   }
   // Your share of the market: the stored snapshots of the month and the month before, handed in by the server (nothing is read or spent here).
-  const marketShare = share ? buildMarketShare(share.now, share.before) : null;
+  const marketShare = share ? buildMarketShare(share.now, share.before, { aiFree: !aiInReport }) : null;
   const dataStates={analytics:analyticsSourceState(analyticsSnapshot,{enabled:sources.analytics,configured:!!p.ga4?.propertyId,error:analyticsError})};
   if(!analytics&&sources.analytics)analyticsNote=dataStates.analytics.reason;
   const gatherInput=reportSources({ client: { id: p.id, name: p.name, domain: p.domain || undefined, cities:p.cities??[], knownQueryAreas:(tables.project??[]).flatMap(x=>x.cities??[]) }, month, today, preparedBy, marketShare, hidden, readers, gscNote, tables: { ...tables, issueEvents }, workNotes, range, ai, local, rankings, authority, market: marketChanges, issueAfter, analytics, analyticsNote, gbp, aiKeywords }, settings);

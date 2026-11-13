@@ -38,12 +38,14 @@ import { buildSinceReport, renderSinceHtml } from "../src/lib/report/since.ts";
 import { buildYearReport, renderYearHtml } from "../src/lib/report/year.ts";
 import { buildPortfolio, portfolioRow, renderPortfolioHtml } from "../src/lib/report/portfolio.ts";
 import { packageReport } from "../src/lib/packages/report.ts";
+import { aiInReportOf } from "../src/lib/packages/model.ts";
+import { AI_PLACES } from "../src/lib/report/marketShare.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { SP_BRAND, brandKey, brandLabel, choiceOf, resolveBrand } from "../src/lib/report/brand/brands.ts";
 import { readJsonBody } from "./v1Api.mjs";
 import { MONTH_RE, Locked } from "./reportStore.mjs";
 import { startedDay } from "../src/lib/report/startDate.ts";
-import { hasReading, monthBefore, snapshotOf, unavailableSnapshot, viewOf } from "../src/lib/market/share.ts";
+import { hasReading, monthBefore, snapshotOf, unavailableSnapshot, viewOf, withoutPlaces } from "../src/lib/market/share.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -335,7 +337,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const decorated = { ...base, ...(selectedPublications ? {publicationCampaigns:selectedPublications}:{}), ...(arranged?{publicationHighlightOrder:arranged.order}:{}), ...(clientPackage?{clientPackage,nextClientPackage:packages.peek(clientId,base.client.name,next),notes:[...(base.notes??[]).filter(n=>!n.startsWith("Package: ")),...clientPackage.warnings.map(w=>"Package: "+w)]}:{}), editorial:resolveEditorial(store.editorial?.get().settings, prefsFor(clientId), editsFor(clientId, month)), ...(custom ? { custom } : {}), ...(goals ? { goals } : {}) };
     const copyWarnings=copyFor(decorated,prefsFor(clientId).content,editsFor(clientId,month).content).warnings;
     decorated.readiness=reportReadiness(decorated,[...copyWarnings,...headlineNumberWarnings(decorated)]);
-    decorated.glossary = glossaryEntries(renderReportHtml(decorated).split('<section id="glossary">')[0], decorated.editorial);
+    decorated.glossary = glossaryEntries(renderReportHtml(decorated).split('<section id="glossary">')[0], decorated.editorial, { ai: aiInReportOf(decorated.clientPackage) });
     return decorated;
   }
   /** A draft's page and data drawn again from what is stored now (a goal, a preference or an edit changed). An approved report is never touched (Locked). */
@@ -359,13 +361,13 @@ export function createReportService({ store, vault, buildFor, available = null, 
     return p;
   }
   /** The default builder: the same code the MCP's report used, run inside the server on the vault's tables. */
-  async function defaultBuild(p, month, { preparedBy, share = null, hidden = [], selection = {}, kpis = [], shareAt = null } = {}) {
+  async function defaultBuild(p, month, { preparedBy, share = null, hidden = [], selection = {}, kpis = [], shareAt = null, aiInReport = true } = {}) {
     const { reportFor } = await import("../mcp/tools/clientReport.mjs");
     const { readTables, clearTableCache } = await import("../mcp/vaultWrite.mjs");
     // A report is built from the vault as it is now, not from a table read a moment ago (the Work Log was just written by the evidence run).
     clearTableCache();
     const { tables } = await readTables(TABLES);
-    return reportFor({ ...p, reportSettings: settingsOf(prefsFor(p.id)), domain: projectDomain(p) ?? undefined }, { month, today: await ownerDate(), preparedBy, tables, withResults: true, share, hidden, selection, kpis, shareAt });
+    return reportFor({ ...p, reportSettings: settingsOf(prefsFor(p.id)), domain: projectDomain(p) ?? undefined }, { month, today: await ownerDate(), preparedBy, tables, withResults: true, share, hidden, selection, kpis, shareAt, aiInReport });
   }
   const make = buildFor ?? defaultBuild;
   // One bounded, version-checked set of reporting tables per read phase; writes stay outside the reused phase.
@@ -739,11 +741,14 @@ export function createReportService({ store, vault, buildFor, available = null, 
       const kept = Array.isArray(hide) ? hide.filter((x) => HIDEABLE.has(x)) : ownerHiddenOf(cur?.report);
       // ...and what the client's preferences or this draft's edits leave out.
       const hidden = [...new Set([...kept, ...(resolveCustom(prefsFor(clientId), editsFor(clientId, month))?.hidden ?? []).filter((x) => HIDEABLE.has(x))])];
-      const share = await shareFor(clientId, month).catch(() => null);
+      // Only Foundation, Clarity and Growth show AI data (Kalraj, 2026-11-13). For any other package the report is built without AI: no AI answers, and the search visibility score is worked out without the AI places.
+      const aiInReport = packages ? aiInReportOf(packages.peek(clientId, p.name, month)) : true;
+      const shareAll = await shareFor(clientId, month).catch(() => null);
+      const share = shareAll && !aiInReport ? { now: withoutPlaces(shareAll.now, AI_PLACES), before: withoutPlaces(shareAll.before, AI_PLACES) } : shareAll;
       const resolved = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
       // The stored Share of market snapshot of any month (a chart block reads two); only what is stored, never taken here.
-      const shareAt = async (m) => shareWithSettings(clientId, m, store.marketShare.get(clientId, m)?.snapshot ?? null);
-      const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden, selection: { ...resolved?.selection, rankings: { ...resolved?.selection?.rankings, devices: reportDevices(settingsOf(prefsFor(clientId))) } }, kpis: resolved?.kpis ?? [], shareAt });
+      const shareAt = async (m) => { const one = await shareWithSettings(clientId, m, store.marketShare.get(clientId, m)?.snapshot ?? null); return aiInReport ? one : withoutPlaces(one, AI_PLACES); };
+      const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden, selection: { ...resolved?.selection, rankings: { ...resolved?.selection?.rankings, devices: reportDevices(settingsOf(prefsFor(clientId))) } }, kpis: resolved?.kpis ?? [], shareAt, aiInReport });
       const contextTables=(await vault.read(["servicePage","trackedKeyword"]))?.tables??{};
       if(built.gbp)built.gbp=relevantProfileOpportunities(built.gbp,(contextTables.servicePage??[]).filter(s=>s.projectId===clientId),p.business);
       const candidates=await publicationOptions(clientId);if(candidates)built.publicationCandidates=candidates;

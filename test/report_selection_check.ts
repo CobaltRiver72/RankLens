@@ -112,8 +112,9 @@ const row = (part: ReturnType<typeof buildRankings>, kw: string) => part!.keywor
   assert.deepEqual(pinned!.keywords.map((k) => k.keyword), ["keyword c", "keyword b"], "pinned first, in the order given, then the limit");
   // devices: the phone as the main column, or no phone column
   const phoneOnly = buildRankings(checks, [], ID, "2026-10", { selection: { devices: ["mobile"] } });
-  assert.deepEqual(phoneOnly!.keywords.map((k) => k.keyword), ["keyword a"], "only the searches that have a phone check");
-  assert.equal(phoneOnly!.keywords[0].google.end, 9);
+  // Since 2026-11-13: phone first; a search with no phone check falls back to its computer check (shown as plain "Google"), so none vanishes.
+  assert.deepEqual([...phoneOnly!.keywords.map((k) => k.keyword)].sort(), ["keyword a", "keyword b", "keyword c"], "every search shows: phone where checked, else the computer check");
+  assert.equal(phoneOnly!.keywords.find((k) => k.keyword === "keyword a")!.google.end, 9, "keyword a, which has a phone check, shows the phone position");
   assert.equal(buildRankings(checks, [], ID, "2026-10", { selection: { devices: ["desktop"] } })!.keywords.some((k) => k.phone), false);
   ok("rankings: two keywords with different before and after days in one report, a default for rows without their own, vs the start, include / exclude / pin / limit, the phone as main column, each row's own dates printed in plain words");
 }

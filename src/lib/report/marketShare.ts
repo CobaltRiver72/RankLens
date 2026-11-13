@@ -16,6 +16,9 @@ import { SHARE_PLACE_WORD, buildCharts, chartPalette, renderBars, renderDonut, t
 
 export { SHARE_PLACE_WORD };
 
+/** The two places that are AI: left out of a report for a package that shows no AI data. */
+export const AI_PLACES = ["ai", "aiOverview"] as const;
+
 /** How many markets get a block of their own; the rest are counted. */
 export const MAX_MARKET_BLOCKS = 6;
 
@@ -54,6 +57,10 @@ export interface MarketSharePart {
   more: number;
   /** The numbers behind the donut and the "Where you show up" bars (src/lib/report/marketCharts.ts). Absent in a report stored before the pictures. */
   charts?: MarketCharts;
+  /** Built from a snapshot with the AI places taken out (a client whose report shows no AI data): the score was computed without AI. */
+  aiFree?: boolean;
+  /** AI is off for this client but this part was built before that rule: its score still has AI in it, so the page does not show the score until the report is rebuilt. */
+  scorePending?: boolean;
 }
 
 const WORD_MOVE: Record<"up" | "down", string> = { up: "up", down: "down" };
@@ -98,7 +105,7 @@ const blockOf = (m: MarketView): MarketShareBlock => ({
  * The report part from the month's snapshot and the one before. Null when the month has no snapshot, it is "unavailable", or no market has a share: the report
  * then has no section (never an empty one).
  */
-export function buildMarketShare(now: ShareSnapshot | null | undefined, before: ShareSnapshot | null | undefined): MarketSharePart | null {
+export function buildMarketShare(now: ShareSnapshot | null | undefined, before: ShareSnapshot | null | undefined, o: { aiFree?: boolean } = {}): MarketSharePart | null {
   if (!now || now.kind === "unavailable") return null;
   const v = viewOf(now, before ?? null);
   const have = v.markets.filter((m) => m.share != null);
@@ -108,8 +115,8 @@ export function buildMarketShare(now: ShareSnapshot | null | undefined, before: 
   // One market named: its title; several: "Across your N markets".
   const compared=overall.was==null?have:have.filter(m=>m.shareBefore!=null);
   const line = overallLine(overall, compared.length === 1 ? compared[0].title : null);
-  const charts = buildCharts(have, { share: v.overall.share, before: v.overall.before });
-  return { month: now.month, against: v.against?.month ?? null, sofar: now.kind === "sofar", overall, line, markets: blocks, more: Math.max(0, have.length - blocks.length), ...(charts ? { charts } : {}) };
+  const charts = buildCharts(have, { share: v.overall.share, before: v.overall.before }, o.aiFree ? AI_PLACES : []);
+  return { month: now.month, against: v.against?.month ?? null, sofar: now.kind === "sofar", overall, line, markets: blocks, more: Math.max(0, have.length - blocks.length), ...(charts ? { charts } : {}), ...(o.aiFree ? { aiFree: true } : {}) };
 }
 
 /** The headline lines this part gives the report's opening. */
@@ -163,5 +170,5 @@ export function renderMarketShareHtml(p: MarketSharePart, brand?: BrandSpec | nu
     .join("");
   const more = p.more ? `<p class="sub">And ${p.more} more market${p.more === 1 ? "" : "s"}, which RankLens tracks the same way.</p>` : "";
   const note = p.sofar ? "These are the numbers so far this month." : "";
-  return `<section><h2>Your search visibility</h2><p class="sub">${esc(P(p.line))} Search visibility is your average showing on Google, the Google map, the map grid and AI answers across the searches we track, out of 100. Only places with enough readings count; markets are weighted by search demand when it is known. It is not a share of market sales. ${esc(note)}</p><p class="small">${esc(marketShareScope(p))}</p>${renderShareCharts(p, brand, choice)}${blocks}${more}</section>`;
+  return `<section><h2>Your search visibility</h2><p class="sub">${esc(P(p.line))} Search visibility is your average showing on Google, the Google map${p.aiFree ? " and" : ","} the map grid${p.aiFree ? "" : " and AI answers"} across the searches we track, out of 100. Only places with enough readings count; markets are weighted by search demand when it is known. It is not a share of market sales. ${esc(note)}</p><p class="small">${esc(marketShareScope(p))}</p>${renderShareCharts(p, brand, choice)}${blocks}${more}</section>`;
 }

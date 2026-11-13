@@ -262,6 +262,8 @@ export interface ClientReport {
   readiness?: import("./health.ts").ReportReadiness;
   policy?: {version:string;name:string;comparisonBasis:string;[key:string]:unknown};
   clientPackage?: import('../packages/model.ts').ClientPackage;
+  /** Set when the client's package shows no AI data (src/lib/report/aiOff.ts): the page leaves every trace of AI out. */
+  aiOff?: boolean;
   nextClientPackage?: import("../packages/model.ts").ClientPackage;
   setup?: {asOf:string;baselineOn:string|null;keywords:number;scheduledGrids:number;completedScans:number;prompts:number;answers:number;services:{name:string;url?:string;state:string;query?:string;queries?:string[];date?:string}[];version:string;cohort:string};
   firstLook?: import('./firstLook.ts').FirstLookPart;

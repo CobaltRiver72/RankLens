@@ -220,6 +220,10 @@ export const WORK_KINDS: WorkKind[] = [
   { key: "monthly-report", label: "Monthly SEO report", area: "reporting", subject: "site" },
   { key: "client-call", label: "Client call / check-in", area: "reporting", subject: "site" },
   { key: "audit", label: "Audit / review", area: "reporting", subject: "site" },
+  // Recorded only when the work was done; the monthly report prints a plain line for each (src/lib/report/progressLines.ts).
+  { key: "ai-sources", label: "AI: websites AI tools cite", area: "reporting", subject: "site" },
+  { key: "ai-compare", label: "AI: named vs nearby competitors", area: "reporting", subject: "site" },
+  { key: "map-report", label: "Local area map report", area: "reporting", subject: "site" },
 ];
 
 export const WORK_KIND_BY_KEY = new Map(WORK_KINDS.map((k) => [k.key, k]));

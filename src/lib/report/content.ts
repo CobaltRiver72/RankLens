@@ -262,7 +262,7 @@ export function clientCopyItems(items:CopyItem[]):CopyItem[] {
 }
 
 /** Final client presentation: retain source text and dates in the report model. */
-export function clientPresentationHtml(html:string,startedOn?:string,month?:string,searchPeriod?:{start:string;end:string},leadAction?:string,hasVisibility=false,hasAi=false,connectedLeadDetail?:string,page1?:{value:string;detail:string},publishedPress=false):string {
+export function clientPresentationHtml(html:string,startedOn?:string,month?:string,searchPeriod?:{start:string;end:string},leadAction?:string,hasVisibility=false,hasAi=false,connectedLeadDetail?:string,page1?:{value:string;detail:string},publishedPress=false,aiOff=false):string {
   const root=parse(html), skip=new Set(['head','style','script','svg']);
   const nodes=(n:Node):Node[]=>n.raw!==undefined?(/^</.test(n.raw)?[]:[n]):n.children.flatMap(nodes);
   const erase=(n:Node)=>{n.open='';n.close='';n.children=[];};
@@ -280,7 +280,7 @@ export function clientPresentationHtml(html:string,startedOn?:string,month?:stri
     if(inHonest && preWorkCorrection && ['p','span'].includes(n.tag)) {const parts=nodes(n),raw=parts.map(x=>x.raw).join('');for(const match of [...raw.matchAll(/\bthese results (?:come|are|were) before our work(?: began| started)?\b/gi)].reverse()){const start=match.index!,end=start+match[0].length;let pos=0,inserted=false;for(const p of parts){const value=p.raw!,a=Math.max(0,start-pos),b=Math.min(value.length,end-pos);if(a<b){p.raw=value.slice(0,a)+(inserted?'':preWorkCorrection)+value.slice(b);inserted=true;}pos+=value.length;}}}
     if(page1 && attr(n,'data-page1-tile')==='true'){for(const [className,value] of [['num',page1.value],['small',page1.detail]]){const part=n.children.find(c=>(attr(c,'class')??'').split(/\s+/).includes(className));if(part)part.children=[{tag:'raw',open:'',close:'',children:[],raw:esc(value)}];}}
     if(connectedLeadDetail && attr(n,'data-lead-rate-tile')==='true'){for(const part of nodes(n))part.raw=part.raw!.replace(/Lead tracking is not connected\.?/gi,esc(connectedLeadDetail));}
-    if(hasVisibility && attr(n,'data-visibility-tile')==='true'){const small=n.children.find(c=>(attr(c,'class')??'').split(/\s+/).includes('small'));if(small&&!/trend-icon/.test(JSON.stringify(small.children)))small.children=[{tag:'raw',open:'',close:'',children:[],raw:'Starting point. Blends your Google, map and AI results.'}];}
+    if(hasVisibility && attr(n,'data-visibility-tile')==='true'){const small=n.children.find(c=>(attr(c,'class')??'').split(/\s+/).includes('small'));if(small&&!/trend-icon/.test(JSON.stringify(small.children)))small.children=[{tag:'raw',open:'',close:'',children:[],raw:aiOff?'Starting point. Blends your Google and map results.':'Starting point. Blends your Google, map and AI results.'}];}
     if(inWork && ['li','p'].includes(n.tag) && internal.test(textOf(n))){erase(n);return;}
     if(inSearch && n.tag==='span'&&cls.includes('mk')){erase(n);return;}
     if(n.tag==='tr'&&/\b(?:Property total|Remaining query clicks unavailable)\b/i.test(textOf(n))){erase(n);return;}
@@ -356,6 +356,46 @@ export function clientPresentationHtml(html:string,startedOn?:string,month?:stri
     const note=!searchPeriod?`${name} is your starting month. Some results may be from before work began; others may have been checked afterward.`:searchPeriod.end<startedOn?`${name} is your starting month. The Google search results shown are from before work began.`:searchPeriod.start>=startedOn?`${name} is your starting month. The Google search results shown were measured after work began.`:`${name} is your starting month. The Google search results shown include time before and after work began.`;
     if(honest)honest.children.push({tag:'p',open:'<p class="starting-month-note">',close:'</p>',children:[{tag:'raw',open:'',close:'',children:[],raw:esc(note)}]});
   }
+  const draw=(n:Node):string=>n.raw!==undefined?n.raw:n.open+n.children.map(draw).join('')+n.close;
+  return draw(root);
+}
+
+/**
+ * The last guard for a client whose package shows no AI data: whatever AI wording is still on the finished page (a saved edit, a custom block, an old note) goes,
+ * one small unit at a time: a list line, a paragraph, a table row or column, a card or a tile, or a whole section whose title is about AI. Everything else the owner
+ * wrote stays. The opening note is never touched (it may say people ask ChatGPT: general news, no client data).
+ */
+export function stripAiHtml(html:string,trace:(s:string)=>boolean):string {
+  const root=parse(html),skip=new Set(['head','style','script','svg']);
+  const erase=(n:Node)=>{n.open='';n.close='';n.children=[];};
+  const cls=(n:Node)=>(attr(n,'class')??'').split(/\s+/);
+  const unit=(n:Node)=>['li','p','tr','figcaption'].includes(n.tag)||n.tag==='div'&&['win','step','tile'].some(c=>cls(n).includes(c));
+  const rowsOf=(t:Node)=>{const rows:Node[]=[];const collect=(x:Node)=>{if(x!==t&&x.tag==='table')return;if(x.tag==='tr')rows.push(x);else x.children.forEach(collect);};collect(t);return rows;};
+  const cells=(row:Node)=>row.children.filter(c=>c.tag==='td'||c.tag==='th');
+  function walk(n:Node){
+    if(skip.has(n.tag))return;
+    const id=attr(n,'id');
+    if(id==='note'||cls(n).includes('report-note'))return;
+    if(n.tag==='section'&&(id==='ai'||id==='aiKeywords')){erase(n);return;}
+    if(n.tag==='section'&&n.children.some(c=>/^h[1-3]$/.test(c.tag)&&trace(textOf(c)))){erase(n);return;}
+    if(n.tag==='table'){
+      const rows=rowsOf(n),head=rows.find(r=>cells(r).some(c=>c.tag==='th'));
+      const bad=head?cells(head).flatMap((c,i)=>trace(textOf(c))?[i]:[]):[];
+      if(bad.length)for(const row of rows){const cs=cells(row);for(const i of bad)if(cs[i])erase(cs[i]);}
+    }
+    // A plain paragraph or list line keeps its other sentences: only the sentences about AI go.
+    if((n.tag==='p'||n.tag==='li'||n.tag==='div')&&n.children.length>0&&n.children.every(c=>c.raw!==undefined&&!/^</.test(c.raw))){
+      const raw=n.children.map(c=>c.raw).join('');
+      if(trace(raw)){
+        const kept=raw.split(/(?<=[.!?])\s+/).filter(x=>!trace(x)).join(' ');
+        if(!kept.trim())erase(n);else n.children=[{tag:'raw',open:'',close:'',children:[],raw:kept}];
+      }
+      return;
+    }
+    if(unit(n)&&trace(textOf(n))){erase(n);return;}
+    n.children.forEach(walk);
+  }
+  walk(root);
   const draw=(n:Node):string=>n.raw!==undefined?n.raw:n.open+n.children.map(draw).join('')+n.close;
   return draw(root);
 }

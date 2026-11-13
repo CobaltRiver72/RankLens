@@ -74,10 +74,10 @@ const ID = { domain: "shop.example", cids: ["c-you"], names: ["The Shop"] };
   assert.deepEqual(g.map((x) => x.label), ["Pages cleaned up", "Page improvements", "Internal links", "Google Business Profile", "Other"], "in the shop owner's order; empty groups left out");
   assert.equal(g[0].items[0].proven, true);
   assert.equal(g[0].items[0].beforeAfter, undefined, "a redirect keeps page addresses in its proof: the client line says it in words, so the addresses stay off the page");
-  assert.equal(g[1].items[0].line, "Page wording on your ceramic coating page.", "no client line: the kind of work and the page, never the internal title");
+  assert.equal(g[1].items[0].line, "Improved the content on your ceramic coating page.", "no client line: the Fix 10 line for the kind of work, with the page's own service, never the internal title");
   assert.equal(g[1].items[0].proven, false, "a tick is not 'seen by RankLens'");
   assert.equal(g[3].items[0].beforeAfter, "12 → 31");
-  assert.equal(g[2].items[0].line, "Links between your pages.", "a client line that names the agency is never printed: the standard wording instead");
+  assert.equal(g[2].items[0].line, "Connected your service and location pages with stronger internal links.", "a client line that names the agency is never printed: the standard wording instead");
   assert.equal(defaultLine({ id: "x", kind: "schema", title: "t", subjectKind: "page", subjectValue: "https://shop.example/" }), "Business details code (schema) on your home page.");
   ok("work groups: shop-owner order, the plain line (or the standard wording), 'seen by RankLens' only for evidence, before → after kept, a line with the agency's name never printed");
 }
@@ -119,7 +119,7 @@ const ID = { domain: "shop.example", cids: ["c-you"], names: ["The Shop"] };
     market: [{ keyword: "ceramic coating near me", day: "2026-10-12", text: "Google now shows more directories for \"ceramic coating near me\"." }, { keyword: "x", day: "2026-10-13", text: "Shop<b></b>Positioner changed it." }],
   }));
   assert.ok(r.headline.length <= 5 && r.headline.length >= 3, "3–5 lines");
-  assert.match(r.headline[0], /reached the top 3 on Google \(computer\): ceramic coating naples/, "the biggest win leads");
+  assert.match(r.headline[0], /reached the top 3 on Google: ceramic coating naples/, "the biggest win leads, with no device word");
   assert.ok(r.headline.some((h) => /reached the top 3 on the Google map/.test(h)));
   assert.ok(r.headline.some((h) => /3 pieces of work finished: 1 page clean-up, 1 page improvement, 1 press item\./.test(h)));
   assert.equal(r.market[1].text, "Google's results for \"x\" changed.", "a market line that names the agency is replaced");

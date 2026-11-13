@@ -54,11 +54,13 @@ const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const pct = (v: number) => Math.max(0, Math.min(100, Math.round(v)));
 
 /** The charts' numbers from the markets that have a share (the same markets the table draws). Null when there is nothing to draw. */
-export function buildCharts(markets: readonly MarketView[], overall: { share: number | null; before: number | null }): MarketCharts | null {
+export function buildCharts(markets: readonly MarketView[], overall: { share: number | null; before: number | null }, skip: readonly SharePlace[] = []): MarketCharts | null {
   if (overall.share == null || !markets.length) return null;
   const bars: PlaceBar[] = [];
   const notMeasured: MarketCharts["notMeasured"] = [];
   for (const place of SHARE_PLACES) {
+    // A place the client's report leaves out altogether (AI, for a package without AI) is neither drawn nor named as not measured.
+    if (skip.includes(place)) continue;
     const cells = markets.map((m) => m.places.find((p) => p.place === place)).filter((p): p is NonNullable<typeof p> => !!p && p.measured && p.value != null);
     if (!cells.length) {
       notMeasured.push({ place, word: SHARE_PLACE_WORD[place] });
