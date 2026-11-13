@@ -318,7 +318,27 @@ const lastMonthOf = (now) => {
  * @param {(client: string, month: string) => Promise<{ bytes: Uint8Array, stored: { status: string, report?: { client?: { name?: string } } } }>} [o.reportPdf]  prints a stored monthly report (reportService.pdfFor); throws with a status (404 no report, 429 busy, 424 Chrome failed)
  * @param {string} [o.baseUrl]
  */
+/** One PDF at a time, and a short wait (not an error) when the PDF maker is busy with another job. */
+export function serialPdf(make, { tries = 6, waitMs = 5000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  let chain = Promise.resolve();
+  return (...args) => {
+    const run = chain.then(async () => {
+      for (let i = 0; ; i++) {
+        try {
+          return await make(...args);
+        } catch (e) {
+          if (e?.status !== 429 || i >= tries - 1) throw e;
+          await sleep(waitMs);
+        }
+      }
+    });
+    chain = run.catch(() => {});
+    return run;
+  };
+}
+
 export function createSlackTools({ listReports = null,  handlers, store, listClients, readReport, reportPdf = null, baseUrl = "", now = Date.now, workflow = null, closeWork = null }) {
+  if (reportPdf) reportPdf = serialPdf(reportPdf);
   let loaded = null;
   // The client list, kept half a minute: a question can name a client several times.
   let clientsAt = 0;
