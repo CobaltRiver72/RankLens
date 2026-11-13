@@ -222,7 +222,7 @@ const reset = () => ((slackCalls.length = 0), (openaiCalls.length = 0), (openaiS
   assert.equal(posts().length, 1);
   const again = await slackPost(ev); // the same event id, sent again
   assert.equal(again.code, 200);
-  const retry = await slackPost(mention("with a retry header"), { headers: { "x-slack-retry-num": "1" } });
+  const retry = await slackPost(ev, { headers: { "x-slack-retry-num": "1" } });
   assert.equal(retry.code, 200, "a retry is acknowledged");
   assert.equal(posts().length, 1, "…and not answered again");
   assert.equal(openaiCalls.length, 1);

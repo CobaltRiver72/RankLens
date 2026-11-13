@@ -41,6 +41,7 @@ import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { applyPatch, isTableName, tableSpans, tablesBody, validateOps } from "./vaultPatch.mjs";
 import { hashesOffThread } from "./vaultHashes.mjs";
+import { createVaultTableCache } from "./vaultTableCache.mjs";
 import { scanVault } from "./vaultScan.mjs";
 import { actorOf, createActivityLog, cursorOf } from "./activityLog.mjs";
 import { checkGuards, guardSlices, guardSlicesOfFile, refusal } from "./vaultGuards.mjs";
@@ -303,6 +304,7 @@ export function createVaultRoutes(opts) {
   // The scope belongs to this vault instance and expires with the caller; it is never a global cache.
   const readSnapshots = new AsyncLocalStorage();
   const snapshotTables = new Set(["project", "workItem", "linkPlanItem", "prRelease", "syndication", "issue", "annotation", "googleUpdate", "trackedKeyword", "servicePage", "profileEntry", "reportAgency", "sitePage"]);
+  const tableCache = createVaultTableCache({file, allowed:snapshotTables});
   function withReadSnapshot(snapshot, fn) {
     const names = Object.keys(snapshot?.tables ?? {});
     if (!Number.isFinite(snapshot?.mtimeMs) || names.length > 13 || !names.every(name => snapshotTables.has(name) && Array.isArray(snapshot.tables[name]))) {
@@ -814,12 +816,12 @@ export function createVaultRoutes(opts) {
             : ((await readSidecar())?.tables ?? null);
       if (stagedPath) {
         await syncFile(stagedPath);
-        await fs.rename(stagedPath, file); // atomic swap
+        await fs.rename(stagedPath, file); tableCache.clear(); // atomic swap
       } else {
         const tmp = tmpPath(dataDir, "ranklens-vault"); // unique per write — no shared-path rename race
         await fs.writeFile(tmp, data);
         await syncFile(tmp);
-        await fs.rename(tmp, file); // atomic swap
+        await fs.rename(tmp, file); tableCache.clear(); // atomic swap
       }
       await maybeBackup(outgoing, prevCounts, data, nextCounts);
     } finally {
@@ -1363,6 +1365,20 @@ export function createVaultRoutes(opts) {
     if (scoped && q.get("hashes") !== "1" && names.every(name => Object.hasOwn(scoped.tables, name)) && await mtime() === scoped.mtimeMs) {
       return sendJson(res, 200, { ok: true, mtimeMs: scoped.mtimeMs, tables: Object.fromEntries(names.map(name => [name, scoped.tables[name]])) });
     }
+    if (q.get("hashes") !== "1") {
+      const cached = await tableCache.read(names).catch(() => null);
+      if (cached !== null) {
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "application/json");
+        res.setHeader("Cache-Control", "no-store");
+        if (/\bgzip\b/.test(String(req.headers["accept-encoding"] || ""))) {
+          res.setHeader("Content-Encoding", "gzip");
+          const zipped = await new Promise((resolve,reject)=>zlib.gzip(cached,(error,body)=>error?reject(error):resolve(body)));
+          res.end(zipped);
+        } else res.end(cached);
+        return;
+      }
+    }
     let fh;
     try {
       fh = await fs.open(file, "r");
@@ -1552,7 +1568,7 @@ export function createVaultRoutes(opts) {
       const tmp = tmpPath(dataDir, "ranklens-vault"); // unique per write — no shared-path rename race
       await fs.writeFile(tmp, content);
       await syncFile(tmp);
-      await fs.rename(tmp, file);
+      await fs.rename(tmp, file); tableCache.clear();
       await writeSidecar((await mtime()) ?? 0, counts).catch(() => {});
       await fs.unlink(virginSentinel).catch(() => {});
       return sendJson(res, 200, { ok: true, mtimeMs: await mtime() });
@@ -1580,7 +1596,7 @@ export function createVaultRoutes(opts) {
         },
         swapIn: async (staged, counts) => {
           await syncFile(staged);
-          await fs.rename(staged, file);
+          await fs.rename(staged, file); tableCache.clear();
           const m = (await mtime()) ?? 0;
           await writeSidecar(m, counts);
           guardCache = null;

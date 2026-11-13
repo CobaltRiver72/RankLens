@@ -40,6 +40,7 @@
 // ---------------------------------------------------------------------------
 
 import http from "node:http";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import crypto from "node:crypto";
 import { gzipSync } from "node:zlib";
 import fs from "node:fs/promises";
@@ -151,6 +152,12 @@ process.env.RANKLENS_COMPANION_TOKEN = COMPANION_TOKEN; // the imported companio
 process.env.RANKLENS_DATA_DIR = process.env.RANKLENS_DATA_DIR || path.join(STATE_DIR, "companion");
 
 const STARTED_AT = Date.now();
+/** Event-loop delay for /healthz: the worst and 99th-percentile pause since the last reset (reset about once a minute). */
+const loopHist = monitorEventLoopDelay({ resolution: 20 });
+loopHist.enable();
+let loopLast = { max: 0, p99: 0 };
+setInterval(() => { loopLast = { max: Math.round(loopHist.max / 1e6), p99: Math.round(loopHist.percentile(99) / 1e6) }; loopHist.reset(); }, 60_000).unref();
+const loopLag = () => ({ lastMinute: loopLast, now: { max: Math.round(loopHist.max / 1e6) || 0, p99: Math.round(loopHist.percentile(99) / 1e6) || 0 } });
 
 // --- startup validation ---------------------------------------------------
 // Fail loudly at boot rather than serving something subtly wrong. A missing
@@ -639,7 +646,9 @@ async function handleRequestInner(req, res) {
       // `market`: the market store ("starting", "on", "unavailable"). `up`: which other optional parts came up (booleans only, no detail), so a deploy
       // can be checked from outside: a part that failed to start (a missing package) used to leave only a log line.
       // `errors`: uncaught exceptions and unhandled rejections since start (the process exits after 5 exceptions in 10 minutes).
-      return json(res, 200, { app: "ranklens", startedAt: STARTED_AT, uptimeS: Math.round((Date.now() - STARTED_AT) / 1000), market: marketState, up: { ...marketUp }, errors: { uncaught: crashes.uncaught, rejections: crashes.rejections } });
+      // `loopLagMs`: how long the one Node thread was busy and could answer nobody, over the last minute or so (worst, and the 99th percentile).
+      // A big number here is why the app and the Slack bot feel slow: some job held the thread.
+      return json(res, 200, { app: "ranklens", startedAt: STARTED_AT, uptimeS: Math.round((Date.now() - STARTED_AT) / 1000), market: marketState, up: { ...marketUp }, errors: { uncaught: crashes.uncaught, rejections: crashes.rejections }, loopLagMs: loopLag() });
     }
 
     if (pathname === "/auth/me") {
@@ -1404,7 +1413,19 @@ async function startSlack() {
     return reportStore.get(client,month,{body:true});
   };
   let reads;
-  const readClient = createSlackData({get,readIssues:async id=>{const {readTables}=await import("../mcp/vaultWrite.mjs");return ((await readTables(["issue"])).tables.issue??[]).filter(i=>i.projectId===id);}, reads:async()=>reads ??= await captureMcpReads(),readReport});
+  // The issue table is read ONCE and kept half a minute, grouped by client: the 15-minute watch reads every client in a row, and used to copy the
+  // whole table again for each of them.
+  let issuesAt = 0, issuesByClient = null;
+  const readIssues = async id => {
+    if (!issuesByClient || Date.now() - issuesAt > 30_000) {
+      const {readTables}=await import("../mcp/vaultWrite.mjs");
+      const next = new Map();
+      for (const i of (await readTables(["issue"])).tables.issue??[]) next.get(i.projectId)?.push(i) ?? next.set(i.projectId,[i]);
+      issuesByClient = next; issuesAt = Date.now();
+    }
+    return issuesByClient.get(id) ?? [];
+  };
+  const readClient = createSlackData({get,readIssues, reads:async()=>reads ??= await captureMcpReads(),readReport});
   const workflow = createSlackWorkflow({store:slackStore,listClients,readClient,readReport,baseUrl:PUBLIC_BASE_URL,
     quoteFresh:(id,text,data)=>quoteSlackFresh(get,id,text,data),
     buildReport: async (clientId,month) => {
@@ -1435,9 +1456,14 @@ async function startSlack() {
   const cycle = createSlackCycle({store:slackStore,readReport,
     listReports:async month=>{
       if (!reportsApi || !reportStore) throw new Error("Reports are starting up");
-      if(month)return reportsApi.list(month);
+      return reportsApi.list(month);
+    },
+    listApprovedReports:async since=>{
+      if (!reportStore) throw new Error("Reports are starting up");
+      const rows=reportStore.approvedSince(since).filter(r=>!slackStore.hasDelivery(`approved-handoff:${r.client}:${r.month}:${r.approvedAt}`));
+      if (!rows.length) return [];
       const names=new Map((await listClients()).map(c=>[c.id,c.name]));
-      return reportStore.months().flatMap(m=>reportStore.list(m).map(r=>({...r,name:names.get(r.client)}))).filter(r=>names.has(r.client));
+      return rows.filter(r=>names.has(r.client)).map(r=>({...r,name:names.get(r.client)}));
     },
     buildReport:(clientId,month)=>reportsApi.build({clientId,month}),
     reportPdf:(client,month)=>reportsApi.pdfFor({client,month}),

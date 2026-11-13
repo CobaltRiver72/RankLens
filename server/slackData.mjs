@@ -9,9 +9,9 @@ export function createSlackData({get, reads, readReport, readIssues = async()=>[
     if (r.isError) throw new Error('Read unavailable');
     return JSON.parse(r.content.filter(c=>c.type==='text').map(c=>c.text).join('\n'));
   };
-  return async function readClient(id) {
+  return async function readClient(id, {sections = null} = {}) {
     const q = encodeURIComponent(id), unavailable = [];
-    const read = async (key,fn) => {try {return await fn();} catch {unavailable.push(key);return null;}};
+    const read = async (key,fn) => {if (sections && !sections.includes(key)) return null; try {return await fn();} catch {unavailable.push(key);return null;}};
     const [info,setup,website,gbp,rankings,grids,work,report,roster,health,changes,pageScores,issues] = await Promise.all([
       read('client facts',()=>parse('get_project',{project:id})),
       read('setup',()=>parse('onboarding_status',{project:id})),

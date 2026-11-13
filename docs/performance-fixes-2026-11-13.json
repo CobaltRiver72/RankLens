@@ -1,0 +1,95 @@
+{
+  "date": "2026-11-13",
+  "baseline": {
+    "originMainAtStart": "93e56bc5",
+    "mergedPerformanceBranch": "origin/claude/ranklens-slack-bot-perf-f78f9b",
+    "mergedPerformanceCommit": "c99c29e31a289a320c8fb0ad6e227382a69ea821",
+    "laterObservedOriginMain": "a86678c8847b7b5f38168dc748ee4a16436b8a1c",
+    "note": "Main advanced during the work. Branches preserve the freshly fetched starting baseline plus the requested merge."
+  },
+  "branchStrategy": "Stacked in the requested order. Each branch adds one fix on its predecessor. PM tests and deploys.",
+  "measurements": "Local fixtures only; no production latency improvement is claimed.",
+  "fixes": [
+    {
+      "branch": "codex/perf-01-task-reads",
+      "commit": "0099532",
+      "fixture": "One client with two pages of work items",
+      "before": {"sourceReads": 14, "unrelatedReads": 12},
+      "after": {"sourceReads": 2, "unrelatedReads": 0},
+      "slackSuitesPassed": 16,
+      "focusedTests": ["slack_task_reads_check", "slack_data_check", "slack_workflow_check"]
+    },
+    {
+      "branch": "codex/perf-02-report-sweep",
+      "commit": "239bac1",
+      "fixture": "120 reports, 20 KB report JSON and HTML each; one approval within the cutoff",
+      "before": {"rows": 120, "reportBodiesLoaded": 120, "milliseconds": 1.337},
+      "after": {"rows": 1, "reportBodiesLoaded": 0, "milliseconds": 0.032},
+      "slackSuitesPassed": 16,
+      "focusedTests": ["report_approval_read_check", "report_reopen_check", "slack_cycle_check"]
+    },
+    {
+      "branch": "codex/perf-03-watch-reads",
+      "commit": "2f37b34",
+      "fixture": "One client; all alerts, disabled alerts, tracking-only alerts and digest passes",
+      "before": {"sourcesPerClient": 13, "intervalMinutes": 15},
+      "after": {"sourcesPerClient": 5, "intervalMinutes": 15, "allAlertsDisabledSources": 0, "trackingOnlySources": 1},
+      "slackSuitesPassed": 17,
+      "focusedTests": ["slack_watch_reads_check", "slack_scheduler_check", "slack_workflow_check"]
+    },
+    {
+      "branch": "codex/perf-04-vault-cache",
+      "commit": "8d71d41",
+      "fixture": "72.42 MB synthetic vault; 5 cold and 20 warm reads; 10 simultaneous identical reads",
+      "before": {"coldP95Ms": 236.67, "concurrentScans": 10},
+      "after": {"warmP95Ms": 0.21, "concurrentScans": 1, "cacheBudgetBytes": 8388608, "perTableBudgetBytes": 1048576},
+      "slackSuitesPassed": 17,
+      "focusedTests": ["vault_table_cache_check", "report_vault_snapshot_check", "placement_inprocess_vault_check", "vault_patch_check", "vault_split_check"],
+      "coverage": ["external replacement", "in-place edits", "exact mtime for write preconditions", "fresh reads after writes", "stale writes stay 412", "caller isolation", "oversized table bypass", "concurrent scan sharing", "existing migration and streaming checks"]
+    },
+    {
+      "branch": "codex/perf-05-slack-deadline",
+      "fixture": "Signed unseen retry and eight signed events with stalled model bodies. Baseline bodies released after 220 ms; new test budget 160 ms per answer.",
+      "before": {"unseenRetryModelCalls": 0, "simultaneousModelCalls": 6, "busyReplies": 2, "batchMs": 265.1, "overallDeadlineMs": null},
+      "after": {"unseenRetryModelCalls": 1, "simultaneousModelCalls": 5, "busyReplies": 3, "batchMs": 172.4, "productionOverallDeadlineMs": 90000, "productionWorkBudgetMs": 85000, "productionFinalDeliveryBudgetMs": 5000, "perNetworkStageMaxMs": 60000},
+      "slackSuitesPassed": 18,
+      "focusedTests": ["slack_deadline_check", "slack_bot_check", "healthz_up_check"],
+      "coverage": ["unseen and duplicate retries", "five answer slots", "slot reuse", "hung headers and bodies", "hung history", "hung Slack delivery", "hung upload", "budget across model rounds", "no later model round or delivery after a late tool result", "connection failure", "HTTP 429"]
+    }
+  ],
+  "slackCommand": "for f in test/slack_*.mjs; do node \"$f\" || exit 1; done",
+  "workers": {
+    "status": "Conditional, not implemented",
+    "gate": "PM measures /healthz loopLagMs under representative ranking/report load after deploying fixes 1-5. Add workers only if pauses remain.",
+    "limitation": "Timers cannot preempt synchronous database work. The local health smoke test passed, but is not a production load measurement."
+  },
+  "deliveryLimit": "If Slack is unavailable, timeout delivery can fail; the answer slot is still released. Existing tool work may finish, while later model and Slack stages are blocked after expiry.",
+  "reviewFollowups": {
+    "cache": {
+      "branch": "codex/perf-06-cache-headroom",
+      "perTableBudgetBytes": 4194304,
+      "totalBudgetBytes": 16777216,
+      "oversizeLog": "Once per table per vault version, with full JSON byte size and estimated string memory; never includes row contents.",
+      "fixture": {
+        "projectJsonBytes": 480022,
+        "trackedKeywordJsonBytes": 1200022,
+        "cacheableBefore": false,
+        "cacheableAfter": true
+      },
+      "test": "test/vault_table_cache_budget_check.mjs"
+    },
+    "documentDeadline": {
+      "branch": "codex/perf-07-document-deadline",
+      "tools": [
+        "report_pdf",
+        "refresh_report",
+        "client_document"
+      ],
+      "normalAnswerBudgetMs": 90000,
+      "documentAnswerBudgetMs": 300000,
+      "policy": "Extend the original answer deadline once a registered document tool is selected. Queue, render, upload and final answer share the longer total budget; repeated calls do not restart it. Network stages remain bounded, as do five answer slots.",
+      "test": "test/slack_document_deadline_check.mjs",
+      "fixture": "Each document tool queued behind another serialPdf job, then rendered and uploaded in about 364 ms under a 700 ms test budget. An ordinary read expired at 146 ms under its 180 ms budget. Stalled documents expire and release admission."
+    }
+  }
+}
