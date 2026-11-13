@@ -18,6 +18,8 @@ const html=renderReportHtml(r);
 assert.ok(/id="platformCards"/.test(html),'/id="platformCards"/');
 assert.ok(html.indexOf('id="overview"')<html.indexOf('id="platformCards"')&&html.indexOf('id="platformCards"')<html.indexOf('id="onpageWork"'),'after At a glance, before Progress We Made For You');
 assert.equal((html.match(/class="platform"/g)||[]).length,4);
+assert.deepEqual(cards.map(c=>[c.name,c.tag??null]),[['Google search',null],['SERP top 3 map','Google map box'],['Map grids','Google Maps'],['AI answers',null]],'titles and tags');
+assert.ok(html.includes('class="ptag">Google map box<')&&html.includes('class="ptag">Google Maps<'),'tags are drawn');
 assert.ok(/Where you show up/.test(html),'/Where you show up/');
 assert.ok(V2_ORDER.indexOf('platformCards')===V2_ORDER.indexOf('overview')+1);
 // the section after the cards is still number 2
