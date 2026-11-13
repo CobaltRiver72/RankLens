@@ -3,7 +3,7 @@ import { workMonthHtml, workMonthLabel } from './workDate.ts';
 import { dayInZone, getOwnerZone } from "../ui/format.ts";
 import type { DataState } from "./measurement.ts";
 import { phoneReport } from "./phoneView.ts";
-import { renderV2, renderV2CatalogHtml, v2Sections } from "./layoutV2.ts";
+import { renderV2, renderV2CatalogHtml, v2Sections, reportLeftOut as v2LeftOut } from "./layoutV2.ts";
 import { resolveEditorial, noteHtml, glossaryEntries, glossaryHtml, type ReportEditorial } from "./editorial.ts";
 // ---------------------------------------------------------------------------
 // The monthly client report (roadmap §3.6): one per client, every one built from
@@ -52,6 +52,7 @@ import { buildDidItWork, buildWorkGroups, defaultLine, groupPhrase, internalSetu
 import { safeLine } from "./evidence.ts";
 import { reportMonthOf, showsInReport } from "../work/months.ts";
 import { isReviewReplyLine, suppressNewReviews } from "./reviewQuality.ts";
+import { sayWeReplied } from "./neverEmpty.ts";
 import { settingsOf } from "./settings.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
 import { marketShareDeclines, marketShareHeadline, renderMarketShareHtml, type MarketSharePart } from "./marketShare.ts";
@@ -262,6 +263,8 @@ export interface ReportPublicationUpdate {releaseId?:string;headline:string;kind
 export interface ClientReport {
   dataStates?: ReportDataStates;
   readiness?: import("./health.ts").ReportReadiness;
+  /** What this report leaves out and why (Fix 15), for the Reports screen only. Never printed in the client's page. */
+  leftOut?: import("./neverEmpty.ts").LeftOut[];
   policy?: {version:string;name:string;comparisonBasis:string;[key:string]:unknown};
   clientPackage?: import('../packages/model.ts').ClientPackage;
   /** Set when the client's package shows no AI data (src/lib/report/aiOff.ts): the page leaves every trace of AI out. */
@@ -373,7 +376,7 @@ export function buildReport(i: ReportInput): ClientReport {
   const head = (s: number, t: string, g?: string) => void cand.push({ s, t, ...(g ? { g } : {}) });
   const next = nextMonthOf(i.month);
 
-  const work = i.work.filter(w => !i.startedOn || !w.doneOn || w.doneOn >= i.startedOn).filter(isReportableWork).filter(showsInReport).filter((w) => !suppressNewReviews(i.month) || !isReviewReplyLine(w.clientLine || defaultLine(w)));
+  const work = i.work.filter(w => !i.startedOn || !w.doneOn || w.doneOn >= i.startedOn).filter(isReportableWork).filter(showsInReport).filter((w) => !suppressNewReviews(i.month) || !isReviewReplyLine(w.clientLine || defaultLine(w))).filter((w) => !sayWeReplied(w.clientLine || defaultLine(w)) && !sayWeReplied(w.title)); // Fix 13: the agency never replies to Google reviews
   const plannedNext = work.filter((w) => (w.status === "planned" || w.status === "doing") && !!w.plannedFor && w.plannedFor <= next).sort((a,b)=>Number(a.planStatus==="proposed")-Number(b.planStatus==="proposed") || Number(a.source==="monthly-standard-v3")-Number(b.source==="monthly-standard-v3"));
 
   // --- Search Console ---
@@ -929,6 +932,7 @@ export function legacyRenderReportHtml(r: ClientReport, brand: BrandSpec = SP_BR
 }
 
 export const reportSections = v2Sections;
+export const reportLeftOut = v2LeftOut;
 export const renderReportHtml = renderV2;
 /** Internal editor catalog only; never return as a client-facing report. */
 export const renderReportCatalogHtml = renderV2CatalogHtml;

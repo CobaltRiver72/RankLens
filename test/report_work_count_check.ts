@@ -3,6 +3,7 @@
 // housekeeping as work (7 pieces where 3 were real). The headline counts what the page lists; "Since we started" leaves housekeeping out.
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/report_work_count_check.ts
 import assert from "node:assert/strict";
+import { reportLeftOut } from "../src/lib/report/layoutV2.ts";
 import { buildReport, renderReportHtml } from "../src/lib/report/monthly";
 import { sinceWork } from "../src/lib/report/since";
 import { methodFreeText } from "../src/lib/report/numericResults";
@@ -59,12 +60,17 @@ const piecesOf = (headline: string[]) => Number(/^(\d+) pieces? of work finished
 {
   // A part with no numbers says why in the client's words: not the owner's instruction, not a server error.
   const base = { ...thinInput(), work: realWork, gsc: null };
-  const connect = renderReportHtml(buildReport({ ...base, dataStates: { search: { state: "disconnected", reason: "This client isn't connected to Search Console (the user connects it on Imports), so the report has no traffic numbers." } } } as never));
+  const connectReport = buildReport({ ...base, dataStates: { search: { state: "disconnected", reason: "This client isn't connected to Search Console (the user connects it on Imports), so the report has no traffic numbers." } } } as never);
+  const connect = renderReportHtml(connectReport);
   assert.ok(!/the user connects|on Imports/i.test(connect), "the owner's instruction is not on the client's page");
-  assert.match(connect, /This site isn(?:'|&#39;)t connected to Google(?:'|&#39;)s search data, so the report has no traffic numbers\./);
-  const broken = renderReportHtml(buildReport({ ...base, dataStates: { search: { state: "unread", reason: "Google Search Console could not be read (connect ECONNREFUSED 10.0.0.1:443)." } } } as never));
+  // Fix 15: the part is left out of the client's page; the plain reason is kept for the owner's list.
+  assert.doesNotMatch(connect, /connected to Google(?:'|&#39;)s search data/);
+  assert.ok(reportLeftOut(connectReport).some((x) => x.id === "search" && /isn't connected to Google's search data, so the report has no traffic numbers\./.test(x.why)));
+  const brokenReport = buildReport({ ...base, dataStates: { search: { state: "unread", reason: "Google Search Console could not be read (connect ECONNREFUSED 10.0.0.1:443)." } } } as never);
+  const broken = renderReportHtml(brokenReport);
   assert.ok(!/ECONNREFUSED|10\.0\.0\.1/.test(broken), "a server error never reaches the client's page");
-  assert.match(broken, /could not be read when this report was built/);
+  assert.doesNotMatch(broken, /could not be read when this report was built/);
+  assert.ok(reportLeftOut(brokenReport).some((x) => x.id === "search" && /could not be read when this report was built/.test(x.why) && !/ECONNREFUSED/.test(x.why)));
   ok("the client's page never shows the owner's instruction or a server error");
 }
 {

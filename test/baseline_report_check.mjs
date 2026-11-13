@@ -95,6 +95,20 @@ try {
   assert.equal((await srv.putVault(vault(project()))).status, 200);
 
   // --- the Since we started report ---
+  // Fix 15: the AI rule of Fix 11 holds here too. No package set means no AI; a Clarity package keeps the AI part.
+  const noPkg = await srv.app("POST", "/api/reports/since/build?client=c1", { preparedBy: "Demo Agency" });
+  assert.equal(noPkg.status, 200, JSON.stringify(noPkg.body));
+  assert.equal(noPkg.body.report.report.aiOff, true);
+  assert.doesNotMatch(noPkg.body.report.html.replace(/<style[\s\S]*?<\/style>/g, ""), /\bAI\b|ChatGPT|Gemini|What the AI tools said/, "Package not set: no AI in Since we started");
+  const applyJson = async (route, body) => {
+    const dry = await srv.app("POST", route, { ...body, dryRun: true });
+    assert.equal(dry.status, 200, JSON.stringify(dry.body));
+    const real = await srv.app("POST", route, { ...body, dryRun: false, previewToken: dry.body.previewToken });
+    assert.equal(real.status, 200, JSON.stringify(real.body));
+    return real.body;
+  };
+  const clarity = (await applyJson("/api/packages", { name: "Clarity", reportType: "full", scope: "full", allowances: {} })).after.id;
+  await applyJson("/api/client-package", { client: "c1", packageId: clarity, startDate: "2026-09-01" });
   const built = await srv.app("POST", "/api/reports/since/build?client=c1", { preparedBy: "Demo Agency" });
   assert.equal(built.status, 200, JSON.stringify(built.body));
   const r = built.body.report;

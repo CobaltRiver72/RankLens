@@ -148,7 +148,7 @@ const CLIENT_KIND: Record<string, string> = {
   "gmb-services": "Google Business Profile services",
   "gmb-post": "Google Business Profile post",
   "gmb-photos": "Google Business Profile photos",
-  "gmb-reviews": "Review requests and replies",
+  "gmb-reviews": "Review requests",
   "gmb-hours": "Google Business Profile hours and details",
   "monthly-report": "Monthly report",
   "client-call": "Check-in call",

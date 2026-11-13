@@ -1,5 +1,7 @@
 import { leadRateWords, listingVisitLabels, leadDropAction } from './clientAnalyticsWords.ts';
 import {packageReport} from '../packages/report.ts';
+import {packageAllowsWebsite} from '../packages/model.ts';
+import { isHiddenGridNote } from './local.ts';
 import { workMonthHtml, workDateLabel, dedupeWorkList } from './workDate.ts';
 import {lateTrackingLine,renderFirstLook} from './firstLook.ts';
 import {positionText,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,methodFreeText} from './numericResults.ts';
@@ -36,9 +38,12 @@ import { outletDisplayName } from "../pr/outletNames.ts";
 import { comparableScans, type PicScan } from "./gridPicture.ts";
 import { renderKpiHtml, METRICS } from "./kpi.ts";
 import { TRACKING_KINDS, internalSetupLine } from "./workGroups.ts";
+import { cleanTable, cleanTiles, pruneBody, takePending, dropPending, notePending, dropEmptyColumns, type LeftOut } from "./neverEmpty.ts";
 
 /** The default order of every report (Kalraj, 2026-11-12). The first eight are Part 1, the rest Part 2: the details. */
 export const V2_PART1 = ["overview","platformCards","onpageWork","next","analytics","search","honest","wins","baselineSetup"] as const;
+/** The words the contents list uses for each numbered section. */
+const TOC_NAMES: Record<string, string> = { overview: "At a glance", onpageWork: "What we did", next: "Next priorities", analytics: "Visits and leads", search: "What Google sent you", honest: "What went down", wins: "Wins", baselineSetup: "Core services", marketShare: "Results by service", rankings: "Google results", mapGrid: "Map", pr: "Press and links", gbp: "Google listing", ai: "AI", aiKeywords: "AI by search" };
 export const V2_ORDER = [...V2_PART1,"marketShare","rankings","mapGrid","pr","gbp","ai","aiKeywords"];
 /** The one line a client reads about tracking setup, in the client's starting month only. */
 export const TRACKING_LINE = "Saved your starting point and started checking where you show up on Google and the map.";
@@ -53,14 +58,21 @@ const E = (s: unknown) => {
 };
 const source = (_s: string) => "";
 const empty = (reason: string) => `<p class="empty">${E(reason)}</p>`;
-const table = (heads: string[], rows: string) => `<table><thead><tr>${heads.map((h,i)=>`<th${i ? ' class="n"' : ""}>${E(h)}</th>`).join("")}</tr></thead><tbody>${rows.replace(/<tr([^>]*)>([\s\S]*?)<\/tr>/g,(_match,attrs:string,cells:string)=>{let i=0;return `<tr${attrs}>${cells.replace(/<td([^>]*)>/g,(_cell,props:string)=>`<td${props} data-label="${E(heads[i++]??"")}">`)}</tr>`;})}</tbody></table>`;
+const rawTable = (heads: string[], rows: string) => `<table><thead><tr>${heads.map((h,i)=>`<th${i ? ' class="n"' : ""}>${E(h)}</th>`).join("")}</tr></thead><tbody>${rows.replace(/<tr([^>]*)>([\s\S]*?)<\/tr>/g,(_match,attrs:string,cells:string)=>{let i=0;return `<tr${attrs}>${cells.replace(/<td([^>]*)>/g,(_cell,props:string)=>`<td${props} data-label="${E(heads[i++]??"")}">`)}</tr>`;})}</tbody></table>`;
+// Fix 15: a column nobody has data for, a row with nothing measured and a "Not available yet" cell never reach the page (neverEmpty.ts).
+const table = (heads: string[], rows: string) => cleanTable(heads, rows, (h, rs) => rawTable(h, rs.map(r=>`<tr${r.attrs}>${r.cells.map(c=>`<td${c.props}>${c.html}</td>`).join("")}</tr>`).join("")));
 const row = (xs: string[], cls = "") => `<tr${cls ? ` class="${cls}"` : ""}>${xs.map((x,i)=>`<td${i?' class="n"':""}>${x}</td>`).join("")}</tr>`;
 const num = (n: number | null | undefined, digits = 0) => n == null ? "Not available yet" : n.toLocaleString("en-US",{maximumFractionDigits:digits});
 const day = (d: string | null | undefined) => d && /^\d{4}-(0[1-9]|1[0-2])(?:-\d{2})?/.test(d) ? new Date(d.slice(0,7)+"-01T00:00:00Z").toLocaleDateString("en-US",{month:"long",year:"numeric",timeZone:"UTC"}) : "Date not recorded";
 const period = (p: {start:string;end:string} | undefined) => p ? `${day(p.start)} to ${day(p.end)}` : "Date range not recorded";
 const change = (v: number | null | undefined, lower = false, suffix = "%") => v == null ? '<span class="flat">No earlier reading</span>' : `<span class="${v === 0 ? "flat" : (lower ? v < 0 : v > 0) ? "up" : "dn"}">${v===0 ? "" : (lower ? v<0 : v>0) ? '<span class="trend-icon rise" aria-hidden="true"></span>' : '<span class="trend-icon fall" aria-hidden="true"></span>'} ${num(Math.abs(v),1)}${E(suffix)}</span>`;
 const tile = (label: string, value: string, sub: string, id: string) => `<div class="tile" ${id==='visibility'?'data-visibility-tile="true" ':id==='leadRate'?'data-lead-rate-tile="true" ':id==='page1'?'data-page1-tile="true" ':''}data-report-key="${id}"><div class="lab">${E(label)}</div><div class="num">${value}</div><div class="small">${sub}</div></div>`;
-const tiles = (body: string) => `<div class="tiles">${body}</div>`;
+const tiles = (body: string) => {
+  const kept = cleanTiles(body);
+  // A row of fewer than four tiles fills its width (no gap at the end of the row); a wide first-tracking card keeps the usual grid.
+  const n = (kept.match(/<div class="tile"/g) ?? []).length;
+  return kept ? `<div class="tiles"${n > 0 && n < 4 && !/grid-column:span/.test(kept) ? ` data-n="${n}"` : ""}>${kept}</div>` : "";
+};
 const legend = `<p class="legend">Colors: <span class="pos p1">1 to 3</span> <span class="pos p2">4 to 6</span> <span class="pos p3">7 to 10</span> <span class="pos p4">11 or lower</span> <span class="pos p0">not yet</span></p>`;
 const noEarlier = "No earlier reading";
 const main = (r: ClientReport, word: string) => r.rankings?.keywords.some(k=>k.keyword.toLowerCase()===word.toLowerCase() && k.tier===1);
@@ -153,17 +165,49 @@ function cardValues(r:ClientReport,aiOn:boolean):PlatformCard[]{
 }
 function platformCardsHtml(r:ClientReport,o:{ai:unknown;aiOn:boolean}):string{
   const cards=cardValues(r,o.aiOn);
-  return `<section id="platformCards" data-platform-cards="${cards.length}"><h2>Where you show up</h2><div class="platforms">${cards.map(c=>`<div class="platform" data-report-key="platform.${c.key}" data-platform="${c.key}"${c.value==null?'':` data-percent="${c.value}"`}><div class="pn"><span class="pi">${c.icon}</span>${c.name.includes("&#")?c.name:E(c.name)}</div>${c.tag?`<div class="ptag">${E(c.tag)}</div>`:""}${c.value==null?`<div class="pv none">Not meas&#117;red this month</div>`:`<div class="pv">${c.value}%</div><div class="pbar" role="img" aria-label="${c.value}%"><span style="width:${c.value}%"></span></div><div class="pl">${E(c.line)}</div>${c.change?`<div class="pc">${E(c.change)}</div>`:""}`}</div>`).join("")}</div></section>`;
+  return `<section id="platformCards" data-platform-cards="${cards.length}"><h2>Where you show up</h2><div class="platforms" data-count="${cards.length}">${cards.map(c=>`<div class="platform" data-report-key="platform.${c.key}" data-platform="${c.key}"${c.value==null?'':` data-percent="${c.value}"`}><div class="pn"><span class="pi">${c.icon}</span>${c.name.includes("&#")?c.name:E(c.name)}</div>${c.tag?`<div class="ptag">${E(c.tag)}</div>`:""}${c.value==null?`<div class="pv none">Not meas&#117;red this month</div>`:`<div class="pv">${c.value}%</div><div class="pbar" role="img" aria-label="${c.value}%"><span style="width:${c.value}%"></span></div><div class="pl">${E(c.line)}</div>${c.change?`<div class="pc">${E(c.change)}</div>`:""}`}</div>`).join("")}</div></section>`;
 }
 
-export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[] {
-  const r = phoneReport(applySelection(packageReport(input))), cards = resolvedCards(r), sections: IdSection[] = [];
+export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[] { return buildSections(input).sections; }
+
+/** Everything the page leaves out and why (Fix 15), for the Reports screen. Owner only: it is never part of the client's page. */
+export function reportLeftOut(input: ClientReport): LeftOut[] {
+  const { left, r } = buildSections(input);
+  const out: LeftOut[] = [...left];
+  const p = r.clientPackage, name = p?.packageName ?? "Package not set";
+  if (r.aiOff) out.unshift({ id: "ai", label: "AI: the AI section, AI answers for your main searches, the AI card, tile, column, work lines and words", why: p?.state === "not-set" || !p ? "no package set" : `package ${name}` });
+  const mapsOnly = (p?.state === "set" && !packageAllowsWebsite(p)) || (r.nextClientPackage?.state === "set" && !packageAllowsWebsite(r.nextClientPackage));
+  if (mapsOnly) out.push({ id: "website", label: "Website work: finished website lines, blog, location page and website priorities", why: `package ${name} (Google Maps only)` });
+  const was = new Set([...(input.hidden ?? []), ...(input.custom?.hidden ?? [])]);
+  const owner = new Set(r.hiddenByOwner ?? []);
+  for (const id of r.hidden ?? []) {
+    if (!SECTION_NAMES[id] || id === "aiKeywords" || (id === "ai" && r.aiOff) || out.some((x) => x.id === id && !x.part)) continue;
+    out.push({ id, label: `${SECTION_NAMES[id] ?? id}: the whole section`, why: was.has(id) ? (owner.has(id) ? "left out on this draft" : "left out by a client preference or a draft edit") : p?.effective?.reportSections ? `chosen sections of package ${name}` : `${p?.effective?.reportType ?? "short"} report type of package ${name}` });
+  }
+  for (const n of new Set((r.notes ?? []).filter(isHiddenGridNote))) out.push({ id: "mapGrid", label: `Map: ${n.replace(/ hidden: .*$/, "").replace(/^Map grid/, "the grid")}`, why: "no valid scan (the month's scan found the shop nowhere, a later scan found it)", part: true });
+  return out;
+}
+const SECTION_NAMES: Record<string, string> = { overview: "At a glance", platformCards: "Where you show up", onpageWork: "Progress We Made For You", baselineSetup: "Your core services", wins: "Wins", honest: "The honest part", next: "Next priorities", marketShare: "Results by service and city", rankings: "Where you show up on Google", mapGrid: "Map", analytics: "Visits and leads", search: "Google search", pr: "Press release and links", gbp: "Your Google listing", ai: "AI", aiKeywords: "AI answers for your main searches" };
+
+function buildSections(input: ClientReport): { sections: IdSection[]; left: LeftOut[]; r: ClientReport } {
+  dropPending();
+  const r = phoneReport(applySelection(packageReport(input))), cards = resolvedCards(r), sections: IdSection[] = [], left: LeftOut[] = [];
   const stablePriorities=!r.custom?.priorities&&!!(r.next.groups&&priorityGroupCards(r.next.groups,r.next.month));
   const hidden = new Set(["aiKeywords",...(r.hidden??[]),...(r.custom?.hidden??[])]);
   // The printed number is the section's final position among the shown sections, never a fixed value: it is filled in at the end of this function
   // (default order) and again by renderV2 once a client's or a draft's own order, and any hidden section, are applied.
+  // Fix 15: a section whose body has no real data left (only empty words, empty cards or headings with nothing under them) is not printed at all, and a part inside a kept
+  // section that has none is cut out; both are written to `left` for the Reports screen.
   const add = (id: string, label: string, title: string, body: string, cls = "") => {
-    sections.push(withId(id,(V2_PART1 as readonly string[]).includes(id)?"part1":"part2",`<section id="${id === "rankings"?"rank-sec":id === "mapGrid"?"map-sec":id}"${cls?` class="${cls}"`:""}><div class="ey">0 · ${E(label)}</div><h2>${E(title)}</h2>${body}</section>`));
+    const found = takePending(), pruned = pruneBody(body);
+    if (!pruned.real) {
+      // A section the owner, a client preference or the package already hides stays in this list (the editor offers to show it again); the page layout drops it.
+      if (hidden.has(id)) sections.push(withId(id,(V2_PART1 as readonly string[]).includes(id)?"part1":"part2",`<section id="${id === "rankings"?"rank-sec":id === "mapGrid"?"map-sec":id}"${cls?` class="${cls}"`:""}><div class="ey">0 · ${E(label)}</div><h2>${E(title)}</h2>${body}</section>`));
+      else left.push({ id, label: `${title}: the whole section`, why: pruned.why || found[0]?.why || "no data this month" });
+      return;
+    }
+    for (const f of [...found, ...pruned.parts]) left.push({ id, label: `${title}: ${f.what}`, why: f.why, part: true });
+    sections.push(withId(id,(V2_PART1 as readonly string[]).includes(id)?"part1":"part2",`<section id="${id === "rankings"?"rank-sec":id === "mapGrid"?"map-sec":id}"${cls?` class="${cls}"`:""}><div class="ey">0 · ${E(label)}</div><h2>${E(title)}</h2>${pruned.html}</section>`));
   };
   const queryAreas = reportAreas(input);
   const s = hidden.has("search") ? null : r.search ? {...r.search, topQueries:r.search.topQueries.filter(q=>queryInArea(q.query,queryAreas,r.client.knownQueryAreas))} : null;
@@ -209,14 +253,14 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   const serviceResults=(setup?.services??[]).map(service=>({service,...corePositions(service,r)})).sort((a,b)=>b.win-a.win);
   add("baselineSetup","Your services","Your core services",serviceResults.length?table(["Service","Google","Google map"],serviceResults.map(v=>row([E(v.service.name),E(v.google.text),E(v.map.text)])).join("")):empty("No service results are saved for your shop this month."));
   const currentWins=cards.wins.length?[]:winningNow(r),wins=cards.wins.length?cards.wins:currentWins;
-  add("wins","Wins",currentWins.length?"Where you are winning":"What got better",wins.length?`<div class="cards">${wins.map((w,i)=>`<div class="win" data-report-key="win.${i}"><div class="big">${E(w.number)}</div><b>${E(w.title)}</b><p>${E(w.sentence)}</p></div>`).join("")}</div>`:empty(r.aiOff?"No leading positions are saved for your shop yet.":"No leading positions or AI mentions are saved for your shop yet."),"keep-source");
+  add("wins","Wins",currentWins.length?"Where you are winning":"What got better",wins.length?`<div class="cards" data-n="${wins.length}">${wins.map((w,i)=>`<div class="win" data-report-key="win.${i}"><div class="big">${E(w.number)}</div><b>${E(w.title)}</b><p>${E(w.sentence)}</p></div>`).join("")}</div>`:empty(r.aiOff?"No leading positions are saved for your shop yet.":"No leading positions or AI mentions are saved for your shop yet."),"keep-source");
   const leadDrop=leadDropAction(a);
   const drops=leadDrop&&!cards.drops.some(d=>/\bleads?\b/i.test(d.title))?[...cards.drops,leadDrop]:cards.drops;
   const honest=groupedHonest(r,drops);
   add("honest","The honest part","What went down, and what we are doing",honest?`<div class="down" data-report-key="drop.0"><h3>${E(honest.title)}</h3><ul>${[...new Set(drops.map(d=>d.title))].map(t=>`<li>${E(t)}</li>`).join('')}</ul><div class="row"><b>Why</b><span>${E(honest.why)}</span><b>What we do</b><span>${E(honest.whatWeDo)}</span></div></div>`:empty("No confirmed drop was found in the results for this month."));
   const shownHopes=new Set<string>();
   const hope=(text:string)=>{const line=priorityHope(text);if(!line||shownHopes.has(line))return '';shownHopes.add(line);return `<p class="hope">${E(line)}</p>`;};
-  add("next","Next",cards.priorities.length===3?"Our next 3 priorities":"Our next priorities",`${!cards.priorities.length?empty("No new work is planned for next month."):""}<div class="steps">${cards.priorities.map((p,i)=>`<div class="step" data-report-key="priority.${i}"><div class="n">${i+1}</div><p${stablePriorities?' data-report-key="description"':''}>${E(cloudPriority(p.text,r.nextClientPackage??r.clientPackage)).replace(/\. (?=\()/g,' ')}</p>${p.text.includes("cloud")?"":hope(p.text)}<span class="d">${E(p.date)}</span></div>`).join("")}</div>${source(`Saved work plan. ${r.monthLabel}. Dates remain unset unless agreed.`)}`);
+  add("next","Next",cards.priorities.length===3?"Our next 3 priorities":"Our next priorities",`${!cards.priorities.length?empty("No new work is planned for next month."):""}<div class="steps" data-n="${cards.priorities.length}">${cards.priorities.map((p,i)=>`<div class="step" data-report-key="priority.${i}"><div class="n">${i+1}</div><p${stablePriorities?' data-report-key="description"':''}>${E(cloudPriority(p.text,r.nextClientPackage??r.clientPackage)).replace(/\. (?=\()/g,' ')}</p>${p.text.includes("cloud")?"":hope(p.text)}<span class="d">${E(p.date)}</span></div>`).join("")}</div>${source(`Saved work plan. ${r.monthLabel}. Dates remain unset unless agreed.`)}`);
   if(m){
     const services=[...m.markets].sort((a,b)=>marketWin(b)-marketWin(a));
     const leader=(service:typeof services[number])=>{const lead=service.rows.find(x=>x.place==='organic')?.leader;return lead?.you?'':competingShop(lead?.name)??'';};
@@ -251,32 +295,39 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   const press=ownerPressStatus(r),published=press?.state==='published'||(!press&&releases.some(p=>p.status==='published'));
   const prLine=press?.line??(published?'Your press release is published.':'Your press release is being prepared.');
   const publicCampaigns=campaigns;
-  add("pr","Press release and links","Your press release and new links",`<p data-report-key="publication-status">${esc(prLine)}</p>${publicationStrip(publicCampaigns,r.custom?.selection?.pr,(r as ClientReport & {publicationHighlightOrder?:string[]}).publicationHighlightOrder,r.month)}${liveLinks.length?datedLinkTable(liveLinks):''}`);
+  const hasPress=!!press?.line||releases.length>0||publicCampaigns.some(c=>c.placements.length>0)||liveLinks.length>0;
+  add("pr","Press release and links","Your press release and new links",`${hasPress?`<p data-report-key="publication-status">${esc(prLine)}</p>`:""}${publicationStrip(publicCampaigns,r.custom?.selection?.pr,(r as ClientReport & {publicationHighlightOrder?:string[]}).publicationHighlightOrder,r.month)}${liveLinks.length?datedLinkTable(liveLinks):''}`);
 
   const b=r.gbp;
-  const profileAttribution=b?`<h3 class="s">Website visits from your profile link</h3>${b.visits?tiles(tile(listingVisitLabels.visits,num(b.visits.visits),b.visits.before==null?noEarlier:`${num(b.visits.before)} before`,"gbp-sessions")+tile(listingVisitLabels.leads,num(b.visits.leads),"Events, not unique customers.","gbp-leads")):empty(b.visitsStatus?.reason??"Profile-link attribution is unavailable. Zero tagged visits would not prove zero profile traffic.")}${source(`Google Analytics profile-link attribution. ${period(b.visitsStatus?.period)}. ${b.visitsStatus?.timeZone??"Property time zone not recorded"}. Lead events: ${(b.visitsStatus?.leadEvents??[]).join(", ")||"not configured"}. This is separate from native profile actions.`)}`:"";
+  // Fix 13: "Photos: 2 of 3 shops." is the only shape of an idea line. A line with no count is left out, and so is the whole block when none is left.
+  const ideaLines=(b?.checklist?.open??[]).filter(x=>x.line?.trim()&&x.topShops&&/\d/.test(x.topShops));
+  // Fix 13/15: no visits measured from the profile link means the part is left out (it never says "tagged profile sessions" or "does not prove").
+  const profileAttribution=b&&b.visits?`<h3 class="s">Website visits from your profile link</h3>${tiles(tile(listingVisitLabels.visits,num(b.visits.visits),b.visits.before==null?noEarlier:`${num(b.visits.before)} before`,"gbp-sessions")+tile(listingVisitLabels.leads,num(b.visits.leads),"Events, not unique customers.","gbp-leads"))}${source("")}`:"";
+  if(b&&!b.visits)notePending("Website visits from your profile link",b.visitsStatus?.state==="disconnected"?"Google Analytics is not connected":"no visits from the profile link were measured this month");
 
-  if (b) add("gbp","Google Business Profile","Your Google listing",`<p class="sub">Your shop next to other shops in the saved Google listing checks.</p>${b.businesses.length?table(["Business","Rating","Reviews","Replied to","Posts","Photos added"],b.businesses.filter(p=>p.isYou || competingShop(p.name)).map(p=>row([E(p.isYou?r.client.name:p.name),num(p.rating,1),num(p.totalReviews),p.replies?`${num(p.replies.answered)} of ${num(p.replies.of)}`:"Not available yet",num(p.posts?.month),p.photosAdded?num(p.photosAdded.count):"Not available yet"],p.isYou?"you":"")).join("")):empty("No rival listing checks are saved yet.")}${b.checklist?`<div class="todo"><div><div class="big">${num(b.checklist.done)}<small> /${num(b.checklist.total)}</small></div><p>Things the top shops have that you have too.</p></div><div><b>Ideas from the top shops</b><ul>${b.checklist.open.map(x=>`<li>${E(x.line)}: ${E(x.topShops)} shops.</li>`).join("")}</ul><p class="small">Only add categories that match work your shop does.</p></div></div>`:empty("Not available yet. No profile checklist is saved.")}${profileAttribution}${source(`Saved Google Business Profile checks, read ${day(r.local?.gbp?.asOf??r.builtOn)}. Reviews are totals. No new-review count is shown.`)}`);
-  else add("gbp","Google Business Profile","Your Google listing",empty("Not available yet. No Google listing data is saved for this month."));
+  if (b) add("gbp","Google Business Profile","Your Google listing",`<p class="sub">Your shop next to other shops in the saved Google listing checks.</p>${b.businesses.length?table(["Business","Rating","Reviews","Reviews you replied to","Posts","Photos added"],b.businesses.filter(p=>p.isYou || competingShop(p.name)).map(p=>row([E(p.isYou?r.client.name:p.name),num(p.rating,1),num(p.totalReviews),p.replies?`${num(p.replies.answered)} of ${num(p.replies.of)}`:"Not available yet",num(p.posts?.month),p.photosAdded?num(p.photosAdded.count):"Not available yet"],p.isYou?"you":"")).join("")):empty("No rival listing checks are saved yet.")}${b.checklist?`<div class="todo"><div><div class="big">${num(b.checklist.done)}<small> /${num(b.checklist.total)}</small></div><p>Things the top shops have that you have too.</p></div>${ideaLines.length?`<div><b>Ideas from the top shops</b><ul>${ideaLines.map(x=>`<li>${E(x.line)}: ${E(x.topShops)} shops.</li>`).join("")}</ul><p class="small">Only add categories that match work your shop does.</p></div>`:""}</div>`:empty("No profile checklist is saved.")}${profileAttribution}${source(`Saved Google Business Profile checks, read ${day(r.local?.gbp?.asOf??r.builtOn)}. Reviews are totals. No new-review count is shown.`)}`);
+  else add("gbp","Google Business Profile","Your Google listing",empty("No Google listing data is saved for this month."));
   const aiPart=r.ai;
   if(aiPart){
     const valid=aiPart.platforms.filter(p=>p.named.of>=5);
     const rivals=[...(aiPart.competitors??[]),...(aiPart.alsoNamed??[])].filter(c=>c.named.hits>0&&competingShop(c.name)).sort((a,b)=>b.named.hits-a.named.hits);
     const seen=new Set<string>();
-    add("ai","AI search","Do AI tools name your shop?",`<p class="sub">We ask AI tools the same sample questions each month. Answers change from one ask to the next, so this is a sample, not a full count.</p>`+(valid.length?table(["Tool","Named you","Cited your site"],valid.map(p=>row([E(p.label),`${num(p.named.hits)} of ${num(p.named.of)} answers`,`${num(p.cited.hits)} of ${num(p.cited.of)} answers`])).join('')):'')+(rivals.length?`<h3 class="s">Other shops AI tools mention</h3>${table(['Shop','Named in'],rivals.filter(c=>!seen.has(c.name)&&(seen.add(c.name),true)).map(c=>row([`<span data-competitor-cell="true">${E(c.name)}</span>`,`${num(c.named.hits)} of ${num(c.named.of)} answers`])).join(''))}`:''));
+    add("ai","AI search","Do AI tools name your shop?",`<p class="sub">We ask AI tools the same sample questions each month. Answers change from one ask to the next, so this is a sample, not a full count.</p>`+(valid.length?table(["Tool","Named you","Cited your site"],valid.map(p=>row([E(p.label),`${num(p.named.hits)} of ${num(p.named.of)} answers`,`${num(p.cited.hits)} of ${num(p.cited.of)} answers`])).join('')):rivals.length?'':empty("Too few AI answers were read this month to say anything (at least 5 from one tool)."))+(rivals.length?`<h3 class="s">Other shops AI tools mention</h3>${table(['Shop','Named in'],rivals.filter(c=>!seen.has(c.name)&&(seen.add(c.name),true)).map(c=>row([`<span data-competitor-cell="true">${E(c.name)}</span>`,`${num(c.named.hits)} of ${num(c.named.of)} answers`])).join(''))}`:''));
   }else add("ai","AI search","Do AI tools name your shop?",empty("No AI answers are saved for your shop this month."));
   if(r.aiKeywords){const aiBySearch=renderAiKeywordsHtml(r.aiKeywords,1000);if(!(/Too few AI answers yet for:/i.test(aiBySearch)&&!/<table\b/i.test(aiBySearch)))add("aiKeywords","AI by search","AI answers for your main searches",aiBySearch.replace(/^<section[^>]*>|<\/section>$/g,'').replace(/^<h2>[^<]*<\/h2>/,''));}
   else add("aiKeywords","AI by search","AI answers for your main searches",empty("No search-based AI answers are saved for your shop this month."));
   const nest = (parent:string,id:string,html:string) => {
     if (!html || hidden.has(id)) return;
-    const slot=sections.find(s=>s.id===parent);
+    let slot=sections.find(s=>s.id===parent);
+    // Fix 15: a month with goals but no planned priorities keeps the goals (the goals carry their own heading); the empty priorities part is what is left out.
+    if(!slot&&parent==="next"&&id==="goals"){slot=withId("next","part1",`<section id="next"><div class="ey">0 · Next</div></section>`);sections.push(slot);}
     if(slot)slot.html=slot.html.replace(/<\/section>$/,`<div data-report-scope="${id}">${html.replace(/^<section[^>]*>|<\/section>$/g,"")}${r.custom?.notes[id]?`<p class="panel">${E(r.custom.notes[id])}</p>`:""}</div></section>`);
   };
   if(r.goals)nest("next","goals",renderGoalsHtml(r.goals,{month:r.monthLabel,next:r.next.monthLabel}).replace(/<p class="sub">[\s\S]*?<\/p>/g,'').replace(/Not measured/g,'Not checked'));
   if(settingsOf(r.custom).fakeListings && r.gbp?.spam?.listings.length) nest("gbp","gbpFake",`<h3>Fake listings in your results</h3><p>These are signs to review. They do not prove a listing is fake.</p><ul>${r.gbp.spam.listings.map(l=>`<li>${E(l.name)}${l.signs.length?`: ${E(l.signs.join(" "))}`:""}</li>`).join("")}</ul>`);
   // The default order, with the first-look note (only a late-start report has one) right after the overview; numbers follow the final position.
   const place=(id:string)=>id==='firstLook'?V2_ORDER.indexOf('overview')+0.5:V2_ORDER.indexOf(id)<0?99:V2_ORDER.indexOf(id);
-  return numberSections(sections.map((x,i)=>({x,i})).sort((a,b)=>place(a.x.id)-place(b.x.id)||a.i-b.i).map(e=>e.x));
+  return { sections: numberSections(sections.map((x,i)=>({x,i})).sort((a,b)=>place(a.x.id)-place(b.x.id)||a.i-b.i).map(e=>e.x)), left, r };
 }
 
 /** Number the sections that carry a numbered eyebrow 1, 2, 3 in the order given (hidden or missing sections leave no gap). */
@@ -287,7 +338,13 @@ export function numberSections<T extends {html:string}>(sections:T[]):T[] {
 
 export const V2_EXTRA_CSS = `
 .platforms{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:10px 0}.platform{border:1px solid #ddd;border-radius:10px;padding:14px;min-width:0;break-inside:avoid;page-break-inside:avoid}.platform .pn{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px}.platform .pi{display:inline-flex;width:22px;height:22px;color:#1d5fd1}.platform .pi svg{width:22px;height:22px}.platform .ptag{font-size:12px;line-height:1.3;color:#6b7280;margin:2px 0 0 30px;white-space:nowrap;overflow:hidden;text-overflow:clip}.platform .pv{font:800 34px/1.1 Orbitron,Inter,sans-serif;margin:10px 0 8px}.platform .pv.none{font:700 15px/1.4 Inter,sans-serif;color:var(--muted);margin:14px 0}.platform .pbar{height:6px;border-radius:3px;background:#e6e9ef;overflow:hidden}.platform .pbar span{display:block;height:100%;background:#1d5fd1}.platform .pl{font-size:13px;margin-top:8px}.platform .pc{font-size:12px;color:var(--muted);margin-top:4px}
-@media screen and (max-width:760px){.platforms{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.platforms[data-count="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}.platforms[data-count="2"]{grid-template-columns:repeat(2,minmax(0,1fr))}.platforms[data-count="1"]{grid-template-columns:minmax(0,1fr)}
+@media screen and (max-width:760px){.platforms,.platforms[data-count]{grid-template-columns:repeat(2,minmax(0,1fr))}.platforms[data-count="3"] .platform:last-child,.platforms[data-count="1"] .platform{grid-column:1/-1}}
+.tiles[data-n="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}.tiles[data-n="2"]{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles[data-n="1"]{grid-template-columns:minmax(0,1fr)}
+@media screen and (max-width:760px){.tiles[data-n="3"]{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles[data-n="3"] .tile:last-child{grid-column:1/-1}}
+.cards[data-n="1"],.steps[data-n="1"]{grid-template-columns:minmax(0,1fr)}.cards[data-n="2"],.steps[data-n="2"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media screen and (max-width:560px){.steps[data-n="2"]{grid-template-columns:minmax(0,1fr)}}
+td.blank{color:transparent}@media screen and (max-width:600px){#baselineSetup td.blank,#marketShare td.blank,#rank-sec td.blank,#aiKeywords td.blank,#ai td.blank,#map-sec td.blank,#gbp td.blank{display:none}}
 
 #baselineSetup td,#marketShare td,#rank-sec td,#aiKeywords td,#ai td,#map-sec td,#gbp td{text-align:left;vertical-align:top}
 #baselineSetup th.n,#baselineSetup td.n{text-align:center}
@@ -392,27 +449,33 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   const numbered=(s:IdSection)=>/<div class="ey">\d+ · /.test(s.html);
   const part1Count=laid.filter(s=>numbered(s)&&(V2_PART1 as readonly string[]).includes(s.id)).length;
   let position=0,part="";const shownParts=new Set<string>();
+  // The contents list at the top names the sections the page really has, in the order it has them (Fix 15: nothing left out is listed).
+  const toc:{part1:string[];part2:string[]}={part1:[],part2:[]};
   const sections=numberSections(laid).map(s=>{
     const group=numbered(s)?(++position<=part1Count?"part1":"part2"):(part||"part1");
+    if(numbered(s)&&TOC_NAMES[s.id])toc[group==="part2"?"part2":"part1"].push(TOC_NAMES[s.id]);
     const band=group!==part&&!shownParts.has(group)?`<div class="part${group==="part2"?" two":""}" data-report-scope="${group}">${group==="part1"?'Part 1 · The one-minute read<small>The main results, our work, the honest part and what comes next.</small>':'Part 2 · The details<small>Where drivers can find you and what comes next.</small>'}</div>`:"";
     part=group;shownParts.add(group);return band+s.html;
   }).join("");
   const note=noteHtml(editorial.note);
   const closing=`<footer class="end" data-report-scope="closing"><h2>${E(r.monthLabel)} in review</h2><p>Ask us about any part of this report.</p><!--sp:brand--><div class="f">&copy; ${brand.kind==="sp"?"Shop Positioner LLC":esc(brand.name)} ${E((r.builtOn??r.month).slice(0,4))}${r.preparedBy?` · prepared by ${esc(r.preparedBy)}`:""}${brand.website?` · ${esc(brand.website)}`:""}</div><!--/sp:brand--></footer>`;
   const coverBits=[r.client.domain,r.startedOn&&/^\d{4}-(0[1-9]|1[0-2])(?:-\d{2})?$/.test(r.startedOn)?`${day(r.startedOn)} is your starting month`:null].filter(Boolean).map(E).join(" · ");
-  let html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><!--sp:brand--><meta name="report-brand" content="${esc(brandKey(brand))}"><meta name="report-brand-name" content="${esc(brand.name)}"><!--/sp:brand--><title>${E(r.client.name)} · ${E(r.monthLabel)} SEO report</title><style id="sp-assets">@font-face{font-family:Orbitron;font-style:normal;font-weight:400 900;src:url(data:font/ttf;base64,${ORBITRON_TTF}) format('truetype')}${LAYOUT_V2_FONTS}</style><style>${LAYOUT_V2_CSS}${V2_EXTRA_CSS}</style></head><body><main class="page" data-report-layout="v2"><header class="cover" data-report-scope="cover"><div class="k">SEO progress report</div><h1>${E(r.client.name)}<br>${E(r.monthLabel)}<span>SEO Report</span></h1><div class="m">${coverBits}</div><div class="toc"><div><b>Part 1 · The one-minute read</b><br>At a glance · What we did · Next priorities · Visits and leads · What Google sent you · What went down · Wins · Core services</div><div><b>Part 2 · The details</b><br>Results by service · Google results · Map · Press and links · Google listing${r.aiOff?"":" · AI"} · Words used</div></div></header>${note}${sections}<!--report:glossary-->${closing}</main></body></html>`;
+  let html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><!--sp:brand--><meta name="report-brand" content="${esc(brandKey(brand))}"><meta name="report-brand-name" content="${esc(brand.name)}"><!--/sp:brand--><title>${E(r.client.name)} · ${E(r.monthLabel)} SEO report</title><style id="sp-assets">@font-face{font-family:Orbitron;font-style:normal;font-weight:400 900;src:url(data:font/ttf;base64,${ORBITRON_TTF}) format('truetype')}${LAYOUT_V2_FONTS}</style><style>${LAYOUT_V2_CSS}${V2_EXTRA_CSS}</style></head><body><main class="page" data-report-layout="v2"><header class="cover" data-report-scope="cover"><div class="k">SEO progress report</div><h1>${E(r.client.name)}<br>${E(r.monthLabel)}<span>SEO Report</span></h1><div class="m">${coverBits}</div><!--sp:toc--><div class="toc">${toc.part1.length?`<div><b>Part 1 · The one-minute read</b><br>${toc.part1.join(" · ")}</div>`:""}<!--toc:part2--></div><!--/sp:toc--></header>${note}${sections}<!--report:glossary-->${closing}</main></body></html>`;
   // Generic edits apply before matching glossary terms. Fixed note/glossary have dedicated controls.
   const stablePriorities=!r.custom?.priorities&&!!(r.next.groups&&priorityGroupCards(r.next.groups,r.next.month));
   html=automaticCopy?html:reportCopy(html,stablePriorities?priorityDescriptionEdits(r.custom?.clientContent??r.custom?.content):r.custom?.clientContent??r.custom?.content,stablePriorities?priorityDescriptionEdits(r.custom?.draftContent):r.custom?.draftContent).html;
   const catalogHtml=html;
   html=clientResultText(html,r.setup?.services.map(s=>s.name));
-  const terms=glossaryEntries(html.replace(closing,""),editorial,{ai:!r.aiOff});
-  const glossary=`<section id="glossary"><div class="ey" data-report-scope="glossaryLabel">Words used</div><h2 data-report-scope="glossaryTitle">Words used in this report</h2><div class="gloss">${terms.map(t=>`<p data-report-scope="glossaryEntry.${encodeURIComponent(t.term.toLowerCase())}"><strong>${esc(t.term)}:</strong> ${esc(t.definition)}</p>`).join("")}</div></section>`;
+  const terms=glossaryEntries(html.replace(closing,"").replace(/<!--sp:toc-->[\s\S]*?<!--\/sp:toc-->/,""),editorial,{ai:!r.aiOff});
+  const part2Toc=(h:string)=>h.replace("<!--toc:part2-->",[...toc.part2,...(terms.length?["Words used"]:[])].length?`<div><b>Part 2 · The details</b><br>${[...toc.part2,...(terms.length?["Words used"]:[])].join(" · ")}</div>`:"");
+  const glossary=!terms.length?"":`<section id="glossary"><div class="ey" data-report-scope="glossaryLabel">Words used</div><h2 data-report-scope="glossaryTitle">Words used in this report</h2><div class="gloss">${terms.map(t=>`<p data-report-scope="glossaryEntry.${encodeURIComponent(t.term.toLowerCase())}"><strong>${esc(t.term)}:</strong> ${esc(t.definition)}</p>`).join("")}</div></section>`;
   const glossaryEdits = (edits:Record<string,unknown> | undefined) => Object.fromEntries(Object.entries(edits??{}).filter(([key])=>/^glossary(?:Label|Title|Entry\.)/.test(key)&&!key.startsWith("glossaryEntry.cloud%20links")&&!key.startsWith("glossaryEntry.search%20visibility")));
-  const finalGlossary=automaticCopy?glossary:reportCopy(glossary,glossaryEdits(r.custom?.clientContent??r.custom?.content) as never,glossaryEdits(r.custom?.draftContent) as never).html;
-  const result=clientResultText(html.replace("<!--report:glossary-->",finalGlossary),r.setup?.services.map(s=>s.name)).replace(/—|&mdash;|&#8212;/g,",");
-  const finished=internalCatalog ? catalogHtml.replace("<!--report:glossary-->",glossary) : clientPresentationHtml(workMonthHtml(dedupeWorkList(clientWorkVolumeHtml(result))),r.startedOn,r.month,gone.includes('search')?undefined:r.search?.period,leadDropAction(gone.includes('analytics')?null:r.analytics)?.whatWeDo,!gone.includes('marketShare')&&!!r.marketShare&&!r.marketShare.scorePending,!gone.includes('ai')&&!!r.ai,!gone.includes('analytics')&&r.analytics&&((r.analytics.leadEvents?.length??0)>0||r.analytics.leads!=null)?leadRateWords(r.analytics).detail:undefined,page1Words(r.rankings?.summary),r.publicationCampaigns?.some(c=>c.campaignMonth===r.month&&c.placements.length>0),!!r.aiOff);
-  return r.aiOff&&!internalCatalog?stripAiHtml(finished,t=>hasAiTrace(r.client?.name?t.split(r.client.name).join(' '):t)):finished;
+  const finalGlossary=automaticCopy||!glossary?glossary:reportCopy(glossary,glossaryEdits(r.custom?.clientContent??r.custom?.content) as never,glossaryEdits(r.custom?.draftContent) as never).html;
+  const result=clientResultText(part2Toc(html).replace("<!--report:glossary-->",finalGlossary),r.setup?.services.map(s=>s.name)).replace(/—|&mdash;|&#8212;/g,",");
+  const finished=internalCatalog ? part2Toc(catalogHtml).replace("<!--report:glossary-->",glossary) : clientPresentationHtml(workMonthHtml(dedupeWorkList(clientWorkVolumeHtml(result))),r.startedOn,r.month,gone.includes('search')?undefined:r.search?.period,leadDropAction(gone.includes('analytics')?null:r.analytics)?.whatWeDo,!gone.includes('marketShare')&&!!r.marketShare&&!r.marketShare.scorePending,!gone.includes('ai')&&!!r.ai,!gone.includes('analytics')&&r.analytics&&((r.analytics.leadEvents?.length??0)>0||r.analytics.leads!=null)?leadRateWords(r.analytics).detail:undefined,page1Words(r.rankings?.summary),r.publicationCampaigns?.some(c=>c.campaignMonth===r.month&&c.placements.length>0),!!r.aiOff);
+  const clientPage=r.aiOff&&!internalCatalog?stripAiHtml(finished,t=>hasAiTrace(r.client?.name?t.split(r.client.name).join(' '):t)):finished;
+  // Fix 15: the guards above blank some cells on purpose (work volumes); a column that ends up empty in every row is not printed.
+  return internalCatalog?clientPage:dropEmptyColumns(clientPage);
 }
 
 /** Internal editor catalog only: exposes original source-copy IDs; never serve as client HTML. */

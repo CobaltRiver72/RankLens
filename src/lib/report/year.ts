@@ -16,6 +16,7 @@ import { COVER_EYEBROW, renderBrandDoc, type BrandSection } from "./brand/skin.t
 import { bullet, honestBlock, indexedBars } from "./brand/parts.ts";
 import { TO_CONFIRM, plainText as P } from "./brand/plain.ts";
 import { matchedRanks, sameScanGrid, type Snapshot } from "./snapshot.ts";
+import { snapshotWithoutAi, hasAiTrace } from "./aiOff.ts";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -154,6 +155,8 @@ export interface YearReport {
   patterns: PlaybookPattern[] | null;
   headline: string[];
   notes: string[];
+  /** Set when the client's package shows no AI data: every AI part was left out when this report was built. */
+  aiOff?: true;
   preparedBy?: string;
   /** Site issues found and fixed since the start, by category, as of the newest month (null when no issue is on record). */
   issuesByCategory?: { category: string; label: string; found: number; fixed: number }[] | null;
@@ -167,7 +170,11 @@ export function buildYearReport(o: {
   summaries: readonly Snapshot[];
   patterns?: readonly PlaybookPattern[] | null;
   preparedBy?: string;
+  /** False for a client whose package shows no AI data (Fix 11/15): nothing about AI is worked out or printed. Default true (older callers). */
+  aiInReport?: boolean;
 }): YearReport {
+  const off = o.aiInReport === false;
+  if (off) o = { ...o, baseline: snapshotWithoutAi(o.baseline), summaries: o.summaries.map((s) => snapshotWithoutAi(s)) };
   const months = [...o.summaries].filter((s) => s.month).sort((a, b) => (a.month as string).localeCompare(b.month as string)).slice(-12);
   // Keyword counts follow the keywords read at the start (or in the first month that has rank checks): adding keywords isn't a rise.
   const ref = o.baseline?.rankings ? o.baseline : (months.find((s) => s.rankings) ?? null);
@@ -206,8 +213,9 @@ export function buildYearReport(o: {
     series,
     wins,
     patterns,
-    headline: head.slice(0, 5),
-    notes,
+    headline: head.slice(0, 5).filter((l) => !off || !hasAiTrace(l)),
+    notes: off ? notes.filter((n) => !hasAiTrace(n)) : notes,
+    ...(off ? { aiOff: true as const } : {}),
     issuesByCategory: newest?.issues?.byCategory?.length ? newest.issues.byCategory.map((c) => ({ category: c.category, label: c.label, found: c.found, fixed: c.fixed })) : null,
     ...(o.preparedBy ? { preparedBy: o.preparedBy } : {}),
   };
@@ -266,13 +274,13 @@ export function renderYearHtml(r: YearReport, brand: BrandSpec = SP_BRAND): stri
       { head: "Rating", get: (t) => (t.rating == null ? null : String(t.rating)) },
     ];
     const cols = allCols.filter((c) => rowsAll.some((t) => c.get(t) != null));
-    add("rank", `<section><h2>Month by month</h2><p class="src">Each point is a monthly summary written once at the end of its month. The dashed line is the starting point (${start ? esc(longDay(r.startedOn)) : TO_CONFIRM}).</p><div class="trends">${chart("Clicks from Google a day", (t) => t.clicksPerDay)}${chart("Searches on page 1", (t) => t.page1)}${chart("Searches in Google's top 3", (t) => t.top3)}${chart("Map: share of spots in the top 3", (t) => t.mapTop3Share, "%")}${chart("AI answers naming the business", (t) => t.aiNamedPct, "%")}${chart("Google reviews", (t) => t.reviews)}${r.series.some((t) => t.issuesFound) ? chart("Site issues still open", (t) => t.issuesOpen ?? null) + chart("Site issues fixed to date", (t) => t.issuesFixed ?? null) : ""}</div>
+    add("rank", `<section><h2>Month by month</h2><p class="src">Each point is a monthly summary written once at the end of its month. The dashed line is the starting point (${start ? esc(longDay(r.startedOn)) : TO_CONFIRM}).</p><div class="trends">${chart("Clicks from Google a day", (t) => t.clicksPerDay)}${chart("Searches on page 1", (t) => t.page1)}${chart("Searches in Google's top 3", (t) => t.top3)}${chart("Map: share of spots in the top 3", (t) => t.mapTop3Share, "%")}${r.aiOff ? "" : chart("AI answers naming the business", (t) => t.aiNamedPct, "%")}${chart("Google reviews", (t) => t.reviews)}${r.series.some((t) => t.issuesFound) ? chart("Site issues still open", (t) => t.issuesOpen ?? null) + chart("Site issues fixed to date", (t) => t.issuesFixed ?? null) : ""}</div>
 ${table(`<th>Month</th>${cols.map((c) => `<th class="n">${esc(c.head)}</th>`).join("")}`, rowsAll.map((t) => `<tr><td>${esc(t.label)}</td>${cols.map((c) => { const v = c.get(t); return v == null ? `<td class="n tc">${TO_CONFIRM}</td>` : `<td class="n">${esc(v)}</td>`; }).join("")}</tr>`).join(""))}</section>`);
   }
   if (r.wins.length) add("rank", `<section><h2>The biggest wins</h2><ul class="work">${r.wins.filter(w=>!/\b(?:links?|linking|backlinks?|citations?|listings?|articles?|work (?:done|finished))\b/i.test(w.text)).map((w) => `<li><strong>${esc(P(w.text))}</strong><div class="sub">Source: ${esc(P(w.source))}</div></li>`).join("")}</ul></section>`);
 
   // --- the honest part: a year is read as a year, not month against month ---
-  const notes = [...r.notes, `Figures come from the frozen monthly summaries (Google's search data, our ranking checks, Google Maps scans, AI answers and our work records), where this site has them. A number we do not have says ${TO_CONFIRM}.`];
+  const notes = [...r.notes, `Figures come from the frozen monthly summaries (Google's search data, our ranking checks, Google Maps scans${r.aiOff ? "" : ", AI answers"} and our work records), where this site has them. A number we do not have says ${TO_CONFIRM}.`];
   const last = r.series[r.series.length - 1];
   const down: string[] = [];
   if (start && last && start.clicksPerDay != null && last.clicksPerDay != null && last.clicksPerDay < start.clicksPerDay) down.push(`Clicks from Google a day are lower than at the start (${start.clicksPerDay} then, ${last.clicksPerDay} in ${last.label}).`);

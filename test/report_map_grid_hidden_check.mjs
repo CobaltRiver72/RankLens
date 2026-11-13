@@ -171,7 +171,7 @@ try {
     keepsPictures("a note from another source", (r) => ({ ...r, notes: [...r.notes, "Work preparation needs review: x"] }));
     // The old rule's note on a report that has pictures must not blank them (the page used to empty every picture when any note of it was there).
     keepsPictures("an old whole-map note", (r) => ({ ...r, notes: [...r.notes, "Map identity needs review: a month scan found no listing, but a later matching scan found it."] }));
-    assert.match(page(await readLocal("c2")), /No map results are saved/, "every grid hidden: the page says there is no map result");
+    assert.equal(page(await readLocal("c2")), null, "every grid hidden: the page has no map section at all (Fix 15: never an empty section)");
     ok("the page: pictures in the data are always drawn (whatever other choices or notes the report carries); only the hidden grid is left off");
   }
 

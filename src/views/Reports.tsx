@@ -38,6 +38,7 @@ import { ReportSettings } from "@/views/reports/Settings";
 import { BrandDiffNote, BrandSelect } from "@/views/reports/BrandPicker";
 import { Customise } from "@/views/reports/Customise";
 import { ReadinessCard } from "@/views/reports/ReadinessCard";
+import { LeftOutCard } from "@/views/reports/LeftOutCard";
 import { ClientList, ErrorNote, FullScreenReport, PrivateLink, ReportFrame, ReportViewButtons, Reading, fail, usePreparedBy, type Failure, type StatusSpec } from "@/views/reports/parts";
 
 /** The month it is now for the owner (their time zone, the one the server builds and approves by), not the browser's UTC day. */
@@ -400,6 +401,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
         </Card>
       )}
       {!approved && rep.report?.readiness && <ReadinessCard readiness={rep.report.readiness} standard={rep.report.policy} />}
+      {!approved && !!rep.report?.leftOut?.length && <LeftOutCard items={rep.report.leftOut} />}
       {!approved && row.eligibility?.included !== false && rep.report && <IdentityReview client={rep.client} month={rep.month} total={rep.report.identityReview?.total ?? 0} rows={rep.report.identityReview?.rows ?? []} onSaved={()=>void onChanged()} />}
       {!approved && row.eligibility?.included !== false && <GbpPerformance clientId={rep.client} month={month} />}
       {!approved && row.eligibility?.included !== false && rep.report && <Customise rep={rep} onReport={(r) => (setRep(r), void onChanged())} />}
