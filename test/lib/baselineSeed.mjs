@@ -20,7 +20,7 @@ export const PROMPTS = [
 ];
 export const project = (extra = {}) => ({
   id: "c1", name: "Demo Shop", client: "https://demo-shop.invalid/", createdAt: 1, updatedAt: 1, aiPrompts: PROMPTS, startedOn: START, startedAt: Date.parse(`${START}T00:00:00Z`),
-  homePoint: { lat: 26.14, lng: -81.79 }, ...extra,
+  homePoint: { lat: 26.14, lng: -81.79 }, reportingClassification: { status: "seo", source: "test" }, ...extra,
 });
 export const vault = (p) => ({
   project: [p],

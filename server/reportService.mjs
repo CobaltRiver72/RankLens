@@ -301,8 +301,9 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const candidates=await publicationOptions(clientId);if(!candidates)return cur;
     const report=decorate({...cur.report,publicationCandidates:candidates},clientId,month,!!cur.headlineEdit?.length);
     const html=guardedHtml(report,cur.preparedBy,await brandOf(clientId));
-    if(html===cur.html&&JSON.stringify(report)===JSON.stringify(cur.report))return cur;
-    return store.rerender({client:clientId,month,report,html});
+    // `redrawn`: the stored readiness is the one just worked out from the evidence (approval reads it instead of drawing the report a third time).
+    if(html===cur.html&&JSON.stringify(report)===JSON.stringify(cur.report))return Object.assign(cur,{redrawn:true});
+    return Object.assign(store.rerender({client:clientId,month,report,html}),{redrawn:true});
   }
   /** The report with this client's preferences, this draft's edits and its goals laid on (stored in the report, so the page and an approved report keep what they were made with). */
   function decorate(report, clientId, month,ownerHeadline=false) {
@@ -812,7 +813,8 @@ export function createReportService({ store, vault, buildFor, available = null, 
     }
     const edits={...client,...draft},retired='gbp/part.actions-on-your-google-profile';
     for(const [id,edit] of Object.entries(edits)) {
-      const intendedGlobalHide=edit?.hidden===true && ((MONTHLY_STANDARD.visibility.profileActions===false && (id===retired||id.startsWith(retired+'/'))) || id==='comingFromChatgpt' || id.startsWith('comingFromChatgpt/')); // This section is retired fleet-wide; preserve existing hide preferences without false warnings.
+      const retiredServicesPart=/^search\/part\.your-services-in-google-s-own-search-data/.test(id); // the 'services in search' part is off for every client; an old edit of it is not a warning
+      const intendedGlobalHide=retiredServicesPart || edit?.hidden===true && ((MONTHLY_STANDARD.visibility.profileActions===false && (id===retired||id.startsWith(retired+'/'))) || id==='comingFromChatgpt' || id.startsWith('comingFromChatgpt/')); // This section is retired fleet-wide; preserve existing hide preferences without false warnings.
       if(!byId.has(id)&&!edit?.auto&&!intendedGlobalHide)warnings.push(`${id}: this item is not present in the current automatic report; its edit is kept.`);
     }
     return {items:clientCopyItems([...byId.values()]),warnings};
@@ -1198,6 +1200,39 @@ export function createReportService({ store, vault, buildFor, available = null, 
 
   const shareOf = (r) => (r?.shareToken ? { token: r.shareToken, path: `/r/${r.shareToken}` } : null);
   const one = (r) => r && { ...r, share: shareOf(r), shareToken: undefined };
+  /**
+   * What the Reports screen shows of a monthly report, without the data behind the page (2026-11-13: one client's report was ~880,000 characters, most of it
+   * search rows the screen never lists). The page HTML is the page; the rest is the headline, the work lines, the readiness and the few fields the editor
+   * reads. The business-name review gets its top rows and a count; the whole list is read when the owner opens it (GET /api/reports/identity-review).
+   * Asked for with ?slim=1 (the app); the MCP and other readers keep the whole report.
+   */
+  const IDENTITY_FIRST = 20;
+  const unclassifiedRows = (r) => (r?.search?.queryRows ?? []).filter((q) => q.brandClass === "unclassified").sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions).map((q) => ({ query: q.query, clicks: q.clicks, impressions: q.impressions }));
+  function slimReport(r) {
+    if (!r) return r;
+    const rows = unclassifiedRows(r);
+    return {
+      client: r.client, month: r.month, monthLabel: r.monthLabel, headline: r.headline, ...(r.builtHeadline ? { builtHeadline: r.builtHeadline } : {}),
+      workGroups: r.workGroups, hidden: r.hidden, ...(r.hiddenByOwner ? { hiddenByOwner: r.hiddenByOwner } : {}), readiness: r.readiness,
+      ...(r.policy ? { policy: { name: r.policy.name, version: r.policy.version } } : {}),
+      ...(r.marketShare ? { marketShare: { present: true } } : {}),
+      identityReview: { total: rows.length, rows: rows.slice(0, IDENTITY_FIRST) },
+      slim: true,
+    };
+  }
+  // The page carries its fonts and logos inline (~250 KB of base64). The screen reads them once (GET /api/reports/assets) and puts them back, so each answer
+  // is the page's words, not the fonts again.
+  const ASSETS_RE = /<style id="sp-assets">[\s\S]*?<\/style>/;
+  const assetBlocks = new Map();
+  const slimOne = (x) => {
+    if (!x) return x;
+    const block = ASSETS_RE.exec(x.html ?? "")?.[0];
+    if (!block) return { ...x, report: slimReport(x.report) };
+    const hash = createHash("sha1").update(block).digest("hex").slice(0, 16);
+    if (assetBlocks.size > 50) assetBlocks.clear();
+    assetBlocks.set(hash, block);
+    return { ...x, html: x.html.replace(ASSETS_RE, '<style id="sp-assets"></style>'), assetsHash: hash, report: slimReport(x.report) };
+  };
 
   /**
    * A stored monthly report as PDF bytes: the one path the app's /api/reports/pdf route and the Slack bot (report_pdf) both use. It only reads a
@@ -1227,6 +1262,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if(performance && p.startsWith("/api/reports/gbp-performance") && await performance.handle(req,res,url))return true;
     try {
       const client = url.searchParams.get("client");
+      const monthlyOut = (r) => (url.searchParams.get("slim") === "1" ? slimOne(one(r)) : one(r));
       if(p==='/api/reports/identity' && req.method==='GET'){const pr=await project(client);return sendJson(res,200,{ok:true,version:IDENTITY_VERSION,approved:approvedNames(pr),exclusions:pr.identityExclusions??[],nonBrand:pr.identityNonBrand??[]}),true;}
       if(p==='/api/reports/identity' && req.method==='POST'){
         const body=await readJsonBody(req,4000),pr=await project(client),value=String(body.query??'').trim(),normalized=normalizeIdentity(value);
@@ -1255,7 +1291,24 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if (req.method === "GET" && p === "/api/reports/one") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const r = store.get(client, month, { body: true });
-        return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) ?? null }), true;
+        return sendJson(res, 200, { ok: true, report: monthlyOut(await present("monthly", r)) ?? null }), true;
+      }
+      if (req.method === "GET" && p === "/api/reports/assets") {
+        const hash = String(url.searchParams.get("hash") ?? "");
+        let block = assetBlocks.get(hash);
+        if (!block && client && MONTH_RE.test(month)) {
+          // After a restart the remembered block is gone: read it from the stored page, and only serve it when it is the one asked for.
+          const found = ASSETS_RE.exec(store.get(client, month, { body: true })?.html ?? "")?.[0];
+          if (found && createHash("sha1").update(found).digest("hex").slice(0, 16) === hash) block = found;
+        }
+        if (!block) throw bad(404, "not-found", "Those page assets are not stored any more. Open the report again.");
+        return sendJson(res, 200, { ok: true, hash, block }), true;
+      }
+      if (req.method === "GET" && p === "/api/reports/identity-review") {
+        if (!client || !MONTH_RE.test(month)) throw bad(400, "bad-request", "client and month=yyyy-mm are required.");
+        await project(client);
+        const rows = unclassifiedRows(store.get(client, month, { body: true })?.report);
+        return sendJson(res, 200, { ok: true, total: rows.length, rows }), true;
       }
       if (req.method === "GET" && p === "/api/reports/version") {
         if (!client || !MONTH_RE.test(month)) throw bad(400, "bad-request", "client and month=yyyy-mm are required.");
@@ -1290,12 +1343,12 @@ export function createReportService({ store, vault, buildFor, available = null, 
         const b = await readJsonBody(req, 10_000);
         if(b.dryRun===true){if(!MONTH_RE.test(month))throw bad(400,'bad-request','month=yyyy-mm is required');await requireEligible(await project(client),month);const current=store.get(client,month,{body:true});if(current?.status==='approved')throw new Locked();return sendJson(res,200,{ok:true,dryRun:true,client,month,wouldDo:current?'rebuild draft; keep owner edits':'build draft',paidChecks:0,approvals:0,sends:0}),true;}
         if(b.background===true)return sendJson(res,202,{ok:true,job:await startBackgroundBuild({clientId:client,month,preparedBy:b.preparedBy})}),true;
-        return sendJson(res, 200, { ok: true, report: one(await present("monthly", await build({ clientId: client, month, preparedBy: b.preparedBy }), "just-built")) }), true;
+        return sendJson(res, 200, { ok: true, report: monthlyOut(await present("monthly", await build({ clientId: client, month, preparedBy: b.preparedBy }), "just-built")) }), true;
       }
       if (req.method === "POST" && p === "/api/reports/section") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 10_000);
-        return sendJson(res, 200, { ok: true, report: one(await present("monthly", await setSection({ clientId: client, month, section: b.section, hidden: b.hidden !== false }))) }), true;
+        return sendJson(res, 200, { ok: true, report: monthlyOut(await present("monthly", await setSection({ clientId: client, month, section: b.section, hidden: b.hidden !== false }))) }), true;
       }
       // --- share of market: the Market page, the report and the MCP read the same stored snapshots ---
       if (p === "/api/reports/market-share" || p === "/api/reports/market-share/run") {
@@ -1351,7 +1404,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if (req.method === "POST" && p === "/api/reports/headline") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 20_000);
-        return sendJson(res, 200, { ok: true, report: one(await present("monthly", await editHeadline({ clientId: client, month, lines: b.lines }))) }), true;
+        return sendJson(res, 200, { ok: true, report: monthlyOut(await present("monthly", await editHeadline({ clientId: client, month, lines: b.lines }))) }), true;
       }
       if (req.method === "POST" && p === "/api/reports/reopen") {
         if (!ownerSession(req)) throw bad(403, "owner-session-required", "Reopen this report in RankLens while signed in as the owner.");
@@ -1361,15 +1414,17 @@ export function createReportService({ store, vault, buildFor, available = null, 
         if (b.confirm !== true) throw bad(409, "confirm-required", "Confirm that this report becomes a draft again. The client's link keeps showing the approved version until you approve again.");
         const r = store.reopen({ client, month, by: "owner", now: now() });
         if (!r) throw bad(404, "not-found", "That report hasn't been built yet.");
-        return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) }), true;
+        return sendJson(res, 200, { ok: true, report: monthlyOut(await present("monthly", r)) }), true;
       }
       if (req.method === "POST" && p === "/api/reports/approve") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 10_000);
         // Approving locks the current version until the owner explicitly reopens it.
         if (b.confirm !== true) throw bad(409, "confirm-required", "Approving locks this version. Send confirm: true to approve it.");
-        const r = await approveMonthly({client,month});
-        return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) }), true;
+        // The screen sends the build time of the draft the owner reviewed: if the draft was rebuilt since (the automatic pass, Slack, another tab), approval is refused.
+        if (b.expectedBuiltAt !== undefined && !Number.isFinite(b.expectedBuiltAt)) throw bad(400, "bad-request", "expectedBuiltAt must be the build time of the draft you reviewed.");
+        const r = await approveMonthly({client,month,expectedBuiltAt:b.expectedBuiltAt});
+        return sendJson(res, 200, { ok: true, report: monthlyOut(await present("monthly", r)) }), true;
       }
       if (req.method === "POST" && p === "/api/reports/share") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
@@ -1377,7 +1432,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
         if(b.action!=='revoke')await requireEligible(await project(client),month);
         const r = store.setShare({ client, month, on: b.action !== "revoke" });
         if (!r) throw bad(409, "not-approved", "A private link needs an approved version of this report.");
-        return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) }), true;
+        return sendJson(res, 200, { ok: true, report: monthlyOut(await present("monthly", r)) }), true;
       }
       // --- the baseline, the monthly summaries and "Since we started" ---
       if (req.method === "POST" && p === "/api/reports/summaries/run") return sendJson(res, 200, { ok: true, run: await summaryTick({ force: true }) }), true;
@@ -1442,15 +1497,20 @@ export function createReportService({ store, vault, buildFor, available = null, 
 
   // Shared by the app and the signed, Kalraj-only Slack button. The AI has no reference to it.
   async function approveMonthly({client,month,expectedBuiltAt}) {
+    if (!MONTH_RE.test(month ?? "")) throw bad(400,"bad-request","client and month=yyyy-mm are required.");
     await requireEligible(await project(client),month);
+    // A month still running is a preview with the numbers so far: the screen never offers Approve for it, and the server refuses it too.
+    if (month >= (await ownerDate()).slice(0,7)) throw bad(409,"month-running",`${month} is still running. Its report can be approved after the month ends.`);
     const before=store.get(client,month,{body:true});
     if (!before) throw bad(404,"not-found","That report hasn't been built yet.");
     if (expectedBuiltAt !== undefined && before.builtAt !== expectedBuiltAt) throw bad(409,"draft-changed","The draft changed. Review it again before approval.");
     if (building.has(`${client}|${month}`)) throw bad(409,"draft-building","The draft is being updated. Review it after the update.");
-    await syncPublicationDraft(client,month);
+    const synced=await syncPublicationDraft(client,month);
     const current=store.get(client,month,{body:true});
     if(expectedBuiltAt !== undefined && (current.builtAt !== expectedBuiltAt || building.has(`${client}|${month}`)))throw bad(409,"draft-changed","The draft changed. Review it again before approval.");
-    if(current?.report && decorate(current.report,client,month).readiness.state==="invalid")throw bad(422,"report-invalid","Resolve invalid report measurements before approval.");
+    // The draft was just redrawn from the evidence above (syncPublicationDraft), so its stored readiness is current: no third render to read it again.
+    const readiness=synced?.redrawn?current?.report?.readiness:current?.report&&decorate(current.report,client,month).readiness;
+    if(readiness?.state==="invalid")throw bad(422,"report-invalid","Resolve invalid report measurements before approval.");
     return store.approve({client,month,by:"owner",now:now()});
   }
 

@@ -18,6 +18,7 @@
 // ---------------------------------------------------------------------------
 
 import { reportFileName } from "../src/lib/reports/fileName.ts";
+import { readinessCount } from "../src/lib/report/readinessWords.ts";
 import { effectiveDue } from "../src/lib/work/board.ts";
 
 /** How much of one tool's answer the AI is shown. */
@@ -590,9 +591,10 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         // approves, gets the DRAFT PDF itself (below).
         const draftHeld = (row) => {
           const readiness = row?.report?.readiness ?? row?.readiness;
-          const n = (readiness?.exceptions ?? []).length;
+          // The same count the Reports screen shows ("3 things to review"): one wording for the screen and the bot.
+          const n = readinessCount(readiness);
           const id = logIt(`Approve the ${monthName(month)} report for ${c.name}: the team asked for its PDF but it is still a draft.`);
-          return reply(`The ${monthName(month)} report for ${c.name} isn't approved yet${n ? ` (${n} thing${n === 1 ? "" : "s"} for ${owner} to review)` : ""}, so I can't send it. I've asked ${owner} to approve it (#${id}).`, { requestId: id, status: "draft", approvedVersions: row?.approvedVersions ?? [] });
+          return reply(`The ${monthName(month)} report for ${c.name} isn't approved yet${n ? ` (${n}, for ${owner})` : ""}, so I can't send it. I've asked ${owner} to approve it (#${id}).`, { requestId: id, status: "draft", approvedVersions: row?.approvedVersions ?? [] });
         };
         const ownerGetsDraft = !!ctx?.isOwner;
         if (!reportPdf || !ctx?.uploadFile) return { text: JSON.stringify({ error: "Sending a PDF is not available here." }), isError: true, wrote: false };

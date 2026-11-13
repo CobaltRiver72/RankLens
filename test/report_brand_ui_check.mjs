@@ -179,7 +179,8 @@ async function main() {
   await until(() => ev(`return !!document.querySelector('main iframe')`), "the report frame");
   await until(() => ev(`return !![...document.querySelectorAll('main label')].find(l=>l.textContent.trim()==='Brand')`), "the Brand select in the top bar");
   const monthName = new Date(`${lastMonth}-01T00:00:00Z`).toLocaleString("en-US", { month: "long", timeZone: "UTC" });
-  const fileName = `Demo-Shop-${monthName}-${lastMonth.slice(0, 4)}-SEO-Report`;
+  // A draft is saved under a name that says so ("-DRAFT"); only an approved report gets the plain file name.
+  const fileName = `Demo-Shop-${monthName}-${lastMonth.slice(0, 4)}-SEO-Report-DRAFT`;
 
   // --- the top bar: Brand beside Month, no big card above the report ----------------------------------------------------------------
   assert.equal(await ev(selectValue("Brand")), "Shop Positioner");
@@ -359,10 +360,11 @@ async function main() {
   assert.equal(await ev(setSelect("Month", olderName)), "ok");
   await until(() => ev(`return /1 not built yet/.test(document.querySelector('main')?.innerText ?? '')`), "the older month, nothing built");
   assert.equal((await srv.app("POST", `/api/reports/build?client=${P}&month=${older}`, {})).status, 200);
-  await ev(`[...document.querySelectorAll('main *')].find(e=>e.children.length===0 && e.textContent.trim()==='Demo Shop')?.click()`);
+  // The client stays open across a month change, so clicking its row no longer reads anything: the list is read again when the tab is shown.
+  await ev(`document.dispatchEvent(new Event('visibilitychange')); return document.visibilityState`);
   await until(() => ev(`return ${rowChip} === 'Needs review'`), "the list row catching up with a report built elsewhere");
   assert.match(await ev(`return document.querySelector('main').innerText`), /1 ready for review/);
-  ok("a report built elsewhere shows in the list and the counts once its client is opened");
+  ok("a report built elsewhere shows in the list and the counts once the tab is shown again");
   await sweep("final 1280px");
 }
 

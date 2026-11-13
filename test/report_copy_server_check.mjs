@@ -11,7 +11,7 @@ await svc.build(id);await svc.build({...id,month:"2026-11"});
 const layout=await svc.layoutRead(id);
 assert.ok(layout.editable.length>500);
 const label=layout.editable.find(i=>i.id.startsWith("overview/") && i.auto==="People who clicked from Google");
-const line=layout.editable.find(i=>i.id.startsWith("honest/") && i.kind==="text" && i.auto.includes("We do not know the reason yet"));
+const line=layout.editable.find(i=>i.id.startsWith("honest/") && i.kind==="text" && i.auto.includes("Searches for your shop's name brought 80 clicks"));
 assert.ok(label && line);
 let before=store.get(p.id,id.month,{body:true}).html;
 const patch={content:{[label.id]:{text:"Searches on the first page"},[line.id]:{hidden:true}},numberStrip:["page1","clicks"]};
@@ -30,7 +30,8 @@ await svc.editDraft({...id,patch:{content:{[label.id]:{auto:true}}}});
 assert.match(store.get(p.id,id.month,{body:true}).html,/People who clicked from Google/);
 for (const content of [{unknown:{text:"Words"}}, {[label.id]:{text:"999 searches"}}, {[label.id]:{text:"We promise new customers."}}, {honest:{hidden:true}}]) await assert.rejects(()=>svc.editDraft({...id,patch:{content}}));
 await svc.editHeadline({...id,lines:["999 of the 999 searches we track are now on page 1 of Google."]});
-assert.ok((await svc.layoutRead(id)).warnings.some(w=>w.includes("stale ranking")));
+// Fix 9: a stale count typed into the headline is repaired to the live numbers whenever the draft is drawn, so it is no longer left standing with a warning.
+const repaired=(await svc.layoutRead(id)).headline.join(" ");assert.doesNotMatch(repaired,/999/);assert.match(repaired,/\d+ of your \d+ searches are on page 1 of Google/);assert.doesNotMatch(store.get(p.id,id.month,{body:true}).html,/999 of the 999/);
 const sync=await svc.editDraft({...id,patch:{resyncNumbers:true},dryRun:true});
 assert.doesNotMatch(sync.headlineAfter.join(" "),/999/);
 await svc.editDraft({...id,patch:{resyncNumbers:true}});

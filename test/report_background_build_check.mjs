@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';import {Readable}from'node:stream';
 import {openReportStore}from'../server/reportStore.mjs';import{createReportService}from'../server/reportService.mjs';import{buildReport}from'../src/lib/report/monthly.ts';
-const{store}=await openReportStore(':memory:');const projects=['slow','sync','fail','approved','ui','pending','restart'].map(id=>({id,name:id,createdAt:1,reportingClassification:{status:'seo'}}));let reads=0,builds=0,failNext=false;const gates=new Map();
+const{store}=await openReportStore(':memory:');const projects=['slow','sync','fail','approved','ui','pending','restart','flaky','cut'].map(id=>({id,name:id,createdAt:1,reportingClassification:{status:'seo'}}));let reads=0,builds=0,failNext=false;const gates=new Map();
 const hold=id=>{let release;const promise=new Promise(r=>release=r);gates.set(id,{promise,release});return release;};
 const until=async fn=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setImmediate(r));}throw Error('Fixture did not reach its real state');};
 const makeService=()=>createReportService({store,vault:{read:async()=>{reads++;return{tables:{project:projects}};}},now:()=>Date.parse('2026-11-06T12:00:00Z'),buildFor:async p=>{builds++;if(gates.has(p.id))await gates.get(p.id).promise;if(p.id==='fail'&&failNext)throw Error('fixture source failure');return buildReport({client:p,month:'2026-10',today:'2026-11-06',gsc:null,work:[],links:[],prReleases:[],syndication:[],issues:[]});},sendJson(res,status,body){res.statusCode=status;res.body=body;},log:{warn(){}}});
@@ -26,6 +26,19 @@ try{
   const releasePending=hold('pending');const pending=await reportBuildBackground('pending','2026-10',undefined,{pollMs:1,maxWaitMs:5});assert.equal(pending.pending,true,'A long build is still-running, not a false error');const same=await start('pending');assert.equal(same.body.job.id,pending.job.id);releasePending();
   const releaseRestart=hold('restart');const previousFetch=globalThis.fetch;globalThis.fetch=async(url,init)=>{const response=await previousFetch(url,init);if(String(url).includes('/build?client=restart'))svc=makeService();return response;};
   await assert.rejects(reportBuildBackground('restart','2026-10',undefined,{pollMs:1,maxWaitMs:1000}),error=>error.code==='build-interrupted','UI explicitly detects a restarted server instead of reporting success');releaseRestart();
+  // A restart while the draft is being followed is not a dead end (2026-11-13, live: "Couldn't check the report update").
+  // (a) The poll itself fails for a while (the server is starting): it keeps asking and the report arrives.
+  {
+    let lost=0;const keep=globalThis.fetch;globalThis.fetch=async(url,init)=>{if(String(url).includes('/build-status')&&lost<4){lost++;throw new TypeError('fetch failed');}return keep(url,init);};
+    const releaseFlaky=hold('flaky');setTimeout(releaseFlaky,20);
+    try{const flaky=await reportBuildBackground('flaky','2026-10',undefined,{pollMs:2,maxWaitMs:3000});assert.ok('report'in flaky&&!flaky.interrupted,'transient poll failures are retried');assert.ok(lost>=1,'the poll really failed');}finally{globalThis.fetch=keep;}
+  }
+  // (b) The server forgot the update (restart) and a saved draft exists: that draft is shown and the result says the update was cut off.
+  {
+    await route('POST','/api/reports/build?client=cut&month=2026-10',{});
+    const releaseCut=hold('cut');const keep=globalThis.fetch;globalThis.fetch=async(url,init)=>{const response=await keep(url,init);if(String(url).includes('/build?client=cut'))svc=makeService();return response;};
+    try{const cut=await reportBuildBackground('cut','2026-10',undefined,{pollMs:1,maxWaitMs:1000});assert.equal(cut.interrupted,true,'an interrupted update says so');assert.ok(cut.report?.html,'and the saved draft is returned');}finally{globalThis.fetch=keep;releaseCut();}
+  }
  }finally{globalThis.fetch=originalFetch;}
  console.log('report_background_build_check PASS: real async routes, sync compatibility, coalescing, lightweight status, failures, approved freeze, restart detection, UI completion/pending and one full-report fetch');
 }finally{for(const g of gates.values())g.release();await new Promise(r=>setImmediate(r));store.close();}

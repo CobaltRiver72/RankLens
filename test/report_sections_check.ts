@@ -170,7 +170,9 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
 
 // --- 4. The sections in the report: both brands, plain words, left out without data ----------------------------------------------------------------------
 {
-  const pages = { sp: renderReportHtml(monthlyReport()), acme: renderReportHtml(monthlyReport(), acmeBrand()) };
+  // Since 2026-11-09 a main search with fewer than 5 readable AI answers is not drawn (the section is dropped from a client page when every search is that thin), so this page uses 5 answers a search.
+  const withSample = () => { const rep = monthlyReport(); rep.aiKeywords = { ...rep.aiKeywords!, rows: rep.aiKeywords!.rows.map((x) => ({ ...x, named: { hits: x.named.hits, of: 5 }, overviewCounts: { shown: 5, searches: 5, named: x.named.hits, readable: 5 } })) }; return rep; };
+  const pages = { sp: renderReportHtml(withSample()), acme: renderReportHtml(withSample(), acmeBrand()) };
   for (const [name, html] of Object.entries(pages)) {
     const text = visible(html.replace(/<strong>Appearances \(impressions\):<\/strong>/g, "<strong>Appearances:</strong>")); // Approved glossary label explains this word; the rest still passes the full guard.
     for (const h of ["Where you rank on Google", "Your Google Business Profile", "Showing up in AI search", "AI answers for your main searches"]) assert.ok(text.toLowerCase().includes(h.toLowerCase()), `${name}: the section "${h}"`);
@@ -195,7 +197,7 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
     assert.match(text, /Reviews against the top 3 shops/);
     assert.match(text, /Replied to[\s\S]*70 of 132/);
     assert.match(text, /12 of 14/);
-    assert.match(text, /Visits from your profile/);
+    assert.match(text, /Visits to your website from your Google listing/); // plain-words label (2026-11-09)
     assert.doesNotMatch(text, /Fake listings in your results/, "fake listings default off");
     assert.match(text, /Rating and reviews over time/);
     // AI: X of Y, never a bare percentage
@@ -203,7 +205,7 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
     assert.match(text, /Who the AI tools name instead/);
     assert.match(text, /14 of 24 answers/);
     assert.match(text, /Ceramic coating page[\s\S]*4 of 24 answers/, "the client's page the AI cites, by name");
-    assert.match(text, /Shown, and it names you/);
+    assert.match(text, /Google's AI box named you/);assert.match(text, /ceramic coating naples\s+2 of 5 answers\s+2 of 5 answers\s+Rival One/); // the AI-box answer is now a count column
     assert.doesNotMatch(text, /\d+(\.\d+)?%[^.]{0,40}(AI|named)|(AI|named)[^.]{0,40}\d+(\.\d+)?%/, `${name}: an AI number is never a bare percentage`);
     assert.doesNotMatch(withoutBrandFurniture(html), /Rival One<\/td>[^<]*<td class="n was">Not available/, "");
   }

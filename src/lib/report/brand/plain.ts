@@ -85,6 +85,20 @@ export function noEmDash(s: string): string {
   return s.replace(/\s*—\s*/g, (m, off: number, all: string) => (off === 0 || off + m.length === all.length ? "" : ", ")).replace(/&mdash;/gi, ", ");
 }
 
+/**
+ * Why a part of the report has no numbers, said for the client. The reason is written for the owner ("the user connects it on Imports", "could not be read (the
+ * server's error text)"): the shop owner reads neither the screen to fix it nor the error. 2026-11-13: both printed on the client's page.
+ */
+export function clientReason(reason: string | undefined | null, fallback: string): string {
+  const text = String(reason ?? "").trim();
+  if (!text) return fallback;
+  return text
+    .replace(/\s*\((?:the user )?connects? it on Imports\)/i, "")
+    .replace(/\b(could not be read)\s*\([^)]*\)/i, "$1 when this report was built")
+    .replace(/\bThis client isn't\b/, "This site isn't")
+    .replace(/\s+,/g, ",");
+}
+
 /** RankLens's own wording made fit for a shop owner: jargon in plain words, no em dashes. Safe to run twice. */
 export function plainText(s: string): string {
   let t = noEmDash(s);

@@ -47,6 +47,13 @@ export const WORK_GROUPS: { key: string; label: string; side: WorkSide; kinds: s
 ];
 const OTHER: { key: string; label: string; side: WorkSide | "other" } = { key: "other", label: "Other", side: "other" };
 
+/**
+ * Tracking housekeeping RankLens records for itself (a baseline saved, a first scan received, monitoring stored, a roster filed). It is proof of setup, not work
+ * done for the client: the monthly report says it in one line in the starting month, and Since we started leaves it out.
+ */
+export const TRACKING_KINDS = new Set(["tracking-setup", "tracking-first-result", "monitoring-summary", "baseline-saved"]);
+export const internalSetupLine = (s: string) => /\b(?:filed .*?(?:saved|search|keyword).*?roster|updated saved tracking settings|added .*?(?:selected )?searches to (?:the )?tracking roster|stored completed monitoring results from .*?tracking sources)\b/i.test(s);
+
 export const groupOf = (kind: string): { key: string; label: string; side: WorkSide | "other" } => WORK_GROUPS.find((g) => g.kinds.includes(kind)) ?? OTHER;
 
 export interface WorkLine {

@@ -10,9 +10,9 @@ const selection={devices:['mobile' as const],include:queries.slice(0,17)};
 const ranks=buildRankings(organic,[],{domain:'client.example'},'2026-10',{selection})!;
 assert.equal(ranks.keywords.length,17);assert.equal(ranks.cohortKeywords?.length,53);assert.equal(ranks.summary.tracked,53);assert.equal(ranks.summary.googlePage1Now,23);
 const report=buildReport({client:{id:'c',name:'Shop'},month:'2026-10',today:'2026-11-11',gsc:null,work:[],links:[],prReleases:[],syndication:[],issues:[],rankings:ranks});
-assert.ok(report.headline.some(s=>/23 of the 53 searches/.test(s)),'headline uses complete cohort');
-assert.match(syncHeadlineNumbers(['1 of the 17 searches we track are on page 1'],report)[0],/23 of the 53/);
-const owner={...report,headline:['1 of the 17 searches we track are on page 1. An owner note stays.']};assert.match(phoneReport(owner).headline[0],/23 of the 53.*An owner note stays/);assert.match(owner.headline[0],/1 of the 17/,'stored owner wording is not modified');
+assert.ok(report.headline.some(s=>/23 of your 53 searches/.test(s)),'headline uses complete cohort');
+assert.match(syncHeadlineNumbers(['1 of the 17 searches we track are on page 1'],report)[0],/23 of your 53/);
+const owner={...report,headline:['1 of the 17 searches we track are on page 1. An owner note stays.']};assert.match(phoneReport(owner).headline[0],/23 of your 53.*An owner note stays/);assert.match(owner.headline[0],/1 of the 17/,'stored owner wording is not modified');
 const all=buildRankings(organic,[],{domain:'client.example'},'2026-10',{selection:{devices:['mobile']}})!;
 const services=Array.from({length:5},(_,i)=>({name:`Service ${i}`,state:'checked',queries:queries.slice(i*10,i*10+10)}));
 const source={...report,rankings:all,setup:{asOf:'',baselineOn:null,keywords:53,scheduledGrids:0,completedScans:0,prompts:0,answers:0,services,version:'1',cohort:'fixture'}};
@@ -24,7 +24,7 @@ for(let i=0;i<5;i++){
 }
 assert.equal(chosen.filter(x=>queries.slice(50).includes(x.keyword)).length,3,'unmapped rows are not guessed into another service');
 const sparse={...source,setup:{...source.setup,services:services.slice(0,1)}};assert.equal(displayedRankRows(sparse).length,6,'mapped and large unmapped pool each contribute at most three');const none={...source,setup:{...source.setup,services:[]}};assert.equal(displayedRankRows(none).length,3,'no service mapping falls back to three overall');assert.equal(JSON.stringify(source.rankings),original,'source rankings unchanged');
-const html=renderReportHtml({...source,builtHeadline:source.headline,headline:['1 of the 17 searches we track are on page 1.']});assert.ok(html.includes('23 of the 53 searches we track are on page 1'),'rendered owner headline uses full cohort');const section=html.match(/<section id="rank-sec"[\s\S]*?<\/section>/)?.[0]??'';assert.ok(section);assert.equal((section.match(/<tr>/g)??[]).length,chosen.length+1,'rendered ranking table shows exactly the selected representatives');
+const html=renderReportHtml({...source,builtHeadline:source.headline,headline:['1 of the 17 searches we track are on page 1. An owner note stays.']});assert.ok(html.includes('23 of your 53 searches are on page 1 of Google. An owner note stays.'),'rendered owner headline uses full cohort'); // layout V2 prints only an owner-edited headline (the built one is the tiles);const section=html.match(/<section id="rank-sec"[\s\S]*?<\/section>/)?.[0]??'';assert.ok(section);assert.equal((section.match(/<tr>/g)??[]).length,chosen.length+1,'rendered ranking table shows exactly the selected representatives');
 const explicit={...source,custom:{order:[],hidden:[],blocks:[],notes:{},charts:{donut:true,bars:true},selection:{rankings:{include:queries.slice(0,5)}}}};
 assert.ok(queries.slice(0,5).every(q=>displayedRankRows(explicit).some(k=>k.keyword===q)),'owner-selected rows are retained');
 const desktop=organic.map((c,i)=>({...c,device:'desktop',items:[{type:'organic',rankGroup:40+i,domain:'client.example'}]}));

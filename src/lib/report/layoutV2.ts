@@ -19,7 +19,7 @@ import type { ClientReport } from "./monthly.ts";
 import { SP_BRAND, brandKey, type BrandSpec } from "./brand/brands.ts";
 import { ORBITRON_TTF } from "./brand/assets.ts";
 import { esc } from "./brand/parts.ts";
-import { plainText, pageName } from "./brand/plain.ts";
+import { clientReason, plainText, pageName } from "./brand/plain.ts";
 import { withId, layOut, type IdSection } from "./custom.ts";
 import { reportCopy, priorityDescriptionEdits, clientWorkVolumeHtml, clientPresentationHtml } from "./content.ts";
 import { serviceQueryTable } from "./serviceQueryTable.ts";
@@ -31,13 +31,13 @@ import { LAYOUT_V2_CSS } from "./layoutV2Css.ts";
 import { LAYOUT_V2_FONTS } from "./layoutV2Fonts.ts";
 import { sameLayout, type PicScan } from "./gridPicture.ts";
 import { renderKpiHtml, METRICS } from "./kpi.ts";
+import { TRACKING_KINDS, internalSetupLine } from "./workGroups.ts";
 
 /** The default order of every report (Kalraj, 2026-11-12). The first eight are Part 1, the rest Part 2: the details. */
 export const V2_PART1 = ["overview","onpageWork","next","analytics","search","honest","wins","baselineSetup"] as const;
 export const V2_ORDER = [...V2_PART1,"marketShare","rankings","mapGrid","pr","gbp","ai","aiKeywords"];
 /** The one line a client reads about tracking setup, in the client's starting month only. */
 export const TRACKING_LINE = "Saved your starting point and started checking where you show up on Google and the map.";
-const TRACKING_KINDS = new Set(["tracking-setup","tracking-first-result","monitoring-summary","baseline-saved"]);
 const E = (s: unknown) => {
   const names = ["Google Search Console","Google Analytics","RankLens"];
   let text=String(s??"").replace(/\bGoogle AI Overviews?\b/g,"Google AI box");
@@ -58,7 +58,6 @@ const tile = (label: string, value: string, sub: string, id: string) => `<div cl
 const tiles = (body: string) => `<div class="tiles">${body}</div>`;
 const legend = `<p class="legend">Colors: <span class="pos p1">1 to 3</span> <span class="pos p2">4 to 6</span> <span class="pos p3">7 to 10</span> <span class="pos p4">11 or lower</span> <span class="pos p0">not yet</span></p>`;
 const noEarlier = "No earlier reading";
-const internalSetupLine=(s:string)=>/\b(?:filed .*?(?:saved|search|keyword).*?roster|updated saved tracking settings|added .*?(?:selected )?searches to (?:the )?tracking roster|stored completed monitoring results from .*?tracking sources)\b/i.test(s);
 const main = (r: ClientReport, word: string) => r.rankings?.keywords.some(k=>k.keyword.toLowerCase()===word.toLowerCase() && k.tier===1);
 const aiTotals = (r:ClientReport) => r.ai?.platforms.some(p=>p.named.of>0) ? {hits:r.ai.platforms.reduce((s,p)=>s+p.named.hits,0),of:r.ai.platforms.reduce((s,p)=>s+p.named.of,0), before:r.ai.platforms.every(p=>p.namedBefore) ? r.ai.platforms.reduce((s,p)=>s+(p.namedBefore?.hits??0),0) : null} : null;
 
@@ -125,7 +124,7 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   const statChoices: Record<string,string> = {
     clicks:tile("People who clicked from Google",num(s?.totals.clicks),s?change(s.vsPrevious?.clicks):"Search data is not connected.","clicks"),
     leads:tile("Leads from Google visits",num(a?.leads?.now),a?.leads?change(a.leads.changePct):"Lead tracking is not available.","leads"),
-    visibility:tile("Search visibility",m?`${num(m.overall.share)}<small> /100</small>`:"Not available yet",m?"Starting point. Blends your Google, map and AI results.":"No visibility reading this month.","visibility"),
+    visibility:tile("Search visibility",m?`${num(m.overall.share)}<small> /100</small>`:"Not available yet",m?(m.overall.was==null?"Starting point. Blends your Google, map and AI results.":change(m.overall.share-m.overall.was,false," points")):"No visibility reading this month.","visibility"),
     ai:tile("AI answers that named you",ai?`${num(ai.hits)}<small> of ${num(ai.of)}</small>`:"Not available yet",ai?ai.before==null?noEarlier:change(ai.hits-ai.before,false," answers"):"No AI answers saved this month.","ai"),
     page1:tile("Searches on page 1",page1.value,page1.detail,"page1"),
     impressions:tile("Times shown in Google",num(s?.totals.impressions),s?change(s.vsPrevious?.impressions):"Search data is not connected.","impressions"),
@@ -190,11 +189,11 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
     }).join("")}${pics.length%2?'<div class="gcard how"><h3>How to read the map</h3><p>Your shop sits in the middle. Each square is a map check.</p><p>Green means nearby customers can see you near the top.</p><p>Main searches are marked above. Use these checks to guide the next work.</p></div>':""}</div>${legend}${source(`RankLens map grid and recorded imports. ${[...new Set(pics.flatMap(p=>[p.now.day,...(p.before&&comparableGrids(p.before,p.now)?[p.before.day]:[])]))].sort().map(day).join(", ")}.`)}`);
   } else add("mapGrid","The map","Where you show on the Google map",empty("No map results are saved for your shop this month."));
   if (a) add("analytics","Visits and leads","Visits and leads from Google",`<p class="sub">People who came from Google search, and what they did next.</p>${tiles(tile("Visits from Google",num(a.visits.now),change(a.visits.changePct),"visits")+tile("Stayed and looked around",`${num(a.stayed.now*100)}%`,a.stayed.prev==null?noEarlier:`${num(a.stayed.prev*100)}% before`,"stayed")+tile("Leads",num(a.leads?.now),a.leads?change(a.leads.changePct):"Lead tracking is not connected.","leads")+tile("Leads per visit",E(leadRateWords(a).value),E(leadRateWords(a).detail),"leadRate"))}<h3 class="s">Pages that brought the leads</h3>${a.topPages.length?table(["Page","Visits","Leads"],a.topPages.map(p=>row([E(pageName(p.page,{cap:true})),num(p.visits),num(p.leads)])).join("")):empty("No page visits were recorded this month.")}${source(`Google Analytics. ${period(a.period)}. Changes compare monthly totals. Previous period: ${period(a.previousPeriod??undefined)}. Source days: ${a.timeZone??"property time zone not recorded"}. Lead events: ${(a.leadEvents??[]).join(", ")||"none configured"}; these are events, not unique customers.${a.approx?" Some days are approximate.":""}`)}`);
-  else add("analytics","Visits and leads","Visits and leads from Google",empty(r.dataStates?.analytics?.reason??"No eligible Google Analytics source period is available for this month."));
+  else add("analytics","Visits and leads","Visits and leads from Google",empty(clientReason(r.dataStates?.analytics?.reason,"No eligible Google Analytics source period is available for this month.")));
   const pageRows=[...(s?.pageRows??[])].sort((a,b)=>b.clicks-a.clicks||b.impressions-a.impressions).slice(0,8);
   const pageEvidence=pageRows.length?`<h3 class="s">Google results by page</h3>${table(["Page","Clicks","Times shown","Clicked","Average place"],pageRows.map(p=>row([E(pageName(p.page,{cap:true})),num(p.clicks),num(p.impressions),`${num(p.impressions?p.clicks/p.impressions*100:0,1)}%`,num(p.position,1)])).join(""))}`:"";
   if (s) add("search","Google search","What Google sent you",`<p class="sub">Clicks are people who tapped your site in Google's results.</p>${tiles(tile("Clicks",num(s.totals.clicks),change(s.vsPrevious?.clicks),"clicks")+tile("Times shown",num(s.totals.impressions),change(s.vsPrevious?.impressions),"impressions")+tile("Shown and clicked",s.totals.ctr==null?"Not available yet":`${num(s.totals.ctr*100,1)}%`,change(s.vsPrevious?.ctr),"ctr")+tile("Average place",num(s.totals.position,1),change(s.vsPrevious?.position,true," places"),"position"))}<p class="small">Average place is where your site appeared in Google on average.</p><h3 class="s">Top searches that found you</h3>${s.topQueries.length?table(["Search","Clicks","Times shown","Place"],s.topQueries.map(q=>row([`${E(q.query)}`,num(q.clicks),num(q.impressions),num(q.position,1)])).join("")):empty("No local searches were recorded this month.")}${pageEvidence}${source(`Google Search Console. ${period(s.period)}. Far-away searches outside your area are left out of this table. Totals include all searches. Changes compare monthly totals. Earlier period: ${period(s.previousPeriod)}. Pacific source days; all recorded devices.`)}`);
-  else add("search","Google search","What Google sent you",empty(r.dataStates?.search?.reason??"No eligible Google Search Console source period is available for this month."));
+  else add("search","Google search","What Google sent you",empty(clientReason(r.dataStates?.search?.reason,"No eligible Google Search Console source period is available for this month.")));
   const datedLinkTable=(items:NonNullable<ClientReport['links']>['items'])=>table(["Website","Points to","Link words","Dated evidence"],items.map(l=>row([E(l.vendor),E(pageName(l.target,{cap:true})),E(l.anchor),E(`${l.dateBasis??"Recorded date"}: ${day(l.evidenceOn??l.liveAt)}`)])).join(""));
   const press=ownerPressStatus(r),published=press?.state==='published'||(!press&&releases.some(p=>p.status==='published'));
   const prLine=press?.line??(published?'Your press release is published.':'Your press release is being prepared.');
