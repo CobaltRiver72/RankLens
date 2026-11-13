@@ -175,7 +175,9 @@ const reset = () => ((slackCalls.length = 0), (openaiCalls.length = 0), (openaiS
   assert.equal(first.messages.at(-1).content, "Carlos Real: where does nvs rank for ppf fresno?", "the bot mention is stripped");
   const toolMsg = openaiCalls[1].messages.find((m) => m.role === "tool");
   assert.match(toolMsg.content, /ppf fresno/);
-  ok("a question: the tool runs in-process, the answer is posted in the thread, the asker is a team member by default");
+  const reacts = slackCalls.filter((c) => c.method.startsWith("reactions.")).map((c) => `${c.method}:${c.params.name}`);
+  assert.deepEqual(reacts, ["reactions.add:eyes", "reactions.remove:eyes", "reactions.add:white_check_mark"], "👀 while working, then ✅ when answered");
+  ok("a question: the tool runs in-process, the answer is posted in the thread, the asker is a team member by default; 👀 then ✅ on the message");
 }
 
 // ---- Slack's retries, event ids, bots --------------------------------------------------------------------------------------------

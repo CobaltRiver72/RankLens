@@ -361,6 +361,25 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     const event = payload.event;
     const channel = event.channel;
     const threadTs = event.thread_ts || event.ts;
+    // "Got it" and "done" on the person's own message: 👀 while working, ✅ when answered, ⚠️ when it went wrong. Needs reactions:write;
+    // without it (or if Slack refuses) the answer still goes out and the problem is kept for Settings, once.
+    let seen = false;
+    const react = async (name, remove = false) => {
+      try {
+        await slack(remove ? "reactions.remove" : "reactions.add", { channel, timestamp: event.ts, name });
+        return true;
+      } catch (e) {
+        if (e?.slackError === "missing_scope" && !state.reactionScopeNoted) {
+          state.reactionScopeNoted = true;
+          state.lastError = "Add the reactions:write permission in the Slack app (OAuth & Permissions), then reinstall, so I can react 👀 / ✅.";
+        }
+        return false;
+      }
+    };
+    const finish = async (name) => {
+      if (seen) await react("eyes", true);
+      await react(name);
+    };
     try {
       const botId = payload.authorizations?.[0]?.user_id || state.botUserId || (state.botUserId = (await slack("auth.test")).user_id);
       state.botUserId = botId;
@@ -389,6 +408,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       if (sweet) return void (await post(channel, threadTs, sweet));
       if (!env.OPENAI_API_KEY) return void (await post(channel, threadTs, POLITE_NOT_READY));
       if (!text) return void (await post(channel, threadTs, "Hi! Ask me about a client's keywords, rankings, map grid, reports, costs or tracking. If you want something done, I'll log it for Kalraj."));
+      seen = await react("eyes");
       const hist = await history(event, botId);
       const ctx = {
         fromName: asker.name,
@@ -416,7 +436,9 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       const { text: reply } = await answer({ asker: ownerLike ? { ...asker, role: "owner" } : asker, ctx, history: hist.length ? hist : [{ role: "user", content: `${asker.name}: ${text}` }] });
       const replyText = ownerLike ? reply : reply.replace(/https?:\/\/[^\s<>|)]+/g, url => publicUrl && url.startsWith(publicUrl) ? "[ask Kalraj for this item]" : url);
       await post(channel, threadTs, replyText);
+      await finish("white_check_mark");
     } catch (e) {
+      await finish("warning");
       state.lastError = safeText(e?.message || e).slice(0, 200);
       log.warn?.(`[slack] ${state.lastError}`);
       try {
