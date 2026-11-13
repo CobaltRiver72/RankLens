@@ -25,9 +25,11 @@ import crypto from "node:crypto";
 import { monthContext } from "./slackTools.mjs";
 import { sweetReply } from "./slackLove.mjs";
 
-export const DEFAULT_MODEL = "gpt-4.1-mini";
+export const DEFAULT_MODEL = "gpt-6-luna";
 /** The models the Settings page offers (any other model id can be typed). US dollars per million tokens: input, output. */
 export const MODEL_PRICES = {
+  "gpt-6-luna": { in: 0.1, out: 0.5, cachedIn: 0.01 },
+  "gpt-5-nano": { in: 0.05, out: 0.4, cachedIn: 0.005 },
   "gpt-4.1-mini": { in: 0.4, out: 1.6 },
   "gpt-4.1": { in: 2, out: 8 },
   "gpt-4.1-nano": { in: 0.1, out: 0.4 },
@@ -36,16 +38,25 @@ export const MODEL_PRICES = {
 };
 /** A model not in the table is priced high rather than low, so the daily limit still holds. */
 const UNKNOWN_PRICE = { in: 5, out: 20 };
-export const priceOf = (model) => MODEL_PRICES[String(model ?? "")] ?? UNKNOWN_PRICE;
+const baseModel = (model) => String(model ?? "").replace(/-\d{4}-\d{2}-\d{2}$/, "");
+export const priceOf = (model) => MODEL_PRICES[baseModel(model)] ?? UNKNOWN_PRICE;
 export const costOf = (model, usage) => {
   const p = priceOf(model);
-  return ((Number(usage?.prompt_tokens) || 0) * p.in + (Number(usage?.completion_tokens) || 0) * p.out) / 1e6;
+  const input = Math.max(0, Number(usage?.prompt_tokens) || 0);
+  const cached = Math.min(input, Math.max(0, Number(usage?.prompt_tokens_details?.cached_tokens) || 0));
+  return ((input - cached) * p.in + cached * (p.cachedIn ?? p.in) + (Number(usage?.completion_tokens) || 0) * p.out) / 1e6;
 };
+
+/** The original GPT-5 requires reasoning and rejects temperature; Luna supports tools here with reasoning off. */
+function modelOptions(model) {
+  if (baseModel(model) === "gpt-5-nano") return { reasoning_effort: "minimal", max_completion_tokens: 4096 };
+  if (baseModel(model) === "gpt-6-luna") return { reasoning_effort: "none", max_completion_tokens: 900 };
+  return { temperature: 0.2, max_completion_tokens: 900 };
+}
 
 const MAX_BODY = 1024 * 1024;
 const TIMESTAMP_WINDOW_S = 300;
 const MAX_STEPS = 6;
-const MAX_OUT_TOKENS = 900;
 const MAX_IN_FLIGHT = 5;
 const SLACK_CHUNK = 3500;
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
@@ -283,8 +294,9 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     const m = model();
     const p = priceOf(m);
     const defs = tools.definitions;
+    const options = modelOptions(m);
     // Reserve what this call can cost at most in input plus the full output allowance; the difference is settled when the real token counts are known.
-    const estimate = +((guessTokens(messages) + guessTokens(defs)) * p.in / 1e6 + MAX_OUT_TOKENS * p.out / 1e6).toFixed(6);
+    const estimate = +((guessTokens(messages) + guessTokens(defs)) * p.in / 1e6 + options.max_completion_tokens * p.out / 1e6).toFixed(6);
     const verdict = await spend.reserve({ openaiUsd: estimate });
     if (!verdict.ok) return { ok: false, capped: true, reason: verdict.reason };
     let res;
@@ -292,7 +304,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       res = await fetchImpl(OPENAI_URL, {
         method: "POST",
         headers: { authorization: `Bearer ${env.OPENAI_API_KEY}`, "content-type": "application/json" },
-        body: JSON.stringify({ model: m, messages, tools: defs, tool_choice: toolChoice, max_completion_tokens: MAX_OUT_TOKENS, temperature: 0.2 }),
+        body: JSON.stringify({ model: m, messages, tools: defs, tool_choice: toolChoice, ...options }),
       });
     } catch (e) {
       return { ok: false, error: `OpenAI could not be reached (${e?.message ?? e})` };
@@ -595,7 +607,10 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
         aiSpend: aiSpendSummary(store.aiUsage?.() ?? [], monthContext(now())),
         sendDraftPdfs: store.setting("sendDraftPdfs") !== "0",
         defaultModel: DEFAULT_MODEL,
-        models: Object.entries(MODEL_PRICES).map(([id, p]) => ({ id, inPerMillion: p.in, outPerMillion: p.out })),
+        models: Object.entries(MODEL_PRICES).filter(([id]) => id !== "gpt-4.1-nano").map(([id, p]) => ({
+          id, inPerMillion: p.in, outPerMillion: p.out,
+          ...(id === "gpt-5-nano" ? { notice: "GPT-5 nano retires on December 11, 2026. Switch to GPT-6 Luna before then." } : {}),
+        })),
         requestUrl: `${publicUrl}/api/slack/events`,
         lastEventAt: state.lastEventAt,
         lastReplyAt: state.lastReplyAt,
