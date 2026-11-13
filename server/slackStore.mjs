@@ -91,6 +91,8 @@ const bad = (message) => Object.assign(new Error(message), { status: 400 });
 const rowOut = (r) =>
   r && {
     id: r.id,
+    missing: JSON.parse(r.missing_json ?? "[]"),
+    reminderCount: r.reminder_count ?? 0,
     from: { name: r.from_name, slackId: r.from_slack_id },
     for: r.for_name,
     client: r.client_id || r.client_name ? { id: r.client_id ?? null, name: r.client_name ?? null } : null,
@@ -117,6 +119,10 @@ export async function openSlackStore(file, { now = Date.now } = {}) {
     db.exec(SCHEMA);
     // Older databases have no "does" column: add it (add-only; existing rows keep working, with nothing in it).
     if (!db.prepare("PRAGMA table_info(slack_team)").all().some((c) => c.name === "does")) db.exec("ALTER TABLE slack_team ADD COLUMN does TEXT");
+    for (const [name, type] of [['missing_json', "TEXT NOT NULL DEFAULT '[]'"], ['reminder_count', 'INTEGER NOT NULL DEFAULT 0'], ['reminder_day', 'TEXT']]) {
+      if (!db.prepare("PRAGMA table_info(slack_request)").all().some(c => c.name === name)) db.exec(`ALTER TABLE slack_request ADD COLUMN ${name} ${type}`);
+    }
+    db.exec("CREATE TABLE IF NOT EXISTS slack_delivery (delivery_key TEXT PRIMARY KEY, at INTEGER NOT NULL)");
     return { ok: true, store: create(db, now) };
   } catch (e) {
     return { ok: false, reason: String(e?.message || e) };
@@ -162,6 +168,11 @@ function create(db, now) {
       return { request: get(id), created: true };
     },
     getRequest: get,
+    setIntake(id, missing) { q("UPDATE slack_request SET missing_json = ? WHERE id = ?").run(JSON.stringify(missing),id); },
+    reminderRequests(day) { return q("SELECT * FROM slack_request WHERE status IN ('new','accepted') AND missing_json <> '[]' AND reminder_count < 5 AND (reminder_day IS NULL OR reminder_day < ?) AND created_at < ? AND channel IS NOT NULL").all(day,now()-86400_000).map(rowOut); },
+    noteReminder(id,day) { q("UPDATE slack_request SET reminder_count = reminder_count + 1, reminder_day = ? WHERE id = ?").run(day,id); },
+    claimDelivery(key) { return Number(q("INSERT OR IGNORE INTO slack_delivery VALUES (?, ?)").run(key,now()).changes) > 0; },
+
     /** Filtered by who asked (name or Slack id, any case), who it is for, status, client (id or part of the name). Newest first. */
     listRequests({ from, forName, status, client, limit = 200, offset = 0 } = {}) {
       const where = [];

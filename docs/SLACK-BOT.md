@@ -97,3 +97,23 @@ OpenAI Chat Completions with tool calling. Default `gpt-4.1-mini`; change it in 
 ## Tests
 
 `node test/slack_bot_check.mjs` (fake Slack, fake OpenAI, real spend guard and store), `node test/slack_work_items_check.mjs` (work_items filters, sorting and cap; Team `does`, old databases upgraded, no DELETE; the team list the bot is given), `node test/slack_report_pdf_check.mjs` (report PDFs; a fake PDF maker, never Chrome), `node test/slack_store_check.mjs`.
+
+## Next version: intake and documents
+
+Client action requests now keep a named `missing` list. The stored snapshot covers setup,
+LinkMap page cards, GBP checklist, rankings, map scans, last full month's report and work.
+The bot attaches a draft snapshot on intake. Missing data is never fetched from a paid service.
+A daily thread reminder stops when the list is filled, the request closes, or five reminders
+have been sent. The reminder count and day survive restarts.
+
+Routine requests route by the Team's Does notes; SEO decisions stay with Kalraj. Kalraj gets
+a DM copy of each routed request. “What's waiting for me?” reads the asker's requests and work.
+
+`client_document` attaches PDF (default) or `.md`: client snapshot, audit summary, draft action
+plan and timeline, page task sheet, content brief, client update draft or a free-form topic.
+Facts are rendered from stored tool results, with source dates. Missing dates stay unknown;
+the bot does not invent deadlines. All documents are drafts for Kalraj. PDFs use the same
+one-at-a-time Chrome path as reports and return a polite busy reply.
+
+`refresh_report` rebuilds the named month's draft with the app's free build function, then
+attaches a DRAFT PDF. No month means the last full month. Approved reports remain locked.

@@ -160,6 +160,7 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
     `You can READ RankLens data with your tools: clients, keywords and their latest positions (computer and phone), map grid results, monthly reports, costs, tracking health, setup status, and the Work Plan's tasks (work_items). Use them; do not guess which client is meant if it is unclear: ask, or call list_clients.`,
     `NEVER invent a number, a position, a date or a name. If a tool returns nothing, an error or an empty answer, say plainly that the data is not there (and, if the tool said why, why). Say how recent a figure is when you know it.`,
     `You cannot change anything and you cannot spend money, run checks or scans, connect Google, approve or send a report, or delete anything. Sending a report's PDF into this Slack thread is NOT such an action: always use report_pdf for it, never log_request. If someone asks you to DO or CHANGE something (add a keyword, build or approve a report, send a report to a client, run a scan, fix a problem, anything that is an action), do NOT do it and do not pretend to: call log_request with a one-line summary and then tell them it is logged for ${ownerName}. If they only ask a question, answer it from the data and do not log anything.`,
+    `NEW WORKFLOWS: for a document (including "make a doc about X"), use client_document. For "refresh the report", use refresh_report (free stored data only; approved reports stay locked). For "what is waiting for me", use waiting_for_me. A client action goes through log_request: it reads stored data, names missing items, routes by Does and copies Kalraj. SEO choices always stay with Kalraj. These are the only exceptions to the change rules above. Never claim to have sent anything to a client.`,
     `Never print keys, tokens, passwords or login details; you have none. Costs and numbers in RankLens are internal: share them with the team, but never promise anything to a client.`,
   ].join("\n");
 }
@@ -173,7 +174,7 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
  * @param {typeof fetch} [o.fetchImpl]
  * @param {(res, code, body) => unknown} o.sendJson
  */
-export function createSlackBot({ store, spend, tools, env = process.env, fetchImpl = globalThis.fetch, sendJson, now = Date.now, log = console, publicUrl = "" }) {
+export function createSlackBot({ store, spend, tools, env = process.env, fetchImpl = globalThis.fetch, sendJson, now = Date.now, log = console, publicUrl = "", workflow = null }) {
   const state = { lastEventAt: null, lastReplyAt: null, lastError: null, handled: 0, botUserId: null };
   const inFlight = new Set();
   const seenMessages = new Map(); // channel:ts → at, so an app_mention and a message for the same message answer once
@@ -310,7 +311,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       // A task question ("what should Naveed work on") must read the tasks fresh: without this the AI repeated its own earlier answer in the
       // thread ("Naveed has no tasks") instead of calling work_items.
       const has = (n) => tools.definitions.some((d) => d.function?.name === n);
-      const force = step !== 0 ? null : wantsReportPdf(ctx.text) && has("report_pdf") ? "report_pdf" : wantsAiSpend(ctx.text) && has("bot_ai_spend") ? "bot_ai_spend" : wantsWorkItems(ctx.text) && has("work_items") ? "work_items" : null;
+      const force = step !== 0 ? null : /\brefresh\b.*\breport\b/i.test(ctx.text) && has("refresh_report") ? "refresh_report" : /\bwaiting for me\b/i.test(ctx.text) && has("waiting_for_me") ? "waiting_for_me" : wantsReportPdf(ctx.text) && has("report_pdf") ? "report_pdf" : wantsAiSpend(ctx.text) && has("bot_ai_spend") ? "bot_ai_spend" : wantsWorkItems(ctx.text) && has("work_items") ? "work_items" : null;
       const r = await chat(messages, force ? { type: "function", function: { name: force } } : "auto");
       if (r.capped) return { text: POLITE_CAP, logged };
       if (!r.ok) {
@@ -375,6 +376,12 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
         messageTs: event.ts,
         text,
         isOwner: ownerLike,
+        copyOwner: async text => {
+          const owner = store.team().find(m => /^kalraj\b/i.test(m.name));
+          if (!owner) return;
+          const dm = await slack("conversations.open",{users:owner.slackId});
+          await post(dm.channel.id,undefined,text);
+        },
         // What report_pdf needs from the bot: attach a file in this thread, and keep a problem for Settings (never a key).
         uploadFile: (f) => uploadFile({ ...f, channel, threadTs }),
         noteError: (m) => {
@@ -470,6 +477,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
   }
   async function sweep() {
     for (const r of store.pendingNotices()) await notify(r);
+    if (token()) await workflow?.reminders(post);
   }
   let timer = null;
 

@@ -85,6 +85,9 @@ const MONTH_PROP = { type: "string", description: "yyyy-mm" };
  * nothing else gets through.
  */
 export const BOT_TOOLS = [
+  {name: "waiting_for_me", mcp: null, description: "My own open requests and tasks: use for what is waiting for me.", parameters: {type:"object",properties:{},additionalProperties:false},pick:[]},
+  {name: "client_document", mcp: null, description: "Make and attach a document from stored client data. Types: client snapshot, audit summary, action plan, web task sheet, content brief, client update, free-form. Dates and facts come only from stored data. PDF by default; md when asked.", parameters:{type:"object",properties:{project:PROJECT_PROP,type:{type:"string"},topic:{type:"string"},format:{type:"string",enum:["pdf","md"]}},required:["project"],additionalProperties:false},pick:["project","type","topic","format"]},
+  {name: "refresh_report", mcp: null, description: "Refresh a monthly DRAFT from stored data using the free app build; attach its DRAFT PDF. Never touches approved reports.", parameters:{type:"object",properties:{project:PROJECT_PROP,month:MONTH_PROP},required:["project"],additionalProperties:false},pick:["project","month"]},
   { name: "list_clients", mcp: null, description: "Every client RankLens tracks: name, domain, id. Start here when someone names a client loosely.", parameters: { type: "object", properties: {}, additionalProperties: false }, pick: [] },
   {
     name: "all_clients_snapshot",
@@ -304,7 +307,7 @@ const lastMonthOf = (now) => {
  * @param {(client: string, month: string) => Promise<{ bytes: Uint8Array, stored: { status: string, report?: { client?: { name?: string } } } }>} [o.reportPdf]  prints a stored monthly report (reportService.pdfFor); throws with a status (404 no report, 429 busy, 424 Chrome failed)
  * @param {string} [o.baseUrl]
  */
-export function createSlackTools({ handlers, store, listClients, readReport, reportPdf = null, baseUrl = "", now = Date.now }) {
+export function createSlackTools({ handlers, store, listClients, readReport, reportPdf = null, baseUrl = "", now = Date.now, workflow = null }) {
   let loaded = null;
   // The client list, kept half a minute: a question can name a client several times.
   let clientsAt = 0;
@@ -476,6 +479,11 @@ export function createSlackTools({ handlers, store, listClients, readReport, rep
         if (r.answer) return r.answer;
         args.project = r.client.id;
       }
+      if (workflow && ["log_request", "waiting_for_me", "client_document", "refresh_report"].includes(name)) {
+        const result = await workflow.run(name,args,ctx);
+        if (!result?.reportReady) return result;
+        return await run("report_pdf",{project:result.client,month:result.month},ctx);
+      }
       if (def.mcp) {
         if (!ALLOWED_MCP_READS.has(def.mcp)) throw new Error("not a read tool");
         const h = (await mcp()).get(def.mcp);
@@ -632,7 +640,7 @@ export function createSlackTools({ handlers, store, listClients, readReport, rep
       }
       return { text: JSON.stringify({ error: "not available" }), isError: true, wrote: false };
     } catch (e) {
-      return { text: JSON.stringify({ error: String(e?.message || e).slice(0, 500) }), isError: true, wrote: false };
+      return { text: JSON.stringify({ error: redact(e?.message || e) }), isError: true, wrote: false };
     }
   }
 
