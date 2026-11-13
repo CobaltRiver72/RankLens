@@ -189,6 +189,14 @@ export const BOT_TOOLS = [
     pick: ["project"],
   },
   {
+    name: "reports_status",
+    mcp: null,
+    description:
+      "Every client's monthly report status for one month, in one call: approved (with the day), draft (not approved yet), or not built; clients the report rules leave out are listed apart. Use it for \"whose reports are approved?\", \"which reports are still drafts?\", \"what reports are left to approve?\". No month means the last FULL month. It never builds, approves or sends anything.",
+    parameters: { type: "object", properties: { month: MONTH_PROP }, additionalProperties: false },
+    pick: ["month"],
+  },
+  {
     name: "bot_ai_spend",
     mcp: null,
     description:
@@ -310,7 +318,7 @@ const lastMonthOf = (now) => {
  * @param {(client: string, month: string) => Promise<{ bytes: Uint8Array, stored: { status: string, report?: { client?: { name?: string } } } }>} [o.reportPdf]  prints a stored monthly report (reportService.pdfFor); throws with a status (404 no report, 429 busy, 424 Chrome failed)
  * @param {string} [o.baseUrl]
  */
-export function createSlackTools({ handlers, store, listClients, readReport, reportPdf = null, baseUrl = "", now = Date.now, workflow = null, closeWork = null }) {
+export function createSlackTools({ listReports = null,  handlers, store, listClients, readReport, reportPdf = null, baseUrl = "", now = Date.now, workflow = null, closeWork = null }) {
   let loaded = null;
   // The client list, kept half a minute: a question can name a client several times.
   let clientsAt = 0;
@@ -588,6 +596,28 @@ export function createSlackTools({ handlers, store, listClients, readReport, rep
         }
         return {
           text: JSON.stringify({ sent: true, filename, status: approved ? "approved" : "draft", note: "The PDF is attached in this thread with its comment. Reply with ONE short line (for example: it's attached above). Do not repeat the comment and do not give any link." }),
+          isError: false,
+          wrote: false,
+        };
+      }
+      if (name === "reports_status") {
+        if (!listReports) return { text: JSON.stringify({ error: "Reports are starting up. Try again in a minute." }), isError: true, wrote: false };
+        const mc = monthContext(now());
+        const month = /^\d{4}-\d{2}$/.test(String(args.month ?? "")) ? String(args.month) : mc.lastMonth;
+        const rows = await listReports(month);
+        const day = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : null);
+        const inc = rows.filter((r) => r.eligibility?.included !== false);
+        const pick = (s) => inc.filter((r) => r.status === s);
+        return {
+          text: cap(JSON.stringify({
+            month: monthName(month),
+            counts: { approved: pick("approved").length, draft: pick("draft").length, notBuilt: pick("none").length, leftOut: rows.length - inc.length },
+            approved: pick("approved").map((r) => ({ client: r.name, approvedOn: day(r.approvedAt) })),
+            draftNotApproved: pick("draft").map((r) => ({ client: r.name, builtOn: day(r.builtAt) })),
+            notBuilt: pick("none").map((r) => r.name),
+            leftOutByReportRules: rows.filter((r) => r.eligibility?.included === false).map((r) => r.name),
+            howToAnswer: "Give the counts first, then the names (approved, then drafts waiting for Kalraj). Approving is Kalraj's: in RankLens, or the Approve button he gets in Slack.",
+          })),
           isError: false,
           wrote: false,
         };

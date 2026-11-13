@@ -123,6 +123,12 @@ export function wantsAiSpend(text) {
   return who.test(t) && money.test(t);
 }
 
+/** "Whose reports are approved?", "which reports are still drafts?": every client's report status. */
+export function wantsReportsStatus(text) {
+  const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'");
+  return /\breports?\b/.test(t) && /\b(approved|unapproved|not approved|drafts?|left|pending|waiting|status|which|whose|who'?s|how many)\b/.test(t) && !/\b(pdf|send|share|attach|download|refresh|rebuild|build)\b/.test(t);
+}
+
 /** Is this a question about tasks ("what should Naveed work on", "what's on SoFlo's plate", "what's overdue", "check the work plan")? */
 export function wantsWorkItems(text) {
   const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'");
@@ -314,7 +320,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       // A task question ("what should Naveed work on") must read the tasks fresh: without this the AI repeated its own earlier answer in the
       // thread ("Naveed has no tasks") instead of calling work_items.
       const has = (n) => tools.definitions.some((d) => d.function?.name === n);
-      const force = step !== 0 ? null : /^done\s*:/i.test(ctx.text) && has("close_work") ? "close_work" : /\brefresh\b.*\breport\b/i.test(ctx.text) && has("refresh_report") ? "refresh_report" : /\bwaiting for me\b/i.test(ctx.text) && has("waiting_for_me") ? "waiting_for_me" : wantsReportPdf(ctx.text) && has("report_pdf") ? "report_pdf" : wantsAiSpend(ctx.text) && has("bot_ai_spend") ? "bot_ai_spend" : wantsWorkItems(ctx.text) && has("work_items") ? "work_items" : null;
+      const force = step !== 0 ? null : /^done\s*:/i.test(ctx.text) && has("close_work") ? "close_work" : /\brefresh\b.*\breport\b/i.test(ctx.text) && has("refresh_report") ? "refresh_report" : /\bwaiting for me\b/i.test(ctx.text) && has("waiting_for_me") ? "waiting_for_me" : wantsReportPdf(ctx.text) && has("report_pdf") ? "report_pdf" : wantsAiSpend(ctx.text) && has("bot_ai_spend") ? "bot_ai_spend" : wantsReportsStatus(ctx.text) && has("reports_status") ? "reports_status" : wantsWorkItems(ctx.text) && has("work_items") ? "work_items" : null;
       const r = await chat(messages, force ? { type: "function", function: { name: force } } : "auto");
       if (r.capped) return { text: POLITE_CAP, logged };
       if (!r.ok) {

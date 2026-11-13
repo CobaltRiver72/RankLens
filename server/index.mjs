@@ -1408,7 +1408,11 @@ async function startSlack() {
   const {createSlackWork} = await import("./slackWork.mjs");
   const {createInProcessVault} = await import("./placementMonitor.mjs");
   const closeWork=createSlackWork({store:slackStore,vault:createInProcessVault(vault.handle,"slack-team-work")});
-  const tools = createSlackTools({closeWork,handlers:async()=>reads ??= await captureMcpReads(),store:slackStore,workflow,baseUrl:PUBLIC_BASE_URL,listClients,readReport,
+  const tools = createSlackTools({listReports:async month=>{
+      if (!reportsApi) throw new Error("Reports are starting up");
+      const names=new Set((await listClients()).map(c=>c.id));
+      return (await reportsApi.list(month)).filter(r=>names.has(r.client));
+    },closeWork,handlers:async()=>reads ??= await captureMcpReads(),store:slackStore,workflow,baseUrl:PUBLIC_BASE_URL,listClients,readReport,
     reportPdf:async(client,month)=>{
       if (!reportsApi) throw new Error("Reports are starting up");
       return reportsApi.pdfFor({client,month});
