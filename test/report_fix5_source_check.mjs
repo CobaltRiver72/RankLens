@@ -11,8 +11,8 @@ const {rankings}=reportData(store,project,'2026-10',{devices:['mobile'],include:
 assert.equal(rankings.keywords.length,17);assert.equal(rankings.cohortKeywords.length,51);assert.equal(rankings.summary.tracked,53);assert.equal(rankings.summary.googleChecked,50);assert.equal(rankings.summary.googleMissing,3);assert.equal(rankings.summary.googlePage1Now,23);
 assert.ok(!rankings.cohortKeywords.some(r=>['filed','retired','legacy-filed'].includes(r.keyword)));
 const report=buildReport({client:project,month:'2026-10',today:'2026-11-11',gsc:null,work:[],links:[],prReleases:[],syndication:[],issues:[],rankings});
-assert.ok(report.headline.some(s=>s.includes('23 of the 53 tracked searches were found on page 1 among 50 checked; 3 had no usable reading')),JSON.stringify(report.headline));
+assert.ok(report.headline.some(s=>s.includes('23 of your 53 searches are on page 1 of Google')),JSON.stringify(report.headline));
 const saved={...report,builtHeadline:report.headline,headline:['3 of the 17 searches we track are on page 1 of Google. Owner note stays.']};const html=renderReportHtml(saved);
-assert.ok(html.includes('23 of the 53 tracked searches were found on page 1 among 50 checked; 3 had no usable reading'));
+assert.ok(html.includes('23 of your 53 searches are on page 1 of Google'));
 assert.equal(saved.headline[0],'3 of the 17 searches we track are on page 1 of Google. Owner note stays.');
 console.log('report_fix5_source_check: active roster, filed/retired exclusion, selected 17, failed and missing checks, full denominator and honest coverage passed');

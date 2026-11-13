@@ -5,7 +5,7 @@ import {normalisePrefs,applyPatch,EMPTY_EDITS,resolveCustom,clientTextProblem} f
 import {buildReport,renderReportHtml} from "../src/lib/report/monthly.ts";
 import {monthlyInput} from "./lib/brandFixture.ts";
 assert.equal(CEO_NOTE,fs.readFileSync(new URL('./fixtures/report-ceo-note.txt',import.meta.url),'utf8'));
-assert.equal(REPORT_GLOSSARY.length,18);
+assert.equal(REPORT_GLOSSARY.length,19); // 19 terms: "Google's AI box" was added and "Page 1" became "First page" (plain words, 2026-11-09)
 for(const t of REPORT_GLOSSARY) assert.equal(clientTextProblem(t.definition,{label:'definition',max:600}),null,t.term);
 const report=buildReport(monthlyInput());
 let html=renderReportHtml(report);
@@ -31,7 +31,7 @@ assert.equal(resolveEditorial(defaults).note.text,CEO_NOTE);
 assert.equal(resolveEditorial(defaults).glossary.find(t=>t.term==='Clicks')?.definition,REPORT_GLOSSARY.find(t=>t.term==='Clicks')?.definition);
 assert.equal(glossaryEntries('<p>organic workshops</p>',resolveEditorial(defaults)).length,1);
 const raw='<head><title>Schema</title></head><body><style>.leads {}</style><p>CLICKS clicked click. Map grids. Page 1. Appearances. Rank rankings. AI answers.</p><img alt="Algorithm" src="listings"><p>inorganic linkages</p></body>';
-assert.deepEqual(glossaryEntries(raw,resolveEditorial()).map(t=>t.term),['Clicks','Map grid','Page 1','Appearances (impressions)','Ranking','AI search']);
+assert.deepEqual(glossaryEntries(raw,resolveEditorial()).map(t=>t.term),['Clicks','Map grid','First page','Appearances (impressions)','Ranking','AI search']);
 edits=applyPatch(EMPTY_EDITS,{glossary:{Clicks:'People tapped the shop link.',Ranking:false}});
 let entries=glossaryEntries(raw,resolveEditorial({},undefined,edits));assert.equal(entries[0].definition,'People tapped the shop link.');assert.equal(entries[0].source,'draft');assert.ok(!entries.some(t=>t.term==='Ranking'));
 edits=applyPatch(edits,{glossary:{Clicks:null,Ranking:null}});assert.equal(glossaryEntries(raw,resolveEditorial({},undefined,edits))[0].definition,REPORT_GLOSSARY.find(t=>t.term==='Clicks')?.definition);

@@ -23,7 +23,7 @@ const lastMonth = (() => {
 })();
 const monthBefore = (m) => (m.slice(5) === "01" ? `${Number(m.slice(0, 4)) - 1}-12` : `${m.slice(0, 4)}-${String(Number(m.slice(5)) - 1).padStart(2, "0")}`);
 const monthAfter = (m) => (m.slice(5) === "12" ? `${Number(m.slice(0, 4)) + 1}-01` : `${m.slice(0, 4)}-${String(Number(m.slice(5)) + 1).padStart(2, "0")}`);
-const P = { cities:["Naples, FL"], id: "p-cus", name: "Custom Detailer", domain: "custom-detailer.invalid", client: "custom-detailer.invalid", createdAt: 1, updatedAt: 1 };
+const P = { cities:["Naples, FL"], id: "p-cus", name: "Custom Detailer", domain: "custom-detailer.invalid", client: "custom-detailer.invalid", createdAt: 1, updatedAt: 1, reportingClassification: { status: "seo", source: "test" } };
 
 const srv = await startThrowawayServer({
   password: PW,
@@ -122,20 +122,20 @@ try {
   assert.equal(lay.goals.shown, null, "a suggestion is not a goal");
   assert.equal(lay.goals.canChange, true);
   assert.equal(lay.html, undefined);
-  assert.match((await call("report_layout", { ...base, includeHtml: true })).html, /Your search visibility/);
+  assert.match((await call("report_layout", { ...base, includeHtml: true })).html, /Results by service and city/);
   assert.match(lay.how, /Approving stays the owner's click/);
   assert.ok(lay.editable.length > 20, "all copy ids are discoverable through MCP");
-  const item = lay.editable.find(i => i.id.startsWith("honest/") && i.kind === "text" && i.auto.includes("Google makes"));
-  assert.ok(item);
-  const content = {[item.id]:{text:"These readings help us see what changed."}};
+  const item = lay.editable.find(i => i.id.startsWith("honest/") && i.kind === "text" && i.auto.includes("No confirmed drop"));
+  assert.ok(item, JSON.stringify(lay.editable.filter(i=>i.id.startsWith("honest")).map(i=>[i.id,i.kind,i.auto])));
+  const content = {[item.id]:{text:"These results help us see what changed."}};
   const preview = await call("edit_report_draft", {...base,content,dryRun:true});
   assert.equal(preview.wrote,false);
   await call("edit_report_draft", {...base,content});
-  assert.match((await call("report_layout", {...base,includeHtml:true})).html,/These readings help us see what changed/);
+  assert.match((await call("report_layout", {...base,includeHtml:true})).html,/These results help us see what changed/);
   await call("edit_report_draft", {...base,content:{[item.id]:{hidden:true}}});
-  assert.doesNotMatch((await call("report_layout", {...base,includeHtml:true})).html,/These readings help us see what changed/);
+  assert.doesNotMatch((await call("report_layout", {...base,includeHtml:true})).html,/These results help us see what changed/);
   await call("edit_report_draft", {...base,content:{[item.id]:null}});
-  assert.match((await call("report_layout", {...base,includeHtml:true})).html,/Google makes/);
+  assert.match((await call("report_layout", {...base,includeHtml:true})).html,/No confirmed drop/);
   await call("edit_report_draft", {...base,content:{[item.id]:{text:"We promise more customers."}}},true);
   await call("edit_report_draft", {...base,numberStrip:[],resyncNumbers:true});
   await call("edit_report_draft", {...base,numberStrip:null});
@@ -182,7 +182,7 @@ try {
   const lay3 = await call("report_layout", { ...base, includeHtml: true });
   const share = lay3.sections.find((s) => s.id === "marketShare");
   assert.deepEqual([share.shown, share.hiddenBy], [false, "preferences"]);
-  assert.ok(!/<h2>Your search visibility<\/h2>/.test(lay3.html), "hidden by the client's preference");
+  assert.ok(!/<h2>Results by service and city<\/h2>/.test(lay3.html), "hidden by the client's preference");
   assert.ok(!lay3.headline.some((l) => /hold about/.test(l)), "...and out of the headline too (the draft was rebuilt)");
   assert.ok(!/Always lead with the goals/.test(lay3.html), "requirements are notes: never printed");
   assert.equal(lay3.outline[0].id, "note", "the fixed note stays first");
@@ -203,13 +203,13 @@ try {
   assert.equal((await call("report_layout", base)).blocks.length, 0);
   const ew = await call("edit_report_draft", { ...base, ...edit });
   assert.equal(ew.wrote, true);
-  assert.ok(ew.outline.some((o) => o.kind === "block" && o.heading === "How to read this report"));
+  assert.ok((await call("report_layout", base)).outline.some((o) => o.kind === "block" && o.heading === "How to read this report"));
   const page = (await call("client_report", base)).html;
   assert.match(page, /How to read this report/);
   assert.match(page, /These goals are for the month after this report\./);
-  assert.match(page, /<h2>Your search visibility<\/h2>/, "show on this draft beats the client's preference");
-  assert.ok(page.includes("share-donut") && !page.includes("share-bars"), "the client's preferred pictures: the donut, not the bars");
-  assert.ok(page.indexOf("How to read this report") < page.indexOf("Our goal for next month") && page.indexOf("Our goal for next month") < page.indexOf("<h2>Your search visibility</h2>"), "the block, then the goals the client asked to lead with, then the rest");
+  assert.match(page, /<h2>Results by service and city<\/h2>/, "show on this draft beats the client's preference");
+  // 2026-11-12 layout: "Results by service and city" is a table, so the donut / bars pictures preference no longer changes this page.
+  assert.ok(page.indexOf("How to read this report") < page.indexOf("Our goal for next month") && page.indexOf("Our goal for next month") < page.indexOf("<h2>Results by service and city</h2>"), "the block, then the goals the client asked to lead with, then the rest");
   // switched off, never deleted
   const off = await call("edit_report_draft", { ...base, blocks: [{ id: "cb1", on: false }], notes: { goals: null } });
   assert.equal(off.wrote, true);
@@ -246,31 +246,32 @@ try {
   await call("edit_report_draft", { ...base, kpis: [{ id: "k1", on: false }] });
   assert.ok(!/kpi-k1-t/.test((await call("client_report", base)).html), "switched off, kept");
   // templates
-  assert.equal((await call("report_templates", {})).count, 0);
+  assert.equal((await call("report_templates", {})).count, 1, "only the built-in Monthly standard v3");
   const tspec = { name: "Short 2-page", about: "Keeps it short.", order: ["goals"], hidden: ["didItWork"], charts: { bars: false }, selection: { rankings: { limit: 5 } }, blocks: [{ title: "Short version", text: "This is the short version of the report.", after: "short" }] };
   const tdry = await call("save_report_template", { ...tspec, dryRun: true });
   assert.deepEqual([tdry.dryRun, tdry.wrote], [true, false]);
-  assert.equal((await call("report_templates", {})).count, 0);
+  assert.equal((await call("report_templates", {})).count, 1, "only the built-in Monthly standard v3");
   await call("save_report_template", { ...tspec, blocks: [{ title: "x", text: "Our backlinks grew", after: "short" }] }, true);
   const tw = await call("save_report_template", tspec);
   assert.equal(tw.wrote, true);
   await call("save_report_template", { ...tspec }, true);
   const tl = await call("report_templates", {});
-  assert.deepEqual([tl.count, tl.templates[0].name, tl.templates[0].updatedBy], [1, "Short 2-page", "claude"]);
+  const mine = tl.templates.find((t) => t.name === "Short 2-page");
+  assert.deepEqual([tl.count, mine?.name, mine?.updatedBy], [2, "Short 2-page", "claude"]);
   const adry = await call("apply_report_template", { project: P.id, template: "short 2-page", mode: "draft", ...{ month: lastMonth }, dryRun: true });
   assert.deepEqual([adry.dryRun, adry.wrote], [true, false]);
   await call("apply_report_template", { project: P.id, template: "no such", mode: "draft" }, true);
-  const aw = await call("apply_report_template", { project: P.id, template: tl.templates[0].id, mode: "draft", month: lastMonth });
+  const aw = await call("apply_report_template", { project: P.id, template: mine.id, mode: "draft", month: lastMonth });
   assert.equal(aw.wrote, true);
   assert.match((await call("client_report", base)).html, /This is the short version of the report\./);
-  assert.equal((await call("apply_report_template", { project: P.id, template: tl.templates[0].id, mode: "draft", month: lastMonth })).wrote, false, "applied again: nothing to change");
+  assert.equal((await call("apply_report_template", { project: P.id, template: mine.id, mode: "draft", month: lastMonth })).wrote, false, "applied again: nothing to change");
   const cw = await call("apply_report_template", { project: P.id, template: "Short 2-page", mode: "client" });
   assert.equal(cw.wrote, true);
   assert.equal((await call("report_layout", base)).preferences.selection.rankings.limit, 5);
-  assert.equal((await call("save_report_template", { id: tl.templates[0].id, ...tspec, archived: true })).wrote, true);
-  assert.equal((await call("report_templates", {})).count, 0, "archived, not deleted");
-  assert.equal((await call("report_templates", { archived: true })).count, 1);
-  assert.equal((await call("save_report_template", { id: tl.templates[0].id, ...tspec, archived: false })).wrote, true, "and it comes back");
+  assert.equal((await call("save_report_template", { id: mine.id, ...tspec, archived: true })).wrote, true);
+  assert.equal((await call("report_templates", {})).count, 1, "archived, not deleted (the built-in one stays)");
+  assert.equal((await call("report_templates", { archived: true })).count, 2, "with archived ones: the built-in and this one");
+  assert.equal((await call("save_report_template", { id: mine.id, ...tspec, archived: false })).wrote, true, "and it comes back");
   ok("selection and templates through the tools: your own intro text (put back with null), what does not exist or a section cannot hold refused, a chart block from the stored Share of market, templates saved (dry run first, client text checked), applied to a draft and to a client's defaults, archived and never deleted");
 
   // approving is the owner's: after it, EVERY write is refused, a dry run too

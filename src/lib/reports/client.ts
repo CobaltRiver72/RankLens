@@ -38,8 +38,11 @@ export interface StoredReport {
   preparedBy: string | null;
   headlineEdited: boolean;
   hasShare: boolean;
-  report: (ClientReport & { builtHeadline?: string[] }) | null;
+  /** `slim` (what the app asks for): only the fields the screen reads; `identityReview` is the count and the top rows of the unclassified business-name searches. */
+  report: (ClientReport & { builtHeadline?: string[]; slim?: true; identityReview?: { total: number; rows: { query: string; clicks: number; impressions: number }[] } }) | null;
   html: string;
+  /** Set when the page was sent without its fonts and logos (`slim`): `withPageAssets` puts them back. */
+  assetsHash?: string;
   share: { token: string; path: string } | null;
   /** Whose name the page on screen carries (an approved report keeps the brand it was approved with). */
   brand?: { kind: "sp" | "agency"; agencyId?: string; name: string } | null;
@@ -55,30 +58,45 @@ const q = encodeURIComponent;
 // Bound reads, including the response body, so an unavailable server cannot leave the screen loading forever.
 const readSignal = (signal?: AbortSignal) => AbortSignal.any([AbortSignal.timeout(45_000), ...(signal ? [signal] : [])]);
 export const reportList = (month: string, signal?: AbortSignal) => call<{ reports: ReportListRow[]; excluded: ReportListRow[]; auto: { lastRunAt: number | null; last: { built: number; failed: number } | null; lastError: string | null } }>("GET", `?month=${q(month)}`, undefined, readSignal(signal));
-export const reportOne = (client: string, month: string, signal?: AbortSignal) => call<{ report: StoredReport | null }>("GET", `/one?client=${q(client)}&month=${q(month)}`, undefined, readSignal(signal));
-export const reportBuild = (client: string, month: string, preparedBy?: string) => call<{ report: StoredReport }>("POST", `/build?client=${q(client)}&month=${q(month)}`, { preparedBy });
+export const reportOne = (client: string, month: string, signal?: AbortSignal) => call<{ report: StoredReport | null }>("GET", `/one?client=${q(client)}&month=${q(month)}&slim=1`, undefined, readSignal(signal));
+export const reportBuild = (client: string, month: string, preparedBy?: string) => call<{ report: StoredReport }>("POST", `/build?client=${q(client)}&month=${q(month)}&slim=1`, { preparedBy });
 export interface ReportBuildJob { id:string|null;client:string;month:string;state:'idle'|'running'|'complete'|'failed'|'interrupted';startedAt?:number;finishedAt?:number|null;error?:{code:string;message:string};message?:string }
-export async function reportBuildBackground(client:string,month:string,preparedBy?:string,options:{signal?:AbortSignal;onProgress?:(job:ReportBuildJob)=>void;pollMs?:number;maxWaitMs?:number}={}):Promise<{report:StoredReport;job:ReportBuildJob}|{pending:true;job:ReportBuildJob}> {
+/**
+ * Rebuild a draft on the server and follow it. A deploy or restart while it runs is not an error for the person: the poll keeps trying for a while (the
+ * server is only starting), and when the server answers that it no longer knows the update, the saved draft is read again and shown with `interrupted: true`
+ * so the screen can say "the update was cut off; Rebuild draft runs it again" instead of a dead end.
+ */
+export async function reportBuildBackground(client:string,month:string,preparedBy?:string,options:{signal?:AbortSignal;onProgress?:(job:ReportBuildJob)=>void;pollMs?:number;maxWaitMs?:number;maxPollFailures?:number}={}):Promise<{report:StoredReport;job:ReportBuildJob;interrupted?:boolean}|{pending:true;job:ReportBuildJob}> {
   const suffix=`?client=${q(client)}&month=${q(month)}`;
   const deadline=Date.now()+(options.maxWaitMs??5*60_000);
   const requestSignal=(bounded=true)=>AbortSignal.any([...(options.signal?[options.signal]:[]),AbortSignal.timeout(Math.max(1,bounded?Math.min(15_000,deadline-Date.now()):15_000))]);
+  const readSaved=async()=>{const {report}=await call<{report:StoredReport|null}>('GET','/one'+suffix+'&slim=1',undefined,requestSignal(false));return report;};
   let {job}=await call<{job:ReportBuildJob}>('POST','/build'+suffix,{preparedBy,background:true},requestSignal());
+  let failures=0;
+  const maxFailures=options.maxPollFailures??40;
   for(;;){
     options.onProgress?.(job);
-    if(job.state==='complete'){const {report}=await call<{report:StoredReport|null}>('GET','/one'+suffix,undefined,requestSignal(false));if(!report)throw new Error('The update finished, but its saved draft could not be read. Reopen this report.');return {report,job};}
-    if(job.state==='failed'||job.state==='interrupted')throw Object.assign(new Error(job.error?.message??job.message??'The report update could not finish.'),{code:job.error?.code??'build-interrupted'});
+    if(job.state==='complete'){const report=await readSaved();if(!report)throw new Error('The update finished, but its saved draft could not be read. Reopen this report.');return {report,job};}
+    if(job.state==='interrupted'){const report=await readSaved();if(!report)throw Object.assign(new Error('The update was cut off by a server restart, and no saved draft could be read. Reopen this report.'),{code:'build-interrupted'});return {report,job,interrupted:true};}
+    if(job.state==='failed')throw Object.assign(new Error(job.error?.message??job.message??'The report update could not finish.'),{code:job.error?.code??'build-failed'});
     if(Date.now()>=deadline)return {pending:true,job};
     await new Promise<void>((resolve,reject)=>{const abort=()=>{clearTimeout(timer);reject(new DOMException('Report polling stopped.','AbortError'));};const timer=setTimeout(()=>{options.signal?.removeEventListener('abort',abort);resolve();},options.pollMs??3000);if(options.signal?.aborted)abort();else options.signal?.addEventListener('abort',abort,{once:true});});
-    try{({job}=await call<{job:ReportBuildJob}>('GET',`/build-status${suffix}&job=${q(job.id??'')}`,undefined,requestSignal()));}catch(error){if(!options.signal?.aborted&&Date.now()>=deadline)return {pending:true,job};if(options.signal?.aborted)throw error;throw new Error('Update progress could not be checked. The server may still be updating this draft; reopen it before requesting another update.');}
+    try{({job}=await call<{job:ReportBuildJob}>('GET',`/build-status${suffix}&job=${q(job.id??'')}`,undefined,requestSignal()));failures=0;}
+    catch(error){
+      if(options.signal?.aborted)throw error;
+      // The server is restarting (a deploy), or one request was lost: ask again. Only a long run of failures gives up, and then it says what is true.
+      if(++failures>=maxFailures||Date.now()>=deadline)return {pending:true,job};
+    }
   }
 }
-export const reportHeadline = (client: string, month: string, lines: string[]) => call<{ report: StoredReport }>("POST", `/headline?client=${q(client)}&month=${q(month)}`, { lines });
-export const reportApprove = (client: string, month: string) => call<{ report: StoredReport }>("POST", `/approve?client=${q(client)}&month=${q(month)}`, { confirm: true });
-export const reportReopen = (client: string, month: string) => call<{ report: StoredReport }>("POST", `/reopen?client=${q(client)}&month=${q(month)}`, { confirm: true });
+export const reportHeadline = (client: string, month: string, lines: string[]) => call<{ report: StoredReport }>("POST", `/headline?client=${q(client)}&month=${q(month)}&slim=1`, { lines });
+/** `expectedBuiltAt`: the build time of the draft the owner reviewed; the server refuses to approve a draft that was rebuilt since. */
+export const reportApprove = (client: string, month: string, expectedBuiltAt?: number) => call<{ report: StoredReport }>("POST", `/approve?client=${q(client)}&month=${q(month)}&slim=1`, { confirm: true, ...(expectedBuiltAt !== undefined ? { expectedBuiltAt } : {}) });
+export const reportReopen = (client: string, month: string) => call<{ report: StoredReport }>("POST", `/reopen?client=${q(client)}&month=${q(month)}&slim=1`, { confirm: true });
 export const reportVersion = (client: string, month: string, id: number) => call<{ version: ApprovedReportVersion & { html: string } }>("GET", `/version?client=${q(client)}&month=${q(month)}&id=${id}`);
-export const reportShare = (client: string, month: string, action: "new" | "revoke") => call<{ report: StoredReport }>("POST", `/share?client=${q(client)}&month=${q(month)}`, { action });
+export const reportShare = (client: string, month: string, action: "new" | "revoke") => call<{ report: StoredReport }>("POST", `/share?client=${q(client)}&month=${q(month)}&slim=1`, { action });
 /** Take a part out of a draft ("marketShare") or put it back: the draft is rebuilt so its headline and honest part agree. */
-export const reportSection = (client: string, month: string, section: "marketShare", hidden: boolean) => call<{ report: StoredReport }>("POST", `/section?client=${q(client)}&month=${q(month)}`, { section, hidden });
+export const reportSection = (client: string, month: string, section: "marketShare", hidden: boolean) => call<{ report: StoredReport }>("POST", `/section?client=${q(client)}&month=${q(month)}&slim=1`, { section, hidden });
 
 // --- making a report fit a client: the layout, the client's preferences, a draft's edits, the goals (server/reportService.mjs) ---
 import type { DraftEdits, DraftPatch, ReportPrefs } from "@/lib/report/custom";
@@ -175,6 +193,9 @@ export interface MarketShareRead {
 export const marketShareRead = (client: string, month?: string) => call<MarketShareRead>("GET", `/market-share?client=${q(client)}${month ? `&month=${q(month)}` : ""}`);
 /** Take this month "so far" and rebuild the earlier months that were never stored, from what is stored (nothing is bought). */
 export const marketShareRun = (client: string, months = 12) => call<MarketShareRead & { run: { taken: number; kept: number } }>("POST", `/market-share/run?client=${q(client)}&months=${months}`);
+/** Decide whether a client gets monthly SEO reports. Two steps: a preview (no `reviewToken`), then the same request again with the token the preview gave. */
+export const reportClassifyPreview = (client: string) => call<{ reviewToken: string }>("POST", `/classification?client=${q(client)}`, { status: "seo", dryRun: true });
+export const reportClassifyApply = (client: string, reviewToken: string) => call<{ dryRun: boolean }>("POST", `/classification?client=${q(client)}`, { status: "seo", dryRun: false, reviewToken });
 export const reportBuildAll = () => call<{ run: { month: string; built: number; failed: number; skipped: number } }>("POST", "/build-all");
 
 // --- the baseline, the monthly summaries and "Since we started" (docs/DATA-PLAN.md §5.2, §6) ---
@@ -262,4 +283,24 @@ export async function downloadMonthlyPdf(client: string, month: string, fileName
   const url=URL.createObjectURL(blob), a=document.createElement("a");
   a.href=url; a.download=fileName+".pdf"; document.body.append(a); a.click(); a.remove();
   window.setTimeout(()=>URL.revokeObjectURL(url),30_000);
+}
+
+// --- the page's fonts and logos, read once -------------------------------------------------------------------------------------------------------
+const assetCache = new Map<string, string>();
+/** The page now, when it needs no read (sent whole, or its fonts are already here); otherwise null. */
+export function pageNowWithAssets(rep: Pick<StoredReport, "html" | "assetsHash">): string | null {
+  if (!rep.assetsHash) return rep.html;
+  const block = assetCache.get(rep.assetsHash);
+  return block ? rep.html.replace('<style id="sp-assets"></style>', () => block) : null;
+}
+/** The page with its fonts and logos put back (a page sent whole is returned as it is). */
+export async function withPageAssets(rep: Pick<StoredReport, "html" | "assetsHash" | "client" | "month">, signal?: AbortSignal): Promise<string> {
+  const hash = rep.assetsHash;
+  if (!hash) return rep.html;
+  let block = assetCache.get(hash);
+  if (!block) {
+    block = (await call<{ block: string }>("GET", `/assets?hash=${q(hash)}&client=${q(rep.client)}&month=${q(rep.month)}`, undefined, readSignal(signal))).block;
+    assetCache.set(hash, block);
+  }
+  return rep.html.replace('<style id="sp-assets"></style>', () => block as string);
 }

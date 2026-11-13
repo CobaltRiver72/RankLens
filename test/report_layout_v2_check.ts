@@ -30,7 +30,7 @@ const blank=buildReport({...monthlyInput(),gsc:null,ai:null,analytics:null,ranki
 const empty=renderReportHtml(blank);
 assert.deepEqual(v2Sections(blank).map(s=>s.id),V2_ORDER.filter(id=>id!=='aiKeywords'),'every section has an honest empty state (the keyword AI section is left out when there are too few answers)');
 assert.ok(V2_ORDER.includes("aiKeywords")&&V2_ORDER.includes("baselineSetup"),"restored keyword AI and generated setup sections are real display paths");
-for(const words of ['press release is being finalized','No eligible Google Analytics source period is available','No AI answers are saved','rank tracking has no results for'])assert.ok(empty.includes(words),words);
+for(const words of ['press release is being prepared','No eligible Google Analytics source period is available','No AI answers are saved','rank tracking has no results for'])assert.ok(empty.includes(words),words);
 const scan={day:'2026-10-29',size:2,spacingMiles:1,shareTop3:25,foundAt:100,cells:[[1,4],[7,14]],depth:20};
 assert.equal(comparableGrids(scan,{...scan,day:'2026-10-01'}),true);
 for(const change of [{size:3},{spacingMiles:2},{source:'brightlocal'},{depth:100}])assert.equal(comparableGrids(scan,{...scan,day:'2026-10-01',...change}),false);
@@ -39,11 +39,12 @@ assert.match(renderReportHtml(r),/grid-pair/);assert.match(renderReportHtml(r),/
 r.local.grid!.pictures[0].before!.size=3;assert.doesNotMatch(renderReportHtml(r),/<b>Before<\/b>/);
 r.pr={releases:[{headline:'A live news story',status:'sent',sentAt:'2026-10-05',service:'News service',placements:3,live:2,independentSources:2},{headline:'A hidden draft news story',status:'draft',placements:0,live:0,independentSources:0}],spend:'',summary:''};
 r.links={planned:3,live:1,verified:1,lostOrWrong:0,committed:'',paid:'',costPerVerified:'',items:[{vendor:'live-shop.org',status:'live',target:'/',anchor:'Shop',cost:'',liveAt:'2026-10-08'},{vendor:'planned-shop.org',status:'planned',target:'/',anchor:'Shop',cost:''},{vendor:'old-shop.org',status:'verified',target:'/',anchor:'Shop',cost:'',liveAt:'2026-09-08'}]};
-let html=renderReportHtml(r);assert.match(html,/A live news story/);assert.match(html,/live-shop.org/);assert.doesNotMatch(html,/hidden draft news|planned-shop|old-shop/);
-for(const [key,value] of Object.entries({wins:[{number:'2',title:'A measured gain',sentence:'The saved checks show more visits.'}],drops:[{title:'A recorded dip',why:'The cause is not known yet.',whatWeDo:'Read the next check.'}],priorities:[1,2,3].map(()=>({text:'Check the page.',date:'Date to be agreed'}))})) {
+let html=renderReportHtml(r);assert.match(html,/Your press release has been sent for publication\./);assert.doesNotMatch(html,/A live news story/); // Fix 9: a release headline is printed only from a checked placement (publication evidence), never from the saved release row
+assert.match(html,/live-shop.org/);assert.doesNotMatch(html,/hidden draft news|planned-shop|old-shop/);
+for(const [key,value] of Object.entries({wins:[{number:'2',title:'A clear gain',sentence:'The saved checks show more visits.'}],drops:[{title:'A recorded dip',why:'The cause is not known yet.',whatWeDo:'Read the next check.'}],priorities:[1,2,3].map(()=>({text:'Check the page.',date:'Date to be agreed'}))})) {
  const edit=applyPatch(EMPTY_EDITS,{[key]:value});
  const custom=resolveCustom(normalisePrefs({}),edit)!;
- assert.ok(renderReportHtml({...r,custom}).includes(key==='wins'?'A measured gain':key==='drops'?'A recorded dip':'Check the page.'));
+ assert.ok(renderReportHtml({...r,custom}).includes(key==='wins'?'A clear gain':key==='drops'?'A recorded dip':'Check the page.'));
  const back=applyPatch(edit,{[key]:null});assert.equal(renderReportHtml({...r,custom:resolveCustom(normalisePrefs({}),back)??undefined}),renderReportHtml(r),`${key} reverts`);
 }
 assert.throws(()=>applyPatch(EMPTY_EDITS,{priorities:[]}));
@@ -51,7 +52,8 @@ assert.throws(()=>applyPatch(EMPTY_EDITS,{wins:[{number:'2',title:'Wrong — wor
 assert.throws(()=>applyPatch(EMPTY_EDITS,{drops:[{title:'A dip',why:'We guarantee growth.',whatWeDo:'Check.'}]}));
 const catalog=reportCopy(renderReportHtml(r,undefined,true)).items;
 assert.equal(new Set(catalog.map(i=>i.id)).size,catalog.length);
-for(const scope of ['overview','wins','honest','next','marketShare','rankings','mapGrid','analytics','search','pr','gbp','ai','sources','cover','closing','glossaryTitle','glossaryLabel','glossaryEntry.ranking']) {
+// 'sources' is gone on purpose: the 'Source: Google Search Console, ...' lines are no longer printed (layoutV2 source() returns '', plain-words rounds of 2026-11-09)
+for(const scope of ['overview','wins','honest','next','marketShare','rankings','mapGrid','analytics','search','pr','gbp','ai','cover','closing','glossaryTitle','glossaryLabel','glossaryEntry.ranking']) {
  const item=catalog.find(i=>i.id.startsWith(scope+'/')&&i.kind==='text'&&i.editable);assert.ok(item,scope);
  const custom=resolveCustom(normalisePrefs({}),applyPatch(EMPTY_EDITS,{content:{[item!.id]:{text:'Words chosen here.'}}}))!;
  assert.ok(renderReportHtml({...r,custom}).includes('Words chosen here.'),scope);

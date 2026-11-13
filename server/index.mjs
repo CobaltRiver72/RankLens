@@ -42,6 +42,7 @@
 import http from "node:http";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import crypto from "node:crypto";
+import { gzipSync } from "node:zlib";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -532,11 +533,20 @@ const TRUSTED_PROXIES = Math.max(0, Number(process.env.RANKLENS_TRUSTED_PROXIES 
 
 const clientIp = (req) => ipOf(req, TRUSTED_PROXIES);
 
+// A large answer (a stored report page is ~400 KB, its data more) goes out gzipped when the browser accepts it: the same bytes in a fraction of the time.
+const GZIP_OVER = 16 * 1024;
 function json(res, code, obj) {
   const body = JSON.stringify(obj);
   res.statusCode = code;
   res.setHeader("Content-Type", "application/json");
   res.setHeader("Cache-Control", "no-store");
+  if (body.length > GZIP_OVER && /\bgzip\b/.test(String(res.req?.headers?.["accept-encoding"] ?? ""))) {
+    const packed = gzipSync(body, { level: 4 });
+    res.setHeader("Content-Encoding", "gzip");
+    res.setHeader("Vary", "Accept-Encoding");
+    res.setHeader("Content-Length", packed.length);
+    return void res.end(packed);
+  }
   res.end(body);
 }
 

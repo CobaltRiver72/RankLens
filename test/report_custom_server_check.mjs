@@ -118,8 +118,8 @@ try {
     await svc.setGoals({ clientId: "c1", month: MONTH, goals: { overall: { target: 25, note: "Reach one in four." }, places: { ai: { target: 30 } } } });
     const t = visible(store.get("c1", MONTH, { body: true }).html);
     assert.match(t, /The goals for October 2026/);
-    assert.match(t, /Search visibility: goal 5 out of 100, we reached \d+ out of 100: hit\./);
-    assert.match(t, /AI answers: goal 60%, we reached \d+%: missed\./);
+    assert.match(t, /Where\s+Goal\s+We reached\s+Result\s+Search visibility\s+5 out of 100\s+\d+ out of 100\s+Hit\b/, "the goals table: goal 5, reached more, hit");
+    assert.match(t, /AI answers\s+60%\s+\d+%\s+Missed\b/, "the goals table: goal 60%, reached less, missed");
     ok("goals: set for the month after (dry run first, nothing written), shown on the draft as next month's goals with their note, last month's goals against where the client landed; the draft is redrawn, not rebuilt");
   }
 
@@ -136,7 +136,7 @@ try {
     let t = visible(cur.html);
     assert.deepEqual(cur.report.custom.hidden, ["links"]);
     assert.ok(!/Links to your website/.test(t), "hidden by the client's preference");
-    assert.ok(t.indexOf("Do AI tools name your shop?") < t.indexOf("Where you rank on Google"), "AI leads");
+    assert.ok(t.indexOf("Do AI tools name your shop?") < t.indexOf("Where you show up on Google"), "AI leads");
     assert.ok(!/Always lead with AI/.test(cur.html), "the requirements are notes for whoever builds it: never printed");
     assert.match(cur.html, /Part 2 · The details/);
     // a rebuild keeps them
@@ -150,10 +150,10 @@ try {
     await svc.savePrefs({ clientId: "c1", prefs: { hidden: ["links", "marketShare"] }, by: "claude" });
     assert.deepEqual(builds.at(-1).hidden, ["marketShare"]);
     cur = store.get("c1", MONTH, { body: true });
-    assert.ok(!/Your search visibility/.test(visible(cur.html)) && !cur.report.headline.some((l) => /hold about/.test(l)), "gone from the page and the headline");
+    assert.ok(!/Results by service and city/.test(visible(cur.html)) && !cur.report.headline.some((l) => /hold about/.test(l)), "gone from the page and the headline");
     // putting it back for this draft beats the preference
     await svc.setSection({ clientId: "c1", month: MONTH, section: "marketShare", hidden: false });
-    assert.match(visible(store.get("c1", MONTH, { body: true }).html), /Your search visibility/);
+    assert.match(visible(store.get("c1", MONTH, { body: true }).html), /Results by service and city/);
     // preferences are kept, the replaced version too
     await svc.savePrefs({ clientId: "c1", prefs: { hidden: ["links"] }, by: "owner" });
     assert.ok(JSON.parse(store.db.prepare("SELECT history FROM report_prefs").get().history).length >= 2);
@@ -214,15 +214,17 @@ try {
   }
 
   {
-    // the pictures follow the client's preferred set
+    // The client's chart-set preference is still accepted and stored, but the page no longer draws a donut or bars: the share part is a table on purpose (layout V2, "Results by service and city").
     await svc.savePrefs({ clientId: "c1", prefs: { charts: { donut: false } }, by: "owner" });
     let h = store.get("c1", MONTH, { body: true }).html;
-    assert.ok(!h.includes("share-donut") && h.includes("share-bars"));
+    assert.deepEqual(store.custom.prefs("c1").prefs.charts, { donut: false, bars: true });
+    assert.ok(!h.includes("share-donut") && !h.includes("share-bars") && /Results by service and city/.test(visible(h)));
     await svc.savePrefs({ clientId: "c1", prefs: { charts: { donut: true, bars: false } }, by: "owner" });
     h = store.get("c1", MONTH, { body: true }).html;
-    assert.ok(h.includes("share-donut") && !h.includes("share-bars"));
+    assert.deepEqual(store.custom.prefs("c1").prefs.charts, { donut: true, bars: false });
+    assert.ok(!h.includes("share-donut") && !h.includes("share-bars"));
     await svc.savePrefs({ clientId: "c1", prefs: { charts: { donut: true, bars: true } }, by: "owner" });
-    ok("the preferred chart set: the donut, the bars or both");
+    ok("the chart-set preference is stored; the share part stays a table (no donut, no bars) on purpose");
   }
 
   {

@@ -22,8 +22,10 @@ for(const n of [1,9,10]){
  assert.equal(part.rows[0].overviewCounts?.searches,n+1);
  assert.equal(part.rows[0].overviewCounts?.named,n);
  const html=renderAiKeywordsHtml(part);
- assert.match(html,new RegExp(`Google showed an AI box on ${n} of ${n+1} searches`));
- assert.match(html,new RegExp(`Of ${n} readable AI-box answers, ${n} named you`));
+ // Since 2026-11-09 the report prints a search's AI-box answers as a count in a table, and a search with fewer than 5 readable answers is named as 'Too few AI answers yet'
+ // (the whole-month counts asserted above are unchanged).
+ if(n<5){assert.match(html,/Too few AI answers yet for: paint protection kissimmee\./);assert.doesNotMatch(html,/<table/);}
+ else{assert.match(html,new RegExp(`paint protection kissimmee</td><td>${n} of ${n} answers</td>`));assert.match(html,/Google's AI box named you/);assert.doesNotMatch(html,/Too few/);}
  const overview=buildOverview({...base,organic:rows.filter(r=>r.id!=="wrong-city"),aiKeywordRuns:all.overviews.map(v=>v.run).filter(Boolean),aiKeywordOverviews:all.overviews});
  const c=overview.markets[0].cells.aiOverview;
  assert.equal(c.value,n<10?null:1);
