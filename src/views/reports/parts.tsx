@@ -29,23 +29,23 @@ export interface Failure {
 }
 export const fail = (e: unknown, doing: string): Failure => ({ say: `Couldn't ${doing}. Try again in a minute.`, raw: e instanceof Error ? e.message : String(e) });
 
-export function ErrorNote({ error }: { error: Failure | null | undefined }) {
+export function ErrorNote({ error, onRetry }: { error: Failure | null | undefined; onRetry?: () => void }) {
   if (!error) return null;
   return (
-    <Note tone="bad">
+    <Note tone="bad" actions={onRetry && <Button variant="outline" size="sm" onClick={onRetry}>Try again</Button>}>
       <span title={error.raw || undefined}>{error.say}</span>
     </Note>
   );
 }
 
 /** A skeleton of rows for a list or a report that is still being read: never an empty box (§9). */
-export function Reading() {
+export function Reading({ label = "Loading reports…" }: { label?: string }) {
   return (
-    <div className="space-y-2" role="status" aria-label="Loading">
+    <div className="space-y-3 rounded-xl border bg-card p-4 shadow-soft" role="status" aria-label={label}>
+      <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />{label}</p>
       {Array.from({ length: 4 }, (_, i) => (
-        <div key={i} className="flex h-11 items-center gap-3 rounded-xl border bg-card px-3 shadow-soft">
-          <div className="h-3 w-1/3 animate-pulse rounded bg-muted" />
-          <Loader2 className="ml-auto h-4 w-4 animate-spin text-muted-foreground" aria-hidden />
+        <div key={i} className="flex h-8 items-center" aria-hidden>
+          <div className={cn("h-3 animate-pulse rounded bg-muted", i % 2 ? "w-2/3" : "w-1/2")} />
         </div>
       ))}
     </div>
@@ -117,17 +117,17 @@ export function ClientList({ rows, value, onPick, label }: { rows: readonly Clie
           </Select>
         </Field>
       </div>
-      {needle && listed.length === 0 && <p className="px-1 py-2 text-sm text-muted-foreground">No client matches “{q.trim()}”.</p>}
-      <ul className={cn("hidden divide-y overflow-hidden rounded-xl border bg-card shadow-soft xl:block", listed.length === 0 && "xl:hidden")} aria-label={label}>
+      {needle && listed.length === 0 && <div className="space-y-1 px-1 py-2"><p className="text-sm text-muted-foreground" role="status">No client matches “{q.trim()}”.</p><Button variant="ghost" size="sm" onClick={() => setQ("")}>Clear search</Button></div>}
+      <ul className={cn("hidden max-h-[min(65vh,40rem)] divide-y overflow-y-auto rounded-xl border bg-card shadow-soft scrollbar-thin xl:block", listed.length === 0 && "xl:hidden")} aria-label={label}>
         {listed.map((r) => (
           <li key={r.id}>
             <button
               type="button"
               onClick={() => onPick(r.id)}
               aria-current={value === r.id ? "true" : undefined}
-              className={cn("flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-muted", value === r.id && "bg-muted font-medium")}
+              className={cn("flex min-h-11 w-full items-center justify-between gap-2 border-l-2 border-transparent px-3 py-2 text-left text-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", value === r.id && "border-primary bg-primary/5 font-medium")}
             >
-              <span className="min-w-0">
+              <span className="min-w-0 flex-1">
                 <span className="block truncate" title={r.name}>
                   {r.name}
                 </span>
