@@ -360,11 +360,11 @@ async function apiCall(method, pathname, body) {
   assert.equal((await apiCall("PUT", "/api/slack/team", { slackId: "UCARLOS01", name: "Carlos", role: "boss" })).code, 400);
   await apiCall("PUT", "/api/slack/team", { slackId: "UCARLOS01", name: "Carlos (SEO)", role: "team" });
   openaiScript = [say("Hi.")];
-  await slackPost(mention("hello"));
+  await slackPost(mention("hello, which clients do we have?"));
   assert.match(openaiCalls[0].messages[0].content, /Carlos \(SEO\) \(team member\)/, "the Team name wins over the Slack name");
   reset();
   openaiScript = [say("Hi boss.")];
-  const ev = { ...mention("hello"), event: { ...mention("x").event, user: "UKALRAJ01", text: "<@UBOT00001> hello" } };
+  const ev = { ...mention("hello, which clients do we have?"), event: { ...mention("x").event, user: "UKALRAJ01", text: "<@UBOT00001> hello, which clients do we have?" } };
   await slackPost(ev);
   assert.match(openaiCalls[0].messages[0].content, /Kalraj Virk \(the owner\)/);
   const st = await apiCall("GET", "/api/slack/status");
@@ -398,7 +398,7 @@ async function apiCall(method, pathname, body) {
   reset();
   const noKey = createSlackBot({ store, spend, tools, env: { ...env, OPENAI_API_KEY: "" }, fetchImpl, sendJson, log: quiet });
   const ts = String(Math.floor(Date.now() / 1000));
-  const raw = JSON.stringify(mention("hi"));
+  const raw = JSON.stringify(mention("how are rankings for 407?"));
   const r2 = Readable.from([Buffer.from(raw)]);
   r2.method = "POST";
   r2.headers = { "x-slack-request-timestamp": ts, "x-slack-signature": `v0=${crypto.createHmac("sha256", SECRET).update(`v0:${ts}:${raw}`).digest("hex")}` };

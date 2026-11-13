@@ -43,6 +43,7 @@ const KINDS = [
   { kind: "morning", tests: [re("(?:good\\s*morning|gm|morning)")] },
   { kind: "night", tests: [re("(?:good\\s*night|gn|night night|nighty night|sweet dreams)")] },
   { kind: "hello", tests: [re("(?:how are (?:you|u)|how(?:'s| is) it going|what'?s up|sup|wassup)\\??")] },
+  { kind: "hi", tests: [re("(?:hi+|hello+|hey+|hiya|yo|howdy|salam|assalam ?o ?alaikum|aoa)")] },
 ];
 
 // {n} is "Sir" for the owner, else the first name. {maker} is "You" for the owner, else "Kalraj".
@@ -169,6 +170,12 @@ const LINES = {
     "Good night, {n} 🌙 I'll keep an eye on the rankings.",
     "Sleep well, {n}. I'll be here, checking keywords 🌙",
     "Night, {n}! Sweet dreams of the 3-pack ✨",
+  ],
+  hi: [
+    "Hello {n}! 👋 What can I do for you?",
+    "Hey {n}! Ready when you are.",
+    "Hi {n}! Ask me anything: reports, rankings, tasks.",
+    "Hello {n} 😊 What do you need today?",
   ],
   hello: [
     "All good here, {n}! Servers humming, keywords tracked. How can I help?",
