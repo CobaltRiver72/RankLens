@@ -35,14 +35,21 @@ export function createSlackCycle({store,listReports,readReport,buildReport,repor
         } catch {failed++;}
       }
       if(failed && store.claimDelivery(`monthly-failed:${mc.today}`))await dm(kalraj.slackId,`${failed} drafts could not be built for ${monthName(mc.lastMonth)}. I will retry the free build. Please check the report setup.`);
-      if(!failed && store.claimDelivery(`monthly-summary:${mc.lastMonth}`))await dm(kalraj.slackId,`${drafts.length} drafts ready for ${monthName(mc.lastMonth)}. Please review before you approve.`);
+      // ONE message for the whole month (2026-11-13: 36 separate messages were too many): the count, then each draft with its review link
+      // and its own Approve button. Only drafts not offered before (or rebuilt since) are listed again.
+      const items=[];
       for(const r of drafts){
         const key=`approval-button:${r.client}:${mc.lastMonth}:${r.builtAt}`;
         if(store.hasDelivery(key))continue;
         const nonce=randomUUID();
         store.issueApproval(nonce,{client:r.client,month:mc.lastMonth,builtAt:r.builtAt});
-        if(store.claimDelivery(key))await approvalButton(kalraj.slackId,{nonce,client:r.client,name:r.name,month:mc.lastMonth,builtAt:r.builtAt});
+        if(store.claimDelivery(key))items.push({nonce,client:r.client,name:r.name,month:mc.lastMonth,builtAt:r.builtAt});
       }
+      const firstTime=!failed && store.claimDelivery(`monthly-summary:${mc.lastMonth}`);
+      const n=(k)=>`${k} draft${k===1?'':'s'}`;
+      const head=firstTime?`${n(drafts.length)} ready for ${monthName(mc.lastMonth)}. Review each one before you approve it.`:`${n(items.length)} for ${monthName(mc.lastMonth)} changed since I last sent them. Review again before you approve.`;
+      if(items.length)await approvalButton(kalraj.slackId,{head,month:mc.lastMonth,monthName:monthName(mc.lastMonth),items});
+      else if(firstTime)await dm(kalraj.slackId,head);
       if(!failed)store.setSetting(activeKey,'0');
     }
     if(ali){
@@ -65,7 +72,8 @@ export function createSlackCycle({store,listReports,readReport,buildReport,repor
     if(current?.status==='approved')return {ok:true,text:'This report is already approved.'};
     if(!current || current.builtAt!==action.builtAt)return {ok:false,text:'The draft changed. Review the latest draft before you approve.'};
     await approveReport(action.client,action.month,action.builtAt);
-    return {ok:true,text:'Approved. Ali will get the approved PDF and a message draft. Nothing was sent to the client.'};
+    const label=current?.report?.client?.name||current?.name||'The report';
+    return {ok:true,text:`${label}, ${monthName(action.month)}: approved. Ali will get the approved PDF and a message draft. Nothing was sent to the client.`};
   }
   return {tick,approve};
 }
