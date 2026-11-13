@@ -213,11 +213,7 @@ export function PrefsEditor({ layout, busy, onSave }: { layout: ReportLayout; bu
         <p className="text-sm font-medium">This client, every month</p>
         <p className="text-xs text-muted-foreground">Applies to every report built for this client from now on. Approved reports stay as they are. {prefs.saved ? "" : "Nothing is saved for this client yet."}</p>
       </div>
-      <Field label="Device" help="Drives rankings, Google market share and the headline. Both uses Computer for the headline and shows Phone alongside it.">
-        <Select value={settings.device} onChange={(e) => setSettings((s) => ({ ...s, device: e.target.value as ReportSettings["device"] }))}>
-          <option value="mobile">Phone</option><option value="desktop">Computer</option><option value="both">Both</option>
-        </Select>
-      </Field>
+      <p className="text-xs text-muted-foreground">Rankings in every client report are phone rankings, shown simply as "Google".</p>
       <div className="grid gap-2 sm:grid-cols-2">
         {REPORT_SOURCES.map((source) => <CheckRow key={source} checked={settings.sources[source]} onChange={(on) => setSettings((s) => ({ ...s, sources: { ...s.sources, [source]: on } }))} label={({ ranks: "DataForSEO rank checks", searchConsole: "Search Console", mapGrid: "Map grid", businessProfile: "Google Business Profile", aiAnswers: "AI answers", aiOverview: "Google AI box (Overview)", analytics: "Google Analytics" })[source]} />)}
       </div>

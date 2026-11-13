@@ -1,5 +1,7 @@
 export type ReportDevice = "mobile" | "desktop" | "both";
-export const reportDevice = (settings?: { device?: ReportDevice } | null): ReportDevice => settings?.device ?? "mobile";
+// Kalraj, 2026-11-13: client reports show PHONE rankings only, labelled just "Google" (never "phone" or "computer"). A saved Computer or Both
+// choice is kept in the client's settings but no longer used.
+export const reportDevice = (_settings?: { device?: ReportDevice } | null): ReportDevice => "mobile";
 export const reportDevices = (settings?: { device?: ReportDevice } | null): ("mobile" | "desktop")[] => reportDevice(settings) === "both" ? ["desktop", "mobile"] : [reportDevice(settings) as "mobile" | "desktop"];
 export const primaryDevice = (settings?: { device?: ReportDevice } | null) => reportDevice(settings) === "mobile" ? "mobile" : "desktop";
 

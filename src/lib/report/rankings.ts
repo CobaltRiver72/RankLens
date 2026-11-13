@@ -167,9 +167,11 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
   const onlyPhone = !!sel?.devices && sel.devices.length === 1 && sel.devices[0] === "mobile";
   const noPhone = !!sel?.devices && !sel.devices.includes("mobile");
   const desk = (cs: readonly RankCheck[]) => {
-    // The main column is the computer, or the phone when the report's choices ask for the phone only.
-    const d = cs.filter((c) => (onlyPhone ? (c.device ?? "desktop") === "mobile" : (c.device ?? "desktop") !== "mobile"));
-    return d;
+    // The main column is the computer, or the phone when the report's choices ask for the phone only. Phone-only (every client report since
+    // 2026-11-13): a search with no phone check at all falls back to its computer checks, still shown simply as "Google", so it never vanishes.
+    if (!onlyPhone) return cs.filter((c) => (c.device ?? "desktop") !== "mobile");
+    const phoneKeys = new Set(cs.filter((c) => (c.device ?? "desktop") === "mobile").map((c) => keyOf(c)));
+    return cs.filter((c) => (c.device ?? "desktop") === "mobile" || !phoneKeys.has(keyOf(c)));
   };
   const keyOf = (c: RankCheck) => `${String(c.keyword).toLowerCase()}|${String(c.location ?? "").toLowerCase()}`;
   const group = (cs: readonly RankCheck[]) => {
@@ -191,7 +193,7 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
     return cs.find((c) => c.checkedAt >= startMs && c.checkedAt <= startMs + 14 * DAY) ?? [...cs].reverse().find((c) => c.checkedAt < startMs && c.checkedAt >= startMs - 14 * DAY) ?? null;
   };
   const allOrganic = new Map<string, RankCheck[]>();
-  for (const c of organic) if ((c.device === "mobile") === onlyPhone) allOrganic.set(keyOf(c), [...(allOrganic.get(keyOf(c)) ?? []), c].sort((x, y) => x.checkedAt - y.checkedAt));
+  for (const c of desk(organic)) allOrganic.set(keyOf(c), [...(allOrganic.get(keyOf(c)) ?? []), c].sort((x, y) => x.checkedAt - y.checkedAt));
   /** The check that stands for the start (the last one up to two days into the month, if within ten days before it; else the first in the month) and the end (the last in the month). */
   const ends = (cs: RankCheck[] | undefined) => {
     if (!cs?.length) return null;

@@ -175,7 +175,7 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   const ranks = r.rankings;
   const curatedRankTable=r.custom?.blocks?.some(b=>/^.+?: Google (?:\d+|not found); Maps /im.test(b.text));
   const rankRows=displayedRankRows(r),rankMonth=r.monthLabel.replace(/\s+\d{4}$/,'');
-  const noRanks=ranks?.keywords.length?'No searches are selected for this report.':`Your ${input.rankings?.keywords.length?'phone rank':'rank'} tracking has no results for ${rankMonth} yet.`;
+  const noRanks=ranks?.keywords.length?'No searches are selected for this report.':`Your rank tracking has no results for ${rankMonth} yet.`;
   if(!curatedRankTable)add("rankings","Google results","Where you show up on Google",rankRows.length?table(["Search","Google","Google map","Note"],rankRows.map(k=>row([E(searchSubject(k.keyword,k.location)),E(positionText(k.google.end,k.measurements?.google,k.computerRead!==false)),E(positionText(k.map.end,k.measurements?.map,k.mapRead!==false)),E(rankNote(k))])).join('')):empty(noRanks));
   const pics=r.local?.grid?.pictures??[];
   if (pics.length) {

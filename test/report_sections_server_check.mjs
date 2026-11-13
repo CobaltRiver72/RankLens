@@ -77,15 +77,17 @@ try {
   const rk = rep.report.rankings;
   assert.ok(rk, "rankings are in the report");
   const ceramic = rk.keywords.find((k) => k.keyword === "ceramic coating naples");
-  assert.equal(ceramic.google.end, 6, "the computer check");
-  assert.equal(ceramic.phone.end, 9, "the phone check (a phone check never stands in for the computer's)");
+  // Since 2026-11-13 every client report shows phone ranks only, as "Google": a saved "both" is ignored.
+  assert.equal(ceramic.google.end, 9, "the phone check is the Google column");
+  assert.equal(ceramic.phone, undefined, "no separate phone column");
   assert.equal(ceramic.tier, 1, "a money search is a main search");
   assert.equal(rk.keywords.find((k) => k.keyword === "window tint naples").tier, 2);
-  assert.equal(rk.summary.phone.tracked, 2);
+  assert.equal(rk.summary.phone, undefined, "no separate phone summary");
   // Plain-words layout (2026-11-09): one "Google" column and one "Google map" column, no device-labelled columns. Here the recorded Computer check (#6) is the number shown, and the phone check (#9) never stands in for it.
   const rankSec = rep.html.match(/<section id="rank-sec"[\s\S]*?<\/section>/)?.[0] ?? "";
-  assert.match(rankSec.replace(/<[^>]+>/g, " "), /Search\s+Google\s+Google map\s+Note[\s\S]*ceramic coating naples\s+#6\s+#4/, "the rankings table shows the computer position and the map position for the main search");
-  assert.doesNotMatch(rankSec, /#9\b/, "the phone position is not shown as the Google number");
+  assert.match(rankSec.replace(/<[^>]+>/g, " "), /Search\s+Google\s+Google map\s+Note[\s\S]*ceramic coating naples\s+#9\s+#4/, "the rankings table shows the phone position (as plain Google) and the map position");
+  assert.doesNotMatch(rankSec, /#6\b/, "the computer position is not shown when a phone check exists");
+  assert.doesNotMatch(rankSec, /\b(phone|computer|mobile|desktop)\b/i, "no device words in the rankings table");
 
   // the Business Profile: the client against the top 3, from the stored reviews and posts
   const g = rep.report.gbp;
