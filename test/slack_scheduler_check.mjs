@@ -24,9 +24,9 @@ store.close();({store}=await openSlackStore(file,{now:()=>time}));scheduler=crea
 time=Date.parse('2026-11-16T17:00:00Z'); // Monday 9 AM Pacific
 data.rankings.rows=[['tint','phone',3,'#2','2026-11-16']];
 await scheduler.tick(transport);assert.equal(dms.length,4);assert.match(dms.find(x=>x[0]==='UCARLOS01')[1],/at risk/);assert.match(dms.find(x=>x[0]==='UKALRAJ01')[1],/Reports ready to review: 1/);
-assert.ok(posts.some(x=>x[2].includes('draft to send')));const count=posts.length;
+assert.ok(posts.some(x=>x[2].includes('Ali can tell the client')));const count=posts.length;
 store.close();({store}=await openSlackStore(file,{now:()=>time}));scheduler=createSlackScheduler(options());time+=16*60_000;await scheduler.tick(transport);assert.equal(posts.length,count);assert.equal(dms.length,4);
-time=Date.parse('2026-11-17T17:00:00Z');data.rankings.rows=[['tint','phone','not in top 20','not in pack','2026-11-17']];await scheduler.tick(transport);assert.equal(dms.filter(x=>x[0]==='UCARLOS01').length,1);assert.ok(posts.some(x=>x[2].includes('left page 1')));
+time=Date.parse('2026-11-17T17:00:00Z');data.rankings.rows=[['tint','phone','not in top 20','not in pack','2026-11-17']];await scheduler.tick(transport);assert.equal(dms.filter(x=>x[0]==='UCARLOS01').length,1);assert.ok(posts.some(x=>x[2].includes('fell off page 1')));
 assert.equal(localClock(Date.parse('2026-07-01T16:00:00Z'),'America/Los_Angeles').hour,9);assert.equal(localClock(Date.parse('2026-11-16T17:00:00Z'),'America/Los_Angeles').hour,9);
 store.setSetting('alertDrops','0');store.setSetting('teamDigest','0');assert.equal(settingsFor(store).alertDrops,false);
 const scans=(source,size,share,id)=>({grids:{scans:[{keyword:'tint',source,size,spacingMiles:1,status:'done',id,startedAt:id,metrics:{shareTop3:share}}]}});
@@ -46,4 +46,14 @@ assert.equal(alertsFrom(null,ev({kind:'gbp_category',detail:{you:true}}),client)
 assert.equal(alertsFrom(null,ev({kind:'gbp_hours',detail:{you:true},at:1000}),client,{gbpSince:2000}).length,0,'a change from before alerts started is not posted');
 assert.equal(alertsFrom({rankings:{rows:[{keyword:'other',position:9}]}},{rankings:{rows:[{keyword:'other',position:1}]},moneyKeywords:['tint']},client).length,0,'non-money terms do not alert');
 store.close();fs.rmSync(dir,{recursive:true,force:true});
+// 2026-11-13 calm-down: computer checks never alert; 'not in the top 20' instead of '21'; no device words.
+{
+  const cols=['keyword','device','position','mapPack','checked'];
+  const snap=rows=>({moneyKeywords:['tint'],rankings:{columns:cols,rows},grids:{scans:[]}});
+  const comp=alertsFrom(snap([['tint','computer',2,'not in pack','x']]),snap([['tint','computer','not in top 20','not in pack','y']]),client);
+  assert.equal(comp.length,0,'a computer check never alerts');
+  const drop=alertsFrom(snap([['tint','phone',2,'not in pack','x']]),snap([['tint','phone','not in top 20','not in pack','y']]),client);
+  assert.equal(drop.length,1);assert.match(drop[0].text,/fell off page 1 on Google \(#2 → not in the top 20\)/);
+  assert.ok(!/\b(phone|computer|21)\b/.test(drop[0].text),'no device words, no 21');
+}
 console.log('slack_scheduler_check: all passed (Karachi, Pacific, DST, Monday, restart, alert sources, spend and switches)');

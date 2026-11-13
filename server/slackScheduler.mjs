@@ -29,14 +29,18 @@ export function alertsFrom(before,after,client,{gbpSince=0}={}) {
   const out=[], prefix=client.name;
   const oldRanks=new Map(rowsOf(before).map(r=>[`${r.keyword}|${r.device??''}`,r]));
   const money=new Set(list(after.moneyKeywords));
+  // Phone only, in plain words (2026-11-13: computer checks and '2 to 21' were noise; reports show phone ranks as plain 'Google').
+  const isPhone=d=>d==null||/phone|mobile/i.test(String(d));
+  const place=v=>v>20?'not in the top 20':`#${v}`;
   for(const row of rowsOf(after)) {
     if(!money.has(row.keyword) && row.tier!=='money')continue;
+    if(!isPhone(row.device))continue;
     const old=oldRanks.get(`${row.keyword}|${row.device??''}`);if(!old)continue;
     const a=rankValue(old.position),b=rankValue(row.position);
-    if(a!=null && b!=null && a>3 && b<=3)out.push({kind:'alertWins',text:`${prefix}: ${row.keyword} reached #${b} (${row.device??'Google'}, ${row.checked??row.checkedAt??'date unknown'}). Ali: draft to send: “Your ${row.keyword} search reached the top 3.” Kalraj: please review.`});
-    if(a!=null && b!=null && a<=10 && b>10)out.push({kind:'alertDrops',text:`${prefix}: ${row.keyword} left page 1 (${a} to ${b}, ${row.device??'Google'}). Kalraj should look.`});
+    if(a!=null && b!=null && a>3 && b<=3)out.push({kind:'alertWins',text:`${prefix}: "${row.keyword}" reached #${b} on Google (was ${place(a)}). Ali can tell the client: “Your ${row.keyword} search reached the top 3.”`});
+    if(a!=null && b!=null && a<=10 && b>10)out.push({kind:'alertDrops',text:`${prefix}: "${row.keyword}" fell off page 1 on Google (#${a} → ${place(b)}).`});
     const pack=v=>/^#?[123]$/.test(String(v??''));
-    if(!pack(old.mapPack) && pack(row.mapPack))out.push({kind:'alertWins',text:`${prefix}: ${row.keyword} entered the map pack (${row.checked??'date unknown'}). Ali: draft to send: “Your ${row.keyword} search now shows in the map pack.” Kalraj should review.`});
+    if(!pack(old.mapPack) && pack(row.mapPack))out.push({kind:'alertWins',text:`${prefix}: "${row.keyword}" is now in the Google map top 3. Ali can tell the client: “Your ${row.keyword} search now shows in the map pack.”`});
   }
   const latest=scans=>{
     const m=new Map();for(const s of list(scans).filter(s=>['done','partial'].includes(s.status) && s.metrics).sort((a,b)=>b.startedAt-a.startedAt))if(!m.has(gridKey(s)))m.set(gridKey(s),s);return m;
@@ -45,7 +49,7 @@ export function alertsFrom(before,after,client,{gbpSince=0}={}) {
   for(const [key,s]of latest(after?.grids?.scans)){
     const prev=oldGrids.get(key);if(!prev || prev.id===s.id)continue;
     const a=prev.metrics.shareTop3,b=s.metrics.shareTop3;
-    if(Number.isFinite(a)&&Number.isFinite(b)&&a-b>=20)out.push({kind:'alertDrops',text:`${prefix}: ${s.keyword} map grid top-3 share fell from ${a}% to ${b}% on the same grid. Kalraj should look.`});
+    if(Number.isFinite(a)&&Number.isFinite(b)&&a-b>=20)out.push({kind:'alertDrops',text:`${prefix}: map grid "${s.keyword}" top-3 share fell from ${a}% to ${b}%.`});
   }
   for(const e of list(after.changes?.days).flatMap(d=>list(d.events)).filter(e=>gbpAlertWanted(e,client,gbpSince)))out.push({kind:'alertGbp',id:e.id,text:`${prefix}: your Google listing changed: ${sentence(e.summary)}. Kalraj should look.`});
   if(after.health?.ok===false)out.push({kind:'alertTracking',id:hash(after.health.items),text:`${prefix}: ${safeText(after.health.headline)} Kalraj should look.`});
@@ -82,6 +86,10 @@ export function createSlackScheduler({store,listClients,workflow,spend,now=Date.
     const clients=sections.length?await listClients():[], snapshots=[];
     const alerts=[];
     const began=performance.now();
+    // One ranking message a day (9 AM Pacific or later), comparing each client with the day before, instead of a post per 15-minute move.
+    const rankDigestKey=`rank-digest:${monthContext(time).today}`;
+    const rankDigestNow=watchDue && localClock(time,'America/Los_Angeles').hour>=9 && !store.hasDelivery(rankDigestKey);
+    const rankLines=[];
     for(const c of clients){
       await breathe();
       const data=await workflow.snapshot(c,false,{sections});snapshots.push({client:c,data});
@@ -92,9 +100,18 @@ export function createSlackScheduler({store,listClients,workflow,spend,now=Date.
         if(store.setting('gbpAlertsSince')===null)store.setSetting('gbpAlertsSince',String(time));
         const found=alertsFrom(before,data,c,{gbpSince:Number(store.setting('gbpAlertsSince'))});alerts.push(...found.map(a=>({...a,client:c.id})));
         for(const a of found){
+          // Ranks are compared once a day (below), not every 15 minutes: one check moving is not news.
+          if(a.kind==='alertWins'||a.kind==='alertDrops')continue;
           const k=`alert:${c.id}:${a.kind}:${a.id??hash(a.text)}`;
           store.saveAlert(k,a.kind,a.text);
+          // Tracking problems are kept for Kalraj's morning DM, never posted to the channel ('N problems found' said nothing useful).
+          if(a.kind==='alertTracking')continue;
           if(settings[a.kind] && store.claimDelivery(k))await post(settings.alertsChannel,undefined,a.text);
+        }
+        if(rankDigestNow){
+          const dk=`daily:${c.id}`,prev=store.setting(dk);
+          if(prev)rankLines.push(...alertsFrom(JSON.parse(prev),{...data,changes:null,health:null},c).filter(a=>(a.kind==='alertWins'||a.kind==='alertDrops')&&settings[a.kind]).map(a=>a.text));
+          if(!data.unavailable?.includes('rankings'))store.setSetting(dk,JSON.stringify({rankings:data.rankings,grids:data.grids,moneyKeywords:data.moneyKeywords}));
         }
         const baseline={...before};
         if(sections.includes('rankings')&&!data.unavailable?.includes('rankings'))baseline.rankings=data.rankings;
@@ -102,6 +119,8 @@ export function createSlackScheduler({store,listClients,workflow,spend,now=Date.
         store.setSetting(key,JSON.stringify(baseline));
       }
     }
+    if(rankDigestNow && store.claimDelivery(rankDigestKey) && rankLines.length && settings.alertsChannel)
+      await post(settings.alertsChannel,undefined,`Ranking changes since yesterday (money searches, Google on phone):\n${rankLines.slice(0,40).map(l=>'• '+l).join('\n')}${rankLines.length>40?`\n…and ${rankLines.length-40} more.`:''}`);
     const took=Math.round(performance.now()-began);
     if(took>2000)log.log?.(`[slack] watch pass read ${clients.length} clients in ${took} ms`);
     const recent=digestDue?store.recentAlerts(time-7*86400_000):[];

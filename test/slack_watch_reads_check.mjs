@@ -4,7 +4,7 @@ import {createSlackWorkflow} from '../server/slackWorkflow.mjs';
 import {createSlackScheduler,SLACK_SWITCHES} from '../server/slackScheduler.mjs';
 let time=Date.parse('2026-11-13T20:00:00Z'),calls=[],spendReads=0;
 const settings=new Map(), deliveries=new Set();
-const store={setting:k=>settings.get(k)??null,setSetting:(k,v)=>settings.set(k,String(v)),team:()=>[],recentAlerts:()=>[],saveAlert(){},claimDelivery:k=>!deliveries.has(k)&&!!deliveries.add(k)};
+const store={setting:k=>settings.get(k)??null,setSetting:(k,v)=>settings.set(k,String(v)),team:()=>[],recentAlerts:()=>[],saveAlert(){},claimDelivery:k=>!deliveries.has(k)&&!!deliveries.add(k),hasDelivery:k=>deliveries.has(k)};
 const hit=async name=>{calls.push(name);return {};};
 const readClient=createSlackData({get:hit,readReport:()=>hit('report'),readIssues:()=>hit('issues'),reads:async()=>new Map(['get_project','onboarding_status','positions_table','list_work_items','list_tracked_keywords','tracking_health_check'].map(n=>[n,async()=>{await hit(n);return {content:[{type:'text',text:'{}'}]};}]))});
 const clients=[{id:'c',name:'Client'}];
