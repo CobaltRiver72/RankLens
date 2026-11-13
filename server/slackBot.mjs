@@ -8,7 +8,7 @@
 //   POST /api/slack/events   Slack's Events API. PUBLIC (no RankLens sign-in: Slack cannot sign in), so every request is checked against the
 //                            app's signing secret over the RAW body and the timestamp (5 minutes), or refused. Slack's url_verification
 //                            challenge is answered; every other event is acknowledged at once (Slack gives 3 seconds) and worked on after.
-//                            Slack's retries (X-Slack-Retry-Num) are acknowledged and ignored, and an event id is handled once. Messages
+//                            Unseen retries are processed normally; repeated event ids are handled once. Messages
 //                            from bots, and the bot's own, are ignored.
 //
 // HARD RULES (they hold in the code, not only in the prompt):
@@ -19,6 +19,8 @@
 //   - the one file it sends is a stored monthly report's PDF (the report_pdf tool), into the thread it was asked in; unapproved reports are held back with readiness blockers.
 // ---------------------------------------------------------------------------
 
+import {AsyncLocalStorage} from "node:async_hooks";
+import {beforeAbort,deadline} from "./slackDeadline.mjs";
 import {settingsFor} from "./slackScheduler.mjs";
 import {safeText} from "./slackWorkflow.mjs";
 import crypto from "node:crypto";
@@ -215,9 +217,26 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
  * @param {typeof fetch} [o.fetchImpl]
  * @param {(res, code, body) => unknown} o.sendJson
  */
-export function createSlackBot({ store, spend, tools, env = process.env, fetchImpl = globalThis.fetch, sendJson, now = Date.now, log = console, publicUrl = "", workflow = null, scheduler = null, cycle = null, holdAfterMs = HOLD_AFTER_MS }) {
+export function createSlackBot({ store, spend, tools, env = process.env, fetchImpl = globalThis.fetch, sendJson, now = Date.now, log = console, publicUrl = "", workflow = null, scheduler = null, cycle = null, holdAfterMs = HOLD_AFTER_MS, answerTimeoutMs = 90_000, networkTimeoutMs = 60_000 }) {
   const state = { lastEventAt: null, lastReplyAt: null, lastError: null, handled: 0, botUserId: null };
   const inFlight = new Set();
+  let activeAnswers=0;
+  const answerScope=new AsyncLocalStorage();
+  const checkDeadline=()=>answerScope.getStore()?.signal.throwIfAborted();
+  const guarded=fn=>beforeAbort(answerScope.getStore()?.signal,fn);
+  async function network(url, init={}, json=true) {
+    const stage=deadline(networkTimeoutMs,answerScope.getStore()?.signal);
+    try {
+      return await beforeAbort(stage.signal,async()=>{
+        const res=await fetchImpl(url,{...init,signal:stage.signal});
+        stage.signal.throwIfAborted();
+        if(!json){await res.body?.cancel?.();return {res};}
+        const j=await res.json().catch(()=>null);
+        stage.signal.throwIfAborted();
+        return {res,j};
+      });
+    } finally {stage.close();}
+  }
   const seenMessages = new Map(); // channel:ts → at, so an app_mention and a message for the same message answer once
   const userCache = new Map(); // slack id → { name, at }
 
@@ -230,12 +249,11 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     if (!token()) throw new Error("no Slack bot token saved");
     const url = `https://slack.com/api/${method}`;
     const fields = () => new URLSearchParams(Object.entries(params).map(([k, v]) => [k, typeof v === "string" ? v : typeof v === "object" ? JSON.stringify(v) : String(v)]));
-    const res = get
-      ? await fetchImpl(`${url}?${fields()}`, { headers: { authorization: `Bearer ${token()}` } })
+    const {res,j} = get
+      ? await network(`${url}?${fields()}`, { headers: { authorization: `Bearer ${token()}` } })
       : form
-        ? await fetchImpl(url, { method: "POST", headers: { authorization: `Bearer ${token()}`, "content-type": "application/x-www-form-urlencoded" }, body: fields().toString() })
-        : await fetchImpl(url, { method: "POST", headers: { authorization: `Bearer ${token()}`, "content-type": "application/json; charset=utf-8" }, body: JSON.stringify(params) });
-    const j = await res.json().catch(() => null);
+        ? await network(url, { method: "POST", headers: { authorization: `Bearer ${token()}`, "content-type": "application/x-www-form-urlencoded" }, body: fields().toString() })
+        : await network(url, { method: "POST", headers: { authorization: `Bearer ${token()}`, "content-type": "application/json; charset=utf-8" }, body: JSON.stringify(params) });
     if (!res.ok || !j?.ok) throw Object.assign(new Error(`Slack ${method}: ${j?.error ?? `HTTP ${res.status}`}`), { slackError: j?.error });
     return j;
   }
@@ -251,7 +269,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
   async function uploadFile({ channel, threadTs, filename, bytes, title, comment }) {
     const got = await slack("files.getUploadURLExternal", { filename, length: bytes.length }, { form: true });
     if (!got.upload_url || !got.file_id) throw new Error("Slack gave no upload address");
-    const sent = await fetchImpl(got.upload_url, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: bytes });
+    const {res:sent} = await network(got.upload_url, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: bytes }, false);
     if (!sent.ok) throw new Error(`Slack's upload address answered HTTP ${sent.status}`);
     await slack("files.completeUploadExternal", { files: [{ id: got.file_id, title }], channel_id: channel, thread_ts: threadTs, initial_comment: comment }, { form: true });
     store.rememberThread(channel, threadTs);
@@ -313,6 +331,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
    * One OpenAI call, reserved first. Returns { ok: true, message } | { ok: false, capped: true } | { ok: false, error }.
    */
   async function chat(messages, toolChoice = "auto", { modelId = model(), definitions = tools.definitions, purpose = "slack-answer" } = {}) {
+    checkDeadline();
     const m = modelId;
     const p = priceOf(m);
     const defs = definitions;
@@ -322,6 +341,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     const long = baseModel(m) === "gpt-6-luna" && inputGuess > 272000;
     const estimate = +((inputGuess * p.in * (baseModel(m) === "gpt-6-luna" ? 2.5 : 1) * (long ? 2 : 1) + options.max_completion_tokens * p.out * (long ? 1.5 : 1)) / 1e6).toFixed(6);
     const verdict = await spend.reserve({ openaiUsd: estimate });
+    checkDeadline();
     if (!verdict.ok) return { ok: false, capped: true, reason: verdict.reason };
     const id = crypto.randomUUID(), at = now(), day = monthContext(at).today;
     try {store.beginAiCall?.({id,day,model:m,purpose,estimatedUsd:estimate});}
@@ -330,19 +350,18 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       try {store.finishAiCall?.(id,{latencyMs:Math.max(0,now()-at),...fields});}
       catch {state.lastError="An AI call's cost could not be finalized; it remains pending in Costs → AI costs.";}
     };
-    let res;
+    let res,j;
     try {
-      res = await fetchImpl(OPENAI_URL, {
+      ({res,j} = await network(OPENAI_URL, {
         method: "POST",
         headers: { authorization: `Bearer ${env.OPENAI_API_KEY}`, "content-type": "application/json" },
         body: JSON.stringify({ model: m, messages, tools: defs, tool_choice: toolChoice, ...options }),
-        signal: AbortSignal.timeout(60000),
-      });
+      }));
     } catch (e) {
       finish({model:m,status:"error"});
       return { ok: false, error: safeText(`OpenAI could not be reached (${e?.message ?? e})`) };
     }
-    const j = await res.json().catch(() => null);
+    checkDeadline();
     const charge = chargeFor(j?.model ?? m, j?.usage, j?.service_tier ?? "default");
     const good = res.ok && !!j?.choices?.[0]?.message;
     finish({model:j?.model??m,status:good?"ok":"error",charge,usage:charge?j.usage:null,requestId:res.headers?.get?.("x-request-id"),responseId:j?.id,httpStatus:res.status});
@@ -394,7 +413,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
           } catch {
             /* a malformed call is answered with the tool's own "missing" error */
           }
-          const out = await tools.run(c.function?.name, args, ctx);
+          const out = await guarded(()=>tools.run(c.function?.name, args, ctx));
           if (out.requestId && !logged.includes(out.requestId)) logged.push(out.requestId);
           if (out.exactReply && !exact.includes(out.exactReply)) exact.push(out.exactReply);
           results.push({ role: "tool", tool_call_id: c.id, content: out.text });
@@ -407,15 +426,33 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
   // ---- one Slack event ---------------------------------------------------------------------------------------------------------
   /** Works on one app_mention or direct message. Never throws: a failure becomes a plain reply. */
   async function processEvent(payload) {
+    // Reserve synchronously before the first await; other background work does not consume answer slots.
+    const admitted=activeAnswers<MAX_IN_FLIGHT;
+    if(admitted)activeAnswers++;
+    const total=deadline(answerTimeoutMs);
+    const workBudget=deadline(answerTimeoutMs-Math.min(5000,answerTimeoutMs/5),total.signal);
+    const e=payload.event;
+    const scope={signal:workBudget.signal,canReply:e.type==='app_mention'||e.channel_type==='im'||store.inThread(e.channel,e.thread_ts||e.ts)};
     try {
-      return await processEventOnce(payload);
+      return await answerScope.run(scope,()=>guarded(()=>admitted?processEventOnce(payload):scope.canReply?post(e.channel,e.thread_ts||e.ts,POLITE_BUSY):undefined));
+    } catch(error) {
+      state.lastError=safeText(error?.message||error).slice(0,200);
+      // Reserve the final part of the same total budget for a visible timeout, including delivery.
+      if(workBudget.signal.aborted && scope.canReply && !scope.replied){
+        try {await answerScope.run({signal:total.signal},()=>guarded(()=>scope.sendReply
+          ? scope.sendReply("This answer took too long. Please try again or ask about one client at a time.")
+          : post(e.channel,e.thread_ts||e.ts,"This answer took too long. Please try again or ask about one client at a time.")));}
+        catch { /* Slack may itself be unavailable; the slot still ends within the budget. */ }
+      }
     } finally {
-      const e = payload?.event;
+      workBudget.close();total.close();
+      if(admitted)activeAnswers--;
       if (e) store.clearPending?.(`${e.channel}:${e.ts}`);
     }
   }
   async function processEventOnce(payload) {
     const event = payload.event;
+    const scope=answerScope.getStore();
     const channel = event.channel;
     const threadTs = event.thread_ts || event.ts;
     // "Got it" and "done" on the person's own message: 👀 while working, ✅ when answered, ⚠️ when it went wrong. Needs reactions:write;
@@ -447,7 +484,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     const sendReply = async (text) => {
       clearTimeout(holdTimer);
       const ts = holding ? await holding : null;
-      if (!ts) return post(channel, threadTs, text);
+      if (!ts) {await post(channel, threadTs, text);if(scope)scope.replied=true;return;}
       const [first, ...rest] = chunksOf(toSlackText(safeText(text)));
       try {
         await slack("chat.update", { channel, ts, text: first });
@@ -457,7 +494,9 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       for (const part of rest) await slack("chat.postMessage", { channel, thread_ts: threadTs, text: part, unfurl_links: false, unfurl_media: false });
       store.rememberThread(channel, threadTs);
       state.lastReplyAt = now();
+      if(scope)scope.replied=true;
     };
+    if(answerScope.getStore())answerScope.getStore().sendReply=sendReply;
     const finish = async (name) => {
       if (seen) await react("eyes", true);
       await react(name);
@@ -479,7 +518,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
         if(!joined)return;
         store.rememberThread(channel,threadTs);
       }
-      if (inFlight.size > MAX_IN_FLIGHT) return void (await post(channel, threadTs, POLITE_BUSY));
+      if(scope)scope.canReply=true;
       const asker = await whoIs(event.user);
       const text = await mentionsToNames(event.text, botId);
       // "Sir" for the owner. Until an owner is set in Settings → Slack bot → Team, the owner's first name (Kalraj) stands in.
@@ -495,6 +534,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       startHolding();
       const hist = await history(event, botId);
       const ctx = {
+        signal:answerScope.getStore()?.signal,
         fromName: asker.name,
         fromSlackId: asker.id,
         channel,
@@ -523,6 +563,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       await sendReply(replyText);
       await finish("white_check_mark");
     } catch (e) {
+      checkDeadline();
       await finish("warning");
       state.lastError = safeText(e?.message || e).slice(0, 200);
       log.warn?.(`[slack] ${state.lastError}`);
@@ -531,7 +572,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       } catch {
         /* Slack itself is the problem: nothing more to do */
       }
-    }
+    } finally {clearTimeout(holdTimer);}
   }
 
   function work(promise) {
@@ -572,10 +613,9 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       return sendJson(res, 400, { ok: false, code: "not-json" }), true;
     }
     if (payload.type === "url_verification") return sendJson(res, 200, { challenge: String(payload.challenge ?? "") }), true;
-    // Acknowledged at once; a retry (Slack was slow to hear us) is acknowledged and not worked on again.
+    // Acknowledge promptly; event/message deduplication decides whether a retry is unseen.
     sendJson(res, 200, { ok: true });
     state.lastEventAt = now();
-    if (req.headers["x-slack-retry-num"]) return true;
     if (payload.type !== "event_callback" || !wanted(payload, state.botUserId)) return true;
     if (payload.event_id && !store.firstSight(payload.event_id)) return true;
     const key = `${payload.event.channel}:${payload.event.ts}`;
