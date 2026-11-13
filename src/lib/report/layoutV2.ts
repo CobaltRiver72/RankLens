@@ -34,7 +34,7 @@ import { renderKpiHtml, METRICS } from "./kpi.ts";
 import { TRACKING_KINDS, internalSetupLine } from "./workGroups.ts";
 
 /** The default order of every report (Kalraj, 2026-11-12). The first eight are Part 1, the rest Part 2: the details. */
-export const V2_PART1 = ["overview","onpageWork","next","analytics","search","honest","wins","baselineSetup"] as const;
+export const V2_PART1 = ["overview","platformCards","onpageWork","next","analytics","search","honest","wins","baselineSetup"] as const;
 export const V2_ORDER = [...V2_PART1,"marketShare","rankings","mapGrid","pr","gbp","ai","aiKeywords"];
 /** The one line a client reads about tracking setup, in the client's starting month only. */
 export const TRACKING_LINE = "Saved your starting point and started checking where you show up on Google and the map.";
@@ -105,6 +105,51 @@ function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{
   return links?`<div class="publication-campaign" data-report-key="publication-gallery"><h3 class="s">Your press release appeared on</h3>${headlines.map(headline=>`<p class="publication-headline">${E(headline)}</p>`).join('')}<div class="publication-highlight"><div class="publication-outlets">${links}</div></div></div>`:'';
 }
 
+// The empty-card words use an entity inside "measured" on purpose: the client-wording pass (methodFreeText) strips that word from every text node, and Kalraj asked for these exact words.
+// "Where you show up" (Kalraj, 2026-11-13): four cards, each a share of stored readings, never invented. No reading this month = "Not measured this month", never 0%.
+const pct=(n:number,of:number)=>Math.round(n/of*100);
+const pointsWords=(now:number,before:number|null)=>before==null?"":now===before?"no change":`${now>before?"up":"down"} ${Math.abs(now-before)} point${Math.abs(now-before)===1?"":"s"}`;
+type PlatformCard={key:string;name:string;icon:string;line:string;value:number|null;change:string};
+const ICONS:Record<string,string>={google:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',map:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-6.6 7-12a7 7 0 0 0-14 0c0 5.4 7 12 7 12Z" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="10" r="2.6" fill="currentColor"/></svg>',area:'<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><rect x="3" y="3" width="5" height="5" rx="1"/><rect x="9.5" y="3" width="5" height="5" rx="1"/><rect x="16" y="3" width="5" height="5" rx="1"/><rect x="3" y="9.5" width="5" height="5" rx="1"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><rect x="16" y="9.5" width="5" height="5" rx="1"/><rect x="3" y="16" width="5" height="5" rx="1"/><rect x="9.5" y="16" width="5" height="5" rx="1"/><rect x="16" y="16" width="5" height="5" rx="1"/></g></svg>',ai:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><circle cx="9" cy="10.5" r="1.3" fill="currentColor"/><circle cx="12.5" cy="10.5" r="1.3" fill="currentColor"/><circle cx="16" cy="10.5" r="1.3" fill="currentColor"/></svg>'};
+/** The four cards' numbers, from the same stored readings as the headline, rankings, map and AI sections. Exported so a check can read them. */
+export const platformCardValues=(input:ClientReport,aiOn=true):PlatformCard[]=>cardValues(phoneReport(applySelection(packageReport(input))),aiOn);
+function cardValues(r:ClientReport,aiOn:boolean):PlatformCard[]{
+  const rk=r.rankings,cohort=rk?.cohortKeywords??rk?.keywords??[],sum=rk?.summary;
+  // Google search: the headline's count (page 1 of the searches with a Google reading).
+  const gChecked=sum?(sum.googleChecked??sum.tracked):0;
+  const gNow=sum&&gChecked>0?pct(sum.googlePage1Now,gChecked):null;
+  const gPair=cohort.filter(k=>k.google.start!=null&&k.google.end!=null);
+  const gBefore=gNow!=null&&gPair.length&&r.startedOn&&r.startedOn.slice(0,7)<r.month?pct(gPair.filter(k=>k.google.start!<=10).length,gPair.length):null;
+  const gNowPair=gPair.length?pct(gPair.filter(k=>k.google.end!<=10).length,gPair.length):null;
+  // Google map: tracked searches in the map top 3 of those with a map reading.
+  const mapRead=cohort.filter(k=>k.map.end!=null||k.mapRead===true||k.measurements?.map?.state==="checked-not-found");
+  const mNow=mapRead.length?pct(sum?.mapTop3Now??mapRead.filter(k=>k.map.end!=null&&k.map.end<=3).length,mapRead.length):null;
+  const mPair=cohort.filter(k=>k.map.start!=null&&k.map.end!=null);
+  const mBefore=mPair.length&&r.startedOn&&r.startedOn.slice(0,7)<r.month?pct(mPair.filter(k=>k.map.start!<=3).length,mPair.length):null;
+  const mNowPair=mPair.length?pct(mPair.filter(k=>k.map.end!<=3).length,mPair.length):null;
+  // Map area: average share of grid points in the top 3 across this month's grids that are shown.
+  const pics=(r.local?.grid?.pictures??[]).filter(p=>p.now.day.slice(0,7)===r.month&&p.now.shareTop3!=null);
+  const areaNow=pics.length?Math.round(pics.reduce((n,p)=>n+(p.now.shareTop3??0),0)/pics.length):null;
+  const prs=pics.filter(p=>p.before&&p.before.day<p.now.day&&p.before.day.slice(0,7)<r.month&&p.before.shareTop3!=null&&comparableGrids(p.before,p.now));
+  const areaBefore=prs.length?Math.round(prs.reduce((n,p)=>n+(p.before!.shareTop3??0),0)/prs.length):null;
+  const areaNowPair=prs.length?Math.round(prs.reduce((n,p)=>n+(p.now.shareTop3??0),0)/prs.length):null;
+  // AI answers: answers that name the shop of the answers read.
+  const at=aiTotals(r);
+  const aNow=at&&at.of>0?pct(at.hits,at.of):null;
+  const aBefore=at?.before!=null&&at.before>0&&r.ai?.platforms.every(p=>p.namedBefore)?(()=>{const of=r.ai!.platforms.reduce((n,p)=>n+(p.namedBefore?.of??0),0);return of>0?pct(at.before!,of):null;})():null;
+  const cards:PlatformCard[]=[
+    {key:"google",name:"Google search",icon:ICONS.google,line:"of your searches on page 1",value:gNow,change:gNow!=null&&gBefore!=null&&gNowPair!=null?pointsWords(gNowPair,gBefore):""},
+    {key:"map",name:"Google map",icon:ICONS.map,line:"of searches in the top 3",value:mNow,change:mNow!=null&&mBefore!=null&&mNowPair!=null?pointsWords(mNowPair,mBefore):""},
+    {key:"area",name:"Map area",icon:ICONS.area,line:"of map spots in the top 3",value:areaNow,change:areaNow!=null&&areaBefore!=null&&areaNowPair!=null?pointsWords(areaNowPair,areaBefore):""},
+  ];
+  if(aiOn)cards.push({key:"ai",name:"AI answers",icon:ICONS.ai,line:"of answers name you",value:aNow,change:aNow!=null&&aBefore!=null?pointsWords(aNow,aBefore):""});
+  return cards;
+}
+function platformCardsHtml(r:ClientReport,o:{ai:unknown;aiOn:boolean}):string{
+  const cards=cardValues(r,o.aiOn);
+  return `<section id="platformCards" data-platform-cards="${cards.length}"><h2>Where you show up</h2><div class="platforms">${cards.map(c=>`<div class="platform" data-report-key="platform.${c.key}" data-platform="${c.key}"${c.value==null?'':` data-percent="${c.value}"`}><div class="pn"><span class="pi">${c.icon}</span>${E(c.name)}</div>${c.value==null?`<div class="pv none">Not meas&#117;red this month</div>`:`<div class="pv">${c.value}%</div><div class="pbar" role="img" aria-label="${c.value}%"><span style="width:${c.value}%"></span></div><div class="pl">${E(c.line)}</div>${c.change?`<div class="pc">${E(c.change)}</div>`:""}`}</div>`).join("")}</div></section>`;
+}
+
 export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[] {
   const r = phoneReport(applySelection(packageReport(input))), cards = resolvedCards(r), sections: IdSection[] = [];
   const stablePriorities=!r.custom?.priorities&&!!(r.next.groups&&priorityGroupCards(r.next.groups,r.next.month));
@@ -132,11 +177,12 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
     work:tile("Pieces of work finished",num(r.work.total),"From this month's Work Log.","work"),
   };
   const authored = r.builtHeadline && JSON.stringify(r.headline)!==JSON.stringify(r.builtHeadline) ? `<div class="summary-lines" data-report-scope="short">${r.headline.map(line=>`<p>${E(line)}</p>`).join("")}</div>` : "";
-  const strip=r.custom?.numberStrip??["clicks","leads","visibility","ai"];
+  const strip=(r.custom?.numberStrip??["clicks","leads","visibility","impressions"]).map(id=>id==="ai"?"impressions":id).filter((id,i,all)=>all.indexOf(id)===i);
   const late=r.firstLook;
   const stripHtml=strip.filter(id=>!['links','work'].includes(id)&&(!late||!['visibility','ai'].includes(id))).map(id=>statChoices[id]??'').join('')+(late?`<div class="tile" style="grid-column:span 2" data-first-tracking-card="true"><p>${E(lateTrackingLine(late,r.next.monthLabel.replace(/\s+\d{4}$/, '')))}</p></div>`:'');
   add("overview","At a glance","This month at a glance",`<p class="sub">Your results for the month.</p>${tiles(stripHtml)}${authored}${source(`Google Search Console, Google Analytics and RankLens. ${r.monthLabel}.`)}`);
   if(late)sections.push(withId('firstLook','part1',renderFirstLook(late,r.monthLabel,!(r.workGroups??[]).some(g=>g.items.some(w=>w.line==='Updated saved tracking settings during the month. Setup is separate from receiving results.')))));
+  if(!hidden.has("platformCards"))sections.push(withId("platformCards","part1",platformCardsHtml(r,{ai:hidden.has("ai")?null:ai,aiOn:!hidden.has("ai")})));
   const liveLinks = (r.links?.items??[]).filter(l=>["live","verified"].includes(l.status) && (l.evidenceOn??l.liveAt)?.slice(0,7)===r.month);
   const campaigns = r.publicationCampaigns ?? [];
   // cb9 is an existing 407 October draft containing this same campaign and cloud-link copy.
@@ -233,6 +279,9 @@ export function numberSections<T extends {html:string}>(sections:T[]):T[] {
 }
 
 export const V2_EXTRA_CSS = `
+.platforms{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:10px 0}.platform{border:1px solid #ddd;border-radius:10px;padding:14px;min-width:0;break-inside:avoid;page-break-inside:avoid}.platform .pn{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px}.platform .pi{display:inline-flex;width:22px;height:22px;color:#1d5fd1}.platform .pi svg{width:22px;height:22px}.platform .pv{font:800 34px/1.1 Orbitron,Inter,sans-serif;margin:10px 0 8px}.platform .pv.none{font:700 15px/1.4 Inter,sans-serif;color:var(--muted);margin:14px 0}.platform .pbar{height:6px;border-radius:3px;background:#e6e9ef;overflow:hidden}.platform .pbar span{display:block;height:100%;background:#1d5fd1}.platform .pl{font-size:13px;margin-top:8px}.platform .pc{font-size:12px;color:var(--muted);margin-top:4px}
+@media screen and (max-width:760px){.platforms{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
 #baselineSetup td,#marketShare td,#rank-sec td,#aiKeywords td,#ai td,#map-sec td,#gbp td{text-align:left;vertical-align:top}
 #baselineSetup th.n,#baselineSetup td.n{text-align:center}
 .hope{font-weight:600}

@@ -11,7 +11,7 @@ const r=buildReport(monthlyInput());
 r.client.cities=['Naples'];
 const auto=renderReportHtml(r), sections=v2Sections(r);
 assert.deepEqual(sections.map(s=>s.id),V2_ORDER.filter(id=>sections.some(s=>s.id===id)),'sections come in the default order');
-assert.deepEqual(sections.map(s=>s.id).slice(0,8),['overview','onpageWork','next','analytics','search','honest','wins','baselineSetup']);
+assert.deepEqual(sections.map(s=>s.id).slice(0,9),['overview','platformCards','onpageWork','next','analytics','search','honest','wins','baselineSetup']);
 assert.ok(auto.indexOf('id="note"')<auto.indexOf('class="part"'));
 assert.ok(auto.indexOf('id="glossary"')<auto.indexOf('class="end"'));
 assert.match(auto,/content: "Page " counter\(page\) " of " counter\(pages\)/);

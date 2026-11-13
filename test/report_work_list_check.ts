@@ -286,7 +286,7 @@ const headings = (html: string) => [...html.matchAll(/<div class="ey">(\d+) · [
   const band = html.indexOf('class="part two"');
   assert.equal([...html.slice(band).matchAll(/<div class="ey">(\d+) · /g)][0][1], "8", "Part 2 starts at position 8");
   assert.deepEqual(numberSections([{ html: '<div class="ey">9 · A</div>' }, { html: "<p>block</p>" }, { html: '<div class="ey">4 · B</div>' }]).map((s) => s.html), ['<div class="ey">1 · A</div>', "<p>block</p>", '<div class="ey">2 · B</div>']);
-  assert.equal(V2_ORDER.slice(0, 8).join(), V2_PART1.join());
+  assert.equal(V2_ORDER.slice(0, 9).join(), V2_PART1.join());
   ok("custom order and a hidden section: numbers 1..n without gaps or repeats, one Part 2 band");
 }
 
