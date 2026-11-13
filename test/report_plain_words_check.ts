@@ -16,7 +16,7 @@ assert.deepEqual(uniqueRankRows([rank(1,2),rank(2,4),rank(2,3)]).map(r=>r.google
 assert.equal(displayedRankRows({rankings:{keywords:[rank(1,4)]},custom:{content:{'rankings/table/tbody/row.ceramic-coating-hialeah-ownerid':{hidden:true}}}} as never).length,0,'Owner omissions survive the new city and numeric columns');
 const ai=renderAiKeywordsHtml({month:'2026-10',tools:[],rows:[{keyword:'tint hialeah',named:{hits:0,of:4},instead:[]},{keyword:'coating hialeah',named:{hits:0,of:3},instead:[]},{keyword:'ppf hialeah',named:{hits:1,of:5},instead:[]},{keyword:'wrap hialeah',named:{hits:0,of:5},instead:[]}],named:{hits:1,of:17},before:null} as never);
 assert.match(ai,/ppf hialeah/);assert.match(ai,/1 of 5 answers/);assert.match(ai,/0 of 5 answers/);assert.match(ai,/Too few AI answers yet for: tint hialeah; coating hialeah\./);assert.equal((ai.match(/Too few/g)??[]).length,1);assert.doesNotMatch(ai,/Too early/);
-assert.equal(clientResultText('<p>#4; 1,240 times shown; 38 clicks; measured UTC</p>'),'<p>#4; 1,240 times shown; 38 clicks;  </p>');
+assert.equal(clientResultText('<p>#4; 1,240 times shown; 38 clicks; measured UTC</p>'),'<p>#4; 1,240 times shown; 38 clicks; </p>');
 assert.equal(competingShop('local.yahoo.com'),null);
 const r=buildReport(monthlyInput());
 const polish=structuredClone(r);
