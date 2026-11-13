@@ -200,8 +200,8 @@ export function createSlackWorkflow({store, listClients, readClient, readReport,
       const me = store.teamMember(ctx.fromSlackId) ?? {name:ctx.fromName};
       const requests = store.listRequests({status:['new','accepted'],limit:500}).requests.filter(r=>r.from.slackId===ctx.fromSlackId || r.for===me.name);
       const tasks = [];
-      for (const c of await listClients()) for (const w of asList((await snapshot(c))?.tasks)) if (['planned','doing'].includes(w.status) && (w.owner ? w.owner.toLowerCase() === me.name.toLowerCase() : fitsDoes(me,w))) tasks.push({client:c.name,...w});
-      return json({requests:requests.map(r=>({id:r.id,summary:r.summary,for:r.for,missing:r.missing})),tasks});
+      for (const c of await listClients()) for (const w of asList((await readClient(c.id, {sections:['work']}))?.tasks)) if (['planned','doing'].includes(w.status) && (w.owner ? w.owner.toLowerCase() === me.name.toLowerCase() : fitsDoes(me,w))) tasks.push({client:c.name,...w});
+      return json(cleanData({requests:requests.map(r=>({id:r.id,summary:r.summary,for:r.for,missing:r.missing})),tasks}, baseUrl, false));
     }
     const {client,error} = await resolve(args.project);
     if (error || !client) return exact(error ?? 'I cannot find that client in RankLens. Ask Kalraj to add it.');
