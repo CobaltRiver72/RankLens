@@ -217,6 +217,12 @@ export async function readLocalInput(
     );
     for (const g of got) if (g) gridPictures.push(g);
   }
+  if(o.month){
+    const through=Date.parse(o.month+'-01T00:00:00Z');const endDate=new Date(through);endDate.setUTCMonth(endDate.getUTCMonth()+1);
+    const zero=(s:ReportGridScan)=>s.metrics?.foundAt===0 && s.metrics.points>0;
+    const suspect=pickGridKeywords(grid,o.month,o.main??[],999).filter(s=>zero(s) && day(s.finishedAt??s.startedAt).slice(0,7)===o.month && (s.finishedAt??s.startedAt)<endDate.getTime() && grid.some(l=>normKey(l.keyword)===normKey(s.keyword) && (l.finishedAt??l.startedAt)>=endDate.getTime() && l.size===s.size && l.spacingMiles===s.spacingMiles && (l.metrics?.foundAt??0)>0));
+    if(suspect.length)notes.push(`Map identity needs review: a month scan found no listing, but a later matching scan found it. The monthly map is hidden until the listing match is checked.`);
+  }
   return { grid, gbp, shots, ...(gridPictures.length ? { gridPictures } : {}), ...(notes.length ? { notes } : {}) };
 }
 
@@ -263,7 +269,7 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
     // The pictures the caller read (main searches first, at most 4), none of a scan made after the month.
     // (A scan the report's choices name by id is drawn even when it is later than the month's end.)
     const pictures = (i.gridPictures ?? []).filter((p) => p.chosen || p.now.day <= day(end)).slice(0, 8);
-    grid = { rows, pictures, month, note: "Each scan checks Google Maps from a grid of spots around the shop, so it shows how visible the shop is across the area, not from one address." };
+    grid = (i.notes??[]).some(n=>n.startsWith("Map identity needs review:")) ? null : { rows, pictures, month, note: "Each scan checks Google Maps from a grid of spots around the shop, so it shows how visible the shop is across the area, not from one address." };
   }
 
   // --- profile ---

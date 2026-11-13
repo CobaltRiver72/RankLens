@@ -167,7 +167,7 @@ export const SHARED_DOING = "We saw each of these. We are watching them and chec
  * A page as a client reads it: its name, never its address. "/window-tint/" is "the window tint page"; the home page is "the home page". With `cap`, for the start of a
  * table cell: "Window tint page". An address that has no readable name ("/p/48213") is "a page on your site".
  */
-export function pageName(address: string | null | undefined, o: { cap?: boolean; your?: boolean } = {}): string {
+export function pageName(address: string | null | undefined, o: { cap?: boolean; your?: boolean; title?: string } = {}): string {
   const raw = String(address ?? "").trim();
   let path = raw;
   try {
@@ -177,8 +177,10 @@ export function pageName(address: string | null | undefined, o: { cap?: boolean;
   }
   const seg = path.split("/").filter(Boolean).pop();
   const words = seg ? decodeURIComponent(seg.replace(/%(?![0-9a-f]{2})/gi, "")).replace(/\.[a-z0-9]+$/i, "").replace(/[-_+]+/g, " ").replace(/\s+/g, " ").trim().toLowerCase() : "";
-  const unreadable = !!seg && (!words || /^\d+$/.test(words) || words.length > 48 || /^[0-9a-f]{12,}$/.test(words));
-  const t = !raw || (!seg && !raw) ? "page" : !seg ? "home page" : unreadable ? "page on your site" : `${words} page`;
+  const unreadable = !!seg && (!words || /^\d+$/.test(words) || /^[0-9a-f]{12,}$/.test(words));
+  const blog = /\/(?:blogs?|news|articles?)\//i.test(path);
+  const title = o.title?.replace(/\s*[|–]\s*.*$/, '').trim();
+  const t = title ? `${title}${blog && !/blog post$/i.test(title) ? ' blog post' : ''}` : !raw || (!seg && !raw) ? "page" : !seg ? "home page" : unreadable ? "website page" : `${words}${blog ? " blog post" : " page"}`;
   const lead = t === "page on your site" ? "a " : o.your ? "your " : "the ";
   return o.cap ? t.charAt(0).toUpperCase() + t.slice(1) : lead + t;
 }

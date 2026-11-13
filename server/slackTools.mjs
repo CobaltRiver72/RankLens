@@ -170,7 +170,7 @@ export const BOT_TOOLS = [
     name: "report_pdf",
     mcp: null,
     description:
-      "Sends a client's monthly report as a PDF FILE in this Slack thread. Use it whenever someone asks for the report, the PDF or the file (the team cannot open RankLens, so the PDF is how they get a report). With no month it is the last FULL month. An approved report is sent as it is; a draft is sent marked DRAFT (when the setting allows) and the comment says it is not approved. If no report is built for that month, or a draft is held back, it logs a Request for Kalraj and says so. It never builds, approves or sends a report to a client. When it says exactReply, post exactly that.",
+      "Sends a client's monthly report as a PDF FILE in this Slack thread. Use it whenever someone asks for the report, the PDF or the file (the team cannot open RankLens, so the PDF is how they get a report). With no month it is the last FULL month. An approved report is sent as it is. An unapproved report is held back with its readiness blockers; draft PDFs are never sent. If no report is built for that month, or a draft is held back, it logs a Request for Kalraj and says so. It never builds, approves or sends a report to a client. When it says exactReply, post exactly that.",
     parameters: { type: "object", properties: { project: PROJECT_PROP, month: MONTH_PROP }, required: ["project"], additionalProperties: false },
     pick: ["project", "month"],
   },
@@ -318,7 +318,27 @@ const lastMonthOf = (now) => {
  * @param {(client: string, month: string) => Promise<{ bytes: Uint8Array, stored: { status: string, report?: { client?: { name?: string } } } }>} [o.reportPdf]  prints a stored monthly report (reportService.pdfFor); throws with a status (404 no report, 429 busy, 424 Chrome failed)
  * @param {string} [o.baseUrl]
  */
+/** One PDF at a time, and a short wait (not an error) when the PDF maker is busy with another job. */
+export function serialPdf(make, { tries = 6, waitMs = 5000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  let chain = Promise.resolve();
+  return (...args) => {
+    const run = chain.then(async () => {
+      for (let i = 0; ; i++) {
+        try {
+          return await make(...args);
+        } catch (e) {
+          if (e?.status !== 429 || i >= tries - 1) throw e;
+          await sleep(waitMs);
+        }
+      }
+    });
+    chain = run.catch(() => {});
+    return run;
+  };
+}
+
 export function createSlackTools({ listReports = null,  handlers, store, listClients, readReport, reportPdf = null, baseUrl = "", now = Date.now, workflow = null, closeWork = null }) {
+  if (reportPdf) reportPdf = serialPdf(reportPdf);
   let loaded = null;
   // The client list, kept half a minute: a question can name a client several times.
   let clientsAt = 0;
@@ -563,15 +583,19 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
           return reply(`There is no ${monthName(month)} report for ${c.name} yet, so there is no PDF to send. I've logged a request for ${owner} to build it (#${id}).`, { requestId: id });
         };
         const draftHeld = (row) => {
+          const readiness=row?.report?.readiness??row?.readiness;
+          const blockers=(readiness?.exceptions??[]).map(e=>`${e.message} ${e.action??''}`);
+          const detail=blockers.length?` Readiness: ${blockers.join(' ')}`:' Readiness: owner approval is still required.';
           const id = logIt(`Approve the ${monthName(month)} report for ${c.name}: the team asked for its PDF but it is still a draft.`);
-          return reply(`The ${monthName(month)} report for ${c.name} is still a draft, waiting for ${owner}'s approval, so I can't send the PDF yet. I've logged a request for ${owner} to approve it (#${id}).`, { requestId: id, status: "draft", approvedVersions: row?.approvedVersions ?? [] });
+          return reply(`The ${monthName(month)} report for ${c.name} is still a draft, waiting for ${owner}'s approval, so I can't send the PDF yet.${detail} I've logged a request for ${owner} to approve it (#${id}).`, { requestId: id, status:"draft", approvedVersions:row?.approvedVersions??[] });
+
         };
-        const draftsOk = store.setting("sendDraftPdfs") !== "0";
         if (!reportPdf || !ctx?.uploadFile) return { text: JSON.stringify({ error: "Sending a PDF is not available here." }), isError: true, wrote: false };
         // Cheap look first: no report, or a draft the setting holds back, needs no PDF at all.
         const row = await readReport(c.id, month);
         if (!row) return noReport();
-        if (row.status !== "approved" && !draftsOk) return draftHeld(row);
+        if (row.status !== "approved") return draftHeld(row);
+
         let made;
         try {
           made = await reportPdf(c.id, month);
@@ -581,9 +605,10 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
           return reply(e?.status === 429 ? "The PDF maker is busy, try again in a minute." : "I couldn't make the PDF just now. Please try again in a minute; if it keeps happening, tag " + owner + ".");
         }
         const approved = made.stored?.status === "approved";
-        if (!approved && !draftsOk) return draftHeld(made.stored);
+        if (!approved) return draftHeld(made.stored);
+
         const base = reportFileName({ kind: "monthly", client: made.stored?.report?.client?.name || c.name, month });
-        const filename = `${approved ? "" : "DRAFT-"}${base}.pdf`;
+        const filename = `${base}.pdf`;
         const comment = approved ? `${label} report (approved).` : `${label} report (DRAFT).\nThis is a DRAFT, not approved by ${owner} yet. Don't send it to the client.`;
         try {
           await ctx.uploadFile({ filename, bytes: made.bytes, title: filename, comment });

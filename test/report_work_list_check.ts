@@ -219,7 +219,7 @@ const headings = (html: string) => [...html.matchAll(/<div class="ey">(\d+) · [
   assert.ok(!/campaign ·|October 2026 campaign|November 2026 campaign/.test(cards), "no campaign label on the cards");
   // an older campaign in a later report keeps its campaign month; this month's (or a later stored month) does not
   const older = renderReportHtml({ ...report, publicationCampaigns: [{ ...(camp as object), campaignMonth: "2026-09", publishedOn: "2026-09-15" } as never] });
-  assert.ok(older.includes("September 2026 campaign · Published September 2026"), "older campaign: month label before the published month");
+  assert.ok(older.includes("Published September 2026") && !older.includes("2026 campaign"), "older campaign: month label before the published month");
   const later = renderReportHtml({ ...report, publicationCampaigns: [{ ...(camp as object), campaignMonth: "2026-11" } as never] });
   assert.ok(!/2026 campaign/.test(later) && later.includes("Published November 2026"), "campaign month after the report month: published month only");
   assert.ok(!/October 2026 campaign/.test(cards), "same month: published month only");

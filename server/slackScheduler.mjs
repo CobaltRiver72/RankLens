@@ -16,7 +16,16 @@ export function rowsOf(data) {
 }
 function rankValue(v) {return typeof v==='number' && v>0 ? v : /^not in top (\d+)$/.test(v??'') ? Number(v.match(/\d+/)[0])+1 : null;}
 function gridKey(s) {return `${s.keyword}|${['manual','schedule','claude'].includes(s.source)?'ranklens':(s.source??'ranklens')}|${s.size}|${s.spacingMiles}|${s.zoom}|${s.device??'desktop'}|${JSON.stringify(s.center??null)}`;}
-export function alertsFrom(before,after,client) {
+// GBP alerts (2026-11-13, Kalraj: "this is crazy"): only the CLIENT'S OWN listing, only changes that matter (name, category, hours, claimed,
+// a rating drop, anything marked high), and only changes made after alerts started. Competitors' photos, posts and reviews are not alerts.
+const GBP_ALERT_KINDS = new Set(['gbp_name','gbp_category','gbp_hours','gbp_claimed','gbp_rating','gbp_address','gbp_phone','gbp_website','gbp_closed','gbp_status']);
+const norm = v => String(v??'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const ownListing = (e,client) => e.detail?.you===true || e.you===true || (!!e.who && norm(e.who)===norm(client.name));
+const sentence = t => safeText(t).trim().replace(/[.\s]+$/,'');
+export function gbpAlertWanted(e,client,since=0) {
+  return /^gbp_/.test(e?.kind??'') && ownListing(e,client) && (GBP_ALERT_KINDS.has(e.kind) || e.severity==='high') && !(Number(e.at)<Number(since||0));
+}
+export function alertsFrom(before,after,client,{gbpSince=0}={}) {
   const out=[], prefix=client.name;
   const oldRanks=new Map(rowsOf(before).map(r=>[`${r.keyword}|${r.device??''}`,r]));
   const money=new Set(list(after.moneyKeywords));
@@ -38,7 +47,7 @@ export function alertsFrom(before,after,client) {
     const a=prev.metrics.shareTop3,b=s.metrics.shareTop3;
     if(Number.isFinite(a)&&Number.isFinite(b)&&a-b>=20)out.push({kind:'alertDrops',text:`${prefix}: ${s.keyword} map grid top-3 share fell from ${a}% to ${b}% on the same grid. Kalraj should look.`});
   }
-  for(const e of list(after.changes?.days).flatMap(d=>list(d.events)).filter(e=>/^gbp_/.test(e.kind)))out.push({kind:'alertGbp',id:e.id,text:`${prefix}: ${safeText(e.summary)}. Kalraj should look; Ali should check client details.`});
+  for(const e of list(after.changes?.days).flatMap(d=>list(d.events)).filter(e=>gbpAlertWanted(e,client,gbpSince)))out.push({kind:'alertGbp',id:e.id,text:`${prefix}: your Google listing changed: ${sentence(e.summary)}. Kalraj should look.`});
   if(after.health?.ok===false)out.push({kind:'alertTracking',id:hash(after.health.items),text:`${prefix}: ${safeText(after.health.headline)} Kalraj should look.`});
   return out;
 }
@@ -66,7 +75,9 @@ export function createSlackScheduler({store,listClients,workflow,spend,now=Date.
       if(watchDue){
         const key=`watch:${c.id}`,prior=store.setting(key),before=prior?JSON.parse(prior):null;
         // First observation sets a baseline; failed tracking and dated GBP changes may still be useful.
-        const found=alertsFrom(before,data,c);alerts.push(...found.map(a=>({...a,client:c.id})));
+        // Alerts start from the first time they ran: older changes in the stored log are never posted as new.
+        if(store.setting('gbpAlertsSince')===null)store.setSetting('gbpAlertsSince',String(time));
+        const found=alertsFrom(before,data,c,{gbpSince:Number(store.setting('gbpAlertsSince'))});alerts.push(...found.map(a=>({...a,client:c.id})));
         for(const a of found){
           const k=`alert:${c.id}:${a.kind}:${a.id??hash(a.text)}`;
           store.saveAlert(k,a.kind,a.text);

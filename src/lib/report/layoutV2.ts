@@ -80,7 +80,7 @@ function indexText(items: readonly PublicIndexObservation[]): string {
 function publisherHost(raw:string):string {const url=normalizeSyndicationUrl(raw);return url?new URL(url).hostname.toLowerCase().replace(/^www\./,''):'';}
 const distributor=(p:{url:string;outlet:string})=>/(?:^|\.)abnewswire\.com$/i.test(publisherHost(p.url))||/\bab\s*newswire\b/i.test(p.outlet);
 const outletRank=(p:{url:string;outlet:string})=>{const host=publisherHost(p.url);return host==='apnews.com'?0:host==='usatoday.com'?1:host==='streetinsider.com'?2:findOutletLogo(p.outlet,p.url)||/\b(?:abc|cbs|nbc|fox|news|television)\b/i.test(p.outlet)||/^(?:k|w)[a-z]{3}(?:\.|\d)/i.test(host)?3:4;};
-function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{include?:string[];pin?:string[];limit?:number},highlightOrder?:readonly string[],reportMonth?:string): string {
+function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{include?:string[];pin?:string[];limit?:number},highlightOrder?:readonly string[],_reportMonth?:string): string {
   const entries=campaigns.flatMap(c=>c.placements.filter(p=>normalizeSyndicationUrl(p.url)&&p.outlet.trim()&&!distributor(p)).map(p=>({c,p})));
   const include=selection?.include??[],pin=selection?.pin??[],manual=include.length>0||pin.length>0||selection?.limit!==undefined;
   const rank=(list:readonly string[],item:typeof entries[number])=>{const a=list.indexOf(item.p.url),b=list.indexOf(item.c.releaseId);return Math.min(a<0?Infinity:a,b<0?Infinity:b);};
@@ -99,12 +99,7 @@ function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{
     const asset=verifiedOutletLogo(url,runtime,p.logoKey)??findOutletLogo(p.outlet,url,p.logoKey)?.logo;
     const logo=asset && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(asset.dataUri) ? `<span class="publication-logo${asset.background==='dark'?' dark':''}"><img src="${asset.dataUri}" alt="" /></span>` : "";
     const indexing=indexText(p.indexing??[]);
-    const headline=cleanHeadline(c.headline);
-    // One date, the month it was published; no campaign label (the campaign month is not the date a reader cares about).
-    // "<Month Year> campaign · " only for an OLDER campaign shown in a later report; this month's campaign (or a later stored month) prints just the published month.
-    const older=!!reportMonth&&/^\d{4}-(0[1-9]|1[0-2])$/.test(c.campaignMonth)&&c.campaignMonth<reportMonth;
-    const campaignMonthName=older?new Date(`${c.campaignMonth}-01T00:00:00Z`).toLocaleDateString("en-US",{month:"long",year:"numeric",timeZone:"UTC"}):"";
-    const parts=[...(headline&&(headlinesByMonth.get(c.campaignMonth)?.size??0)>1?[E(headline)]:[]),...(older?[`${E(campaignMonthName)} campaign`]:[]),...(c.publishedOn?[`Published ${day(c.publishedOn)}`]:[])];
+    const parts=[...((p.publishedOn||c.publishedOn)?[`Published ${day((p.publishedOn||c.publishedOn)!)}`]:[])];
     const campaign=parts.join(' · ');
     return `<a class="publication-outlet" data-report-key="${esc(publicationCardKey(c.releaseId,url))}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${logo}<span>${E(p.outlet)}${campaign?`<small>${campaign}</small>`:''}${indexing?`<small>${esc(indexing)}</small>`:''}</span></a>`;
   }).join('');
@@ -114,7 +109,7 @@ function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{
 export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[] {
   const r = phoneReport(applySelection(packageReport(input))), cards = resolvedCards(r), sections: IdSection[] = [];
   const stablePriorities=!r.custom?.priorities&&!!(r.next.groups&&priorityGroupCards(r.next.groups,r.next.month));
-  const hidden = new Set([...(r.hidden??[]),...(r.custom?.hidden??[])]);
+  const hidden = new Set(["aiKeywords",...(r.hidden??[]),...(r.custom?.hidden??[])]);
   // The printed number is the section's final position among the shown sections, never a fixed value: it is filled in at the end of this function
   // (default order) and again by renderV2 once a client's or a draft's own order, and any hidden section, are applied.
   const add = (id: string, label: string, title: string, body: string, cls = "") => {
@@ -183,9 +178,9 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   const rankRows=displayedRankRows(r),rankMonth=r.monthLabel.replace(/\s+\d{4}$/,'');
   const noRanks=ranks?.keywords.length?'No searches are selected for this report.':`Your ${input.rankings?.keywords.length?'phone rank':'rank'} tracking has no results for ${rankMonth} yet.`;
   if(!curatedRankTable)add("rankings","Google results","Where you show up on Google",rankRows.length?table(["Search","Google","Google map","Note"],rankRows.map(k=>row([E(searchSubject(k.keyword,k.location)),E(positionText(k.google.end,k.measurements?.google,k.computerRead!==false)),E(positionText(k.map.end,k.measurements?.map,k.mapRead!==false)),E(rankNote(k))])).join('')):empty(noRanks));
-  const pics=r.local?.grid?.pictures??[];
+  const pics=r.notes.some(n=>n.startsWith("Map identity needs review:"))?[]:r.local?.grid?.pictures??[];
   if (pics.length) {
-    const byShare=pics.filter(p=>p.now.day.slice(0,7)===r.month && p.now.shareTop3!=null).sort((a,b)=>(b.now.shareTop3??0)-(a.now.shareTop3??0));
+    const byShare=pics.filter(p=>p.now.day.slice(0,7)===r.month && p.now.shareTop3!=null && (p.now.shareTop3??0)>0).sort((a,b)=>(b.now.shareTop3??0)-(a.now.shareTop3??0));
     add("mapGrid","The map","Where you show on the Google map",`<p class="sub">Each square is one map check. Before and after use matching grids.</p><div class="grids">${pics.map(p=>{
       const preview=p.now.day.slice(0,7)>r.month;
       const before=!preview && p.before && p.before.day<p.now.day && comparableGrids(p.before,p.now)?p.before:null;
@@ -213,10 +208,10 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   else add("gbp","Google Business Profile","Your Google listing",empty("Not available yet. No Google listing data is saved for this month."));
   const aiPart=r.ai;
   if(aiPart){
-    const valid=aiPart.platforms.filter(p=>p.named.of>=5),few=aiPart.platforms.filter(p=>p.named.of<5).map(p=>p.label);
+    const valid=aiPart.platforms.filter(p=>p.named.of>=5);
     const rivals=[...(aiPart.competitors??[]),...(aiPart.alsoNamed??[])].filter(c=>c.named.hits>0&&competingShop(c.name)).sort((a,b)=>b.named.hits-a.named.hits);
     const seen=new Set<string>();
-    add("ai","AI search","Do AI tools name your shop?",`<p class="sub">We ask AI tools the same sample questions each month. Answers change from one ask to the next, so this is a sample, not a full count.</p>`+(valid.length?table(["Tool","Named you","Cited your site"],valid.map(p=>row([E(p.label),`${num(p.named.hits)} of ${num(p.named.of)} answers`,`${num(p.cited.hits)} of ${num(p.cited.of)} answers`])).join('')):'')+(few.length?`<p>Too few AI answers yet from: ${E(few.join(', '))}.</p>`:'')+(rivals.length?`<h3 class="s">Other shops AI tools mention</h3>${table(['Shop','Named in'],rivals.filter(c=>!seen.has(c.name)&&(seen.add(c.name),true)).map(c=>row([`<span data-competitor-cell="true">${E(c.name)}</span>`,`${num(c.named.hits)} of ${num(c.named.of)} answers`])).join(''))}`:''));
+    add("ai","AI search","Do AI tools name your shop?",`<p class="sub">We ask AI tools the same sample questions each month. Answers change from one ask to the next, so this is a sample, not a full count.</p>`+(valid.length?table(["Tool","Named you","Cited your site"],valid.map(p=>row([E(p.label),`${num(p.named.hits)} of ${num(p.named.of)} answers`,`${num(p.cited.hits)} of ${num(p.cited.of)} answers`])).join('')):'')+(rivals.length?`<h3 class="s">Other shops AI tools mention</h3>${table(['Shop','Named in'],rivals.filter(c=>!seen.has(c.name)&&(seen.add(c.name),true)).map(c=>row([`<span data-competitor-cell="true">${E(c.name)}</span>`,`${num(c.named.hits)} of ${num(c.named.of)} answers`])).join(''))}`:''));
   }else add("ai","AI search","Do AI tools name your shop?",empty("No AI answers are saved for your shop this month."));
   if(r.aiKeywords){const aiBySearch=renderAiKeywordsHtml(r.aiKeywords,1000);if(!(/Too few AI answers yet for:/i.test(aiBySearch)&&!/<table\b/i.test(aiBySearch)))add("aiKeywords","AI by search","AI answers for your main searches",aiBySearch.replace(/^<section[^>]*>|<\/section>$/g,'').replace(/^<h2>[^<]*<\/h2>/,''));}
   else add("aiKeywords","AI by search","AI answers for your main searches",empty("No search-based AI answers are saved for your shop this month."));
@@ -330,9 +325,9 @@ section,table,.tiles,.cards,.steps,.grids,.prcard,.vis{min-width:0}td,th{overflo
 /** Same renderer serves the app, shared pages, HTML exports and headless PDF. */
 export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCopy=false,internalCatalog=false):string {
   const r=phoneReport(applySelection(packageReport(input))),editorial=r.editorial??resolveEditorial();
-  const gone=[...new Set([...(r.hidden??[]),...(r.custom?.hidden??[])])];
+  const gone=[...new Set(["aiKeywords",...(r.hidden??[]),...(r.custom?.hidden??[])])];
   const kpiBlocks=(r.custom?.kpis??[]).filter(k=>Object.prototype.hasOwnProperty.call(METRICS,k.metric) && !/\b(?:links?|listings?|citations?|articles?|posts?|placements?|distribution network|publication copies|work|tasks?)\b/i.test(`${k.title??""} ${k.caption??""}`)).flatMap(k=>{const result=r.kpis?.find(x=>x.id===k.id);return result?[{id:k.id,title:k.title??"",text:"",after:k.after,html:renderKpiHtml({...k,caption:undefined},result,brand).replace(/<p class="sub">[\s\S]*?<\/p>/g,'')}]:[]});
-  const custom={order:[],notes:{},charts:{donut:true,bars:true},...r.custom,hidden:gone,blocks:[...(r.custom?.blocks??[]),...kpiBlocks]};
+  const custom={order:[],notes:{},charts:{donut:true,bars:true},...r.custom,hidden:gone,blocks:[...(r.custom?.blocks??[]).filter(b=>!/(?:tracking setup|not connected|agency team|unassigned|Indexing will be checked|scheduled for November|Planned outlets|Your services in Google.s own search data|AI answers for your main searches|Too few AI answers)/i.test(`${b.title} ${b.text}`)),...kpiBlocks]};
   const copyEdits={...r.custom?.content,...r.custom?.clientContent,...r.custom?.draftContent};
   custom.blocks=custom.blocks.map(b=>({...b,html:authoredResultBlock(b,r)??(Object.entries(copyEdits).some(([id,edit])=>(id===b.id||id.startsWith(`${b.id}/`))&&!edit.auto)?b.html:serviceQueryTable(b)??b.html)}));
   const authoredIds=new Set(custom.blocks.map(b=>b.id));
@@ -361,7 +356,7 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   const glossaryEdits = (edits:Record<string,unknown> | undefined) => Object.fromEntries(Object.entries(edits??{}).filter(([key])=>/^glossary(?:Label|Title|Entry\.)/.test(key)&&!key.startsWith("glossaryEntry.cloud%20links")&&!key.startsWith("glossaryEntry.search%20visibility")));
   const finalGlossary=automaticCopy?glossary:reportCopy(glossary,glossaryEdits(r.custom?.clientContent??r.custom?.content) as never,glossaryEdits(r.custom?.draftContent) as never).html;
   const result=clientResultText(html.replace("<!--report:glossary-->",finalGlossary),r.setup?.services.map(s=>s.name)).replace(/—|&mdash;|&#8212;/g,",");
-  return internalCatalog ? catalogHtml.replace("<!--report:glossary-->",glossary) : clientPresentationHtml(workMonthHtml(dedupeWorkList(clientWorkVolumeHtml(result))),r.startedOn,r.month,gone.includes('search')?undefined:r.search?.period,leadDropAction(gone.includes('analytics')?null:r.analytics)?.whatWeDo,!gone.includes('marketShare')&&!!r.marketShare,!gone.includes('ai')&&!!r.ai,!gone.includes('analytics')&&r.analytics&&((r.analytics.leadEvents?.length??0)>0||r.analytics.leads!=null)?leadRateWords(r.analytics).detail:undefined,page1Words(r.rankings?.summary));
+  return internalCatalog ? catalogHtml.replace("<!--report:glossary-->",glossary) : clientPresentationHtml(workMonthHtml(dedupeWorkList(clientWorkVolumeHtml(result))),r.startedOn,r.month,gone.includes('search')?undefined:r.search?.period,leadDropAction(gone.includes('analytics')?null:r.analytics)?.whatWeDo,!gone.includes('marketShare')&&!!r.marketShare,!gone.includes('ai')&&!!r.ai,!gone.includes('analytics')&&r.analytics&&((r.analytics.leadEvents?.length??0)>0||r.analytics.leads!=null)?leadRateWords(r.analytics).detail:undefined,page1Words(r.rankings?.summary),r.publicationCampaigns?.some(c=>c.campaignMonth===r.month&&c.placements.length>0));
 }
 
 /** Internal editor catalog only: exposes original source-copy IDs; never serve as client HTML. */

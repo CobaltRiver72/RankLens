@@ -193,9 +193,10 @@ try {
     assert.equal(read.approvedVersions[0].reopenedAt, new Date(history[0].reopenedAt).toISOString());
     assert.equal(read.link, null, 'draft reader must not label the old approval as this draft');
     let file;
-    const pdf = JSON.parse((await tools.run('report_pdf', { project: client, month }, { uploadFile: async value => { file = value; } })).text);
+    const pdf = JSON.parse((await tools.run('report_pdf', { project: client, month }, { text:'Send the October report PDF',fromName:'Kalraj',fromSlackId:'U_OWNER',isOwner:true,uploadFile: async value => { file = value; } })).text);
     assert.equal(pdf.status, 'draft', JSON.stringify(pdf)); assert.equal(pdf.approvedVersions.length, 1);
-    assert.match(file.filename, /^DRAFT-/); assert.match(file.comment, /DRAFT/);
+    assert.equal(file,undefined,'reopened unapproved draft is never uploaded to Slack');
+    assert.match(pdf.exactReply,/Readiness/);
   } finally { slack.close(); }
   assert.match(draftReportHtml(current.html), /data-report-draft[^>]*>DRAFT<\/div>/);
   // Real PDF maker must print the current draft, not the history. No external upload.

@@ -181,6 +181,8 @@ export interface PrRelease extends Provenance {
   approvedBy?: string;
   distribution?: { service: string; cost?: number; currency?: string; sentAt?: string; report?: FileRef };
   findings?: CheckFinding[];
+  /** Owner-defined campaign month, independent of copy approval or publication status. */
+  campaignMonth?: string;
   /** Independent historical publication attestation; never changes approval or copy. */
   publicationEvidence?: import('../pr/publicationEvidence.ts').PublicationEvidence;
   /** Owner-reported campaign-level estimate, separate from placement URLs. */

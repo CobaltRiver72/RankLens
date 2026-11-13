@@ -1,3 +1,6 @@
+import {campaignMonthOf} from './campaignMonth';
+import {reconcileEvidence} from '../report/evidence';
+import {dayInZone} from '../ui/format';
 // The app's side of the monthly PR: Dexie reads and writes, with the rules in
 // release.ts / syndicationRows.ts (shared with the MCP) and the hard rules
 // checked here first so a refusal is plain (the server enforces them too).
@@ -83,12 +86,15 @@ export async function recordFactCheck(id: string, facts: FactCheck["facts"]): Pr
 /** Approve: the copy locks, earlier unsent versions are superseded. `approvedBy` is the person approving. */
 export async function approve(id: string, approvedBy: string): Promise<void> {
   if (!approvedBy.trim()) throw new Error("Say who approved it.");
-  await db.transaction("rw", db.prRelease, async () => {
+  await db.transaction("rw", db.prRelease, db.workItem, db.syndication, async () => {
     const cur = await get(id);
     const now = Date.now();
-    const approved = approveRelease(cur, approvedBy, now, ACTOR, { via: "app" });
+    const work=await db.workItem.where('projectId').equals(cur.projectId).toArray();
+    const approved = {...approveRelease(cur, approvedBy, now, ACTOR, { via: "app" }),campaignMonth:campaignMonthOf(cur,work)};
     const old = supersededBy(await db.prRelease.where("projectId").equals(cur.projectId).toArray(), approved, now, ACTOR);
     await db.prRelease.bulkPut([approved, ...old]);
+    const puts=reconcileEvidence({projectId:cur.projectId,work,linkPlan:[],prReleases:[approved],syndication:await db.syndication.where('projectId').equals(cur.projectId).toArray(),gbp:null,redirects:{},clock:{now,today:dayInZone(now),month:dayInZone(now).slice(0,7)}}).puts;
+    if(puts.length)await db.workItem.bulkPut(puts);
   });
 }
 

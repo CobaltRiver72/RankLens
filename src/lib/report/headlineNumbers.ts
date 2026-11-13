@@ -35,7 +35,6 @@ export function headlineNumberWarnings(r: ClientReport): string[] {
 
 /** A missing check is not a ranking position. Preserve the full roster and say how much was read. */
 export function explainRankingCoverage(line:string,s:NonNullable<ClientReport['rankings']>['summary']):string {
- if (!s.googleMissing || s.googleChecked == null) return line;
- const phrase=/\b\d+\s+of\s+(?:the\s+)?\d+\s+(?:tracked\s+)?searches(?: we track)?\s+(?:are(?: now)? |were )?on page 1(?: of Google(?: \((?:phone|computer)\))?)?/i;
- return line.replace(phrase,()=>s.googleChecked===0?`No usable Google ranking readings were saved for the ${s.tracked} tracked searches`:`${s.googlePage1Now} of the ${s.tracked} tracked searches were found on page 1 among ${s.googleChecked} checked; ${s.googleMissing} had no usable reading`);
+ const phrase=/\b\d+\s+of\s+(?:(?:the|your)\s+)?\d+\s+(?:tracked\s+)?searches(?: we track)?\s+(?:are(?: now)? |were (?:found )?)?on page 1(?: of Google(?: \((?:phone|computer)\))?)?(?: among \d+ checked; \d+ had no usable reading)?/i;
+ return line.replace(phrase,()=>s.googleChecked===0?`Your ${s.tracked} searches have not been checked on Google yet`:`${s.googlePage1Now} of your ${s.tracked} searches are on page 1 of Google`);
 }

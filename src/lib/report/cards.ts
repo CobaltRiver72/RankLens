@@ -1,7 +1,6 @@
 import { packagePlan, packageAllowsWebsite } from '../packages/model.ts';
 import { mapsOnlyNextText } from '../packages/report.ts';
 import { priorityGroupCards } from './priorityGroups.ts';
-import { pageName } from "./brand/plain.ts";
 import { sameLayout } from "./gridPicture.ts";
 import type { ClientReport } from "./monthly.ts";
 import type { ReportCards, DropCard, WinCard } from "./custom.ts";
@@ -46,9 +45,8 @@ export function autoCards(r: ClientReport): Required<ReportCards> {
   if (!gone.has("ai")) for (const question of r.ai?.lost ?? []) drops.push({title:`No longer named: ${question.prompt}`,why:"AI answers can change between checks. The cause is not recorded.",whatWeDo:"We will check this question again and review the related page."});
   const items = r.next.items.slice(0,3);
   const priorities = (r.next.groups?.length===3 ? priorityGroupCards(r.next.groups,r.next.month) : undefined) ?? items.map(p=>{
-    const target=p.target?/^https?:/i.test(p.target)?pageName(p.target,{cap:true}):p.target.includes(',')?'your confirmed services':p.target:'';
     const why=p.why?.startsWith('Carried from the saved report priority')?'':p.why?.startsWith('Keep the listing accurate for')?'Keep the listing accurate for your confirmed services. Existing categories stay unchanged until you decide.':p.why??'';
-    return {text:`${p.planStatus==="proposed"?"Proposed: ":""}${p.title}${why?` ${why}`:""} (${p.status??"planned"}; ${p.owner??"Unassigned agency role"}${target?`; ${target}`:""})`,date:p.dueOn?`Original due date: ${p.dueOn}`:p.dueRule?`Proposed timing: ${p.dueRule}`:"Date to be agreed"};
+    return {text:`${p.title}${why?` ${why}`:""}`,date:`In ${r.next.monthLabel}`};
   });
   return {wins:wins.slice(0,3),drops,priorities};
 }
@@ -70,7 +68,7 @@ export function resolvedCards(r: ClientReport): Required<ReportCards> {
     const content=drafts.filter(d=>d.key==='blogs'||d.key==='locationPages');
     if(content.length){
       const names=content.map(d=>d.key==='blogs'?(d.quantity===1?'an SEO blog':'SEO blogs'):(d.quantity===1?'a location page':'location pages'));
-      const text=`Proposed: Prepare ${names.join(' and ')} for your website.`;
+      const text=`Prepare ${names.join(' and ')} for your website.`;
       if(!priorities.some(p=>p.text.includes(text))){
         const site=priorities.findIndex(p=>/\b(?:website|web pages?|blogs?|schema|technical|location pages?)\b/i.test(p.text));
         if(site>=0)priorities=priorities.map((p,i)=>i===site?{...p,text:`${p.text} ${text}`} : p);

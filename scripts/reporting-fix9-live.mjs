@@ -1,0 +1,29 @@
+// Owner-authorized operational pass. Stored-data builds only; no report approvals, sends or paid provider requests.
+import fs from 'node:fs/promises';import path from 'node:path';import crypto from 'node:crypto';import {connect} from './reporting-fix9-connection.mjs';
+const args=new Set(process.argv.slice(2)),root=path.resolve(process.env.FIX9_DIR||'client-data/2026-11-13-fix9'),read=await connect();
+const policy=await read('/api/reports/policy');console.log(JSON.stringify({phase:'live-code',release:policy.release,presentation:policy.presentationVersion}));
+if(policy.release!=='report-send-ready-2026-11-13-fix9')throw Error('Fix 9 is not live yet.');
+if(!args.has('--apply-and-build'))process.exit(0);
+const hash=s=>crypto.createHash('sha256').update(s).digest('hex'),save=async(file,v)=>{await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,JSON.stringify(v,null,2));};
+const before=JSON.parse(await fs.readFile(root+'/predeploy/fleet.json')),targets=before.reports.filter(r=>r.status==='draft');if(targets.length!==36)throw Error('Expected the authorized 36 drafts.');
+const approved=before.reports.filter(r=>r.status==='approved');if(approved.length!==2||!approved.every(r=>['SoFlo Suds','DecoTinting'].includes(r.name)))throw Error('Approved inventory changed; stop.');
+const locks=await Promise.all(approved.map(async r=>{const b=JSON.parse(await fs.readFile(`${root}/predeploy/reports/${r.client}.json`)).report;return {id:r.client,name:r.name,html:hash(b.html),status:b.status,approvedAt:b.approvedAt};}));
+let applied;for(let n=0;n<3;n++){const preview=await read('/api/reports/send-ready-policy',{dryRun:true});await save(root+'/live/migration-preview.json',preview);try{applied=await read('/api/reports/send-ready-policy',{dryRun:false,reviewToken:preview.reviewToken});break;}catch(e){if(n===2||!/409/.test(e.message))throw e;}}
+await save(root+'/live/migration-applied.json',applied);console.log(JSON.stringify({phase:'defaults-and-campaigns-applied',...applied}));
+const results=[],queue=[...targets];await fs.mkdir(root+'/live/html',{recursive:true});
+await Promise.all(Array.from({length:2},async()=>{while(queue.length){const row=queue.shift(),file=`${root}/live/reports/${row.client}.json`;try{
+ let one;try{one=JSON.parse(await fs.readFile(file));if(one.report?.status!=='draft'||one.report?.report?.builtWith?.release!==policy.release)one=null;}catch{}
+ if(!one){one=await read(`/api/reports/build?client=${encodeURIComponent(row.client)}&month=2026-10`,{});await save(file,one);}
+ const r=one.report,old=JSON.parse(await fs.readFile(`${root}/predeploy/reports/${row.client}.json`)).report;if(r.status!=='draft')throw Error('A report approval state changed unexpectedly.');
+ const copyFields=['content','clientContent','draftContent','wins','drops','priorities','extraWork'];const changed=copyFields.filter(k=>JSON.stringify(r.report.custom?.[k])!==JSON.stringify(old.report.custom?.[k]));
+ const shown=(r.html.match(/class="publication-outlet"/g)||[]).length;
+ const excludedHost=p=>/(^|\.)abnewswire\.com$/.test(new URL(p.url).hostname)||/\bab\s*newswire\b/i.test(p.outlet);
+ const eligible=(r.report.publicationCandidates??r.report.publicationCampaigns??[]).flatMap(c=>c.placements).filter(p=>!excludedHost(p)).length;
+ const entry={client:row.name,id:row.client,status:r.status,builds:r.builds,shown,eligible,readiness:r.report.readiness?.state,exceptions:r.report.readiness?.exceptions,copyPreserved:changed.length===0,changedCopyFields:changed,release:r.report.builtWith?.release};results.push(entry);
+ const stem=row.name.replace(/[^a-z0-9]+/gi,'-')+'-2026-10.html';await fs.writeFile(`${root}/live/html/${stem}`,r.html);await save(root+'/live/results.json',results);console.log(JSON.stringify({phase:'rebuilt-exported',...entry,exceptions:undefined}));
+ }catch(e){results.push({client:row.name,id:row.client,error:e.message});await save(root+'/live/results.json',results);console.log(JSON.stringify({phase:'failed',client:row.name,error:e.message}));}}}));
+const lockResults=[];for(const l of locks){const now=(await read(`/api/reports/one?client=${encodeURIComponent(l.id)}&month=2026-10`)).report;lockResults.push({...l,unchanged:now.status===l.status&&now.approvedAt===l.approvedAt&&hash(now.html)===l.html});}
+await save(root+'/live/approved-lock-verification.json',lockResults);const sources=await read('/__vault/tables?names=project,prRelease,syndication,workItem');await save(root+'/live/sources-after.json',sources);
+const original=JSON.parse(await fs.readFile(root+'/predeploy/sources.json')).tables.workItem;
+const moved=original.filter(w=>w.kind==='pr'&&w.status==='done'&&w.reportMonth==='2026-10');const workPreserved=moved.map(w=>{const after=sources.tables.workItem.find(a=>a.id===w.id);return {id:w.id,projectId:w.projectId,preserved:!!after&&after.status===w.status&&after.reportMonth===w.reportMonth&&after.doneOn===w.doneOn&&after.doneMonth===w.doneMonth&&after.prReleaseId===w.prReleaseId};});await save(root+'/live/october-press-work-preserved.json',workPreserved);
+const summary={reports:results.length,failed:results.filter(r=>r.error).length,copyConflicts:results.filter(r=>r.changedCopyFields?.length).length,outletMismatches:results.filter(r=>r.shown!==r.eligible).length,approvedUnchanged:lockResults.every(r=>r.unchanged),movedPressWorkPreserved:workPreserved.every(r=>r.preserved),novemberCampaignsCorrect:sources.tables.prRelease.filter(r=>r.month==='2026-11'&&r.status!=='superseded').every(r=>r.campaignMonth==='2026-10'&&(!r.publicationEvidence||r.publicationEvidence.campaignMonth==='2026-10')),approvals:0,sends:0};await save(root+'/live/summary.json',summary);console.log(JSON.stringify({phase:'verification',...summary}));if(summary.failed||summary.copyConflicts||summary.outletMismatches||!summary.approvedUnchanged||!summary.movedPressWorkPreserved||!summary.novemberCampaignsCorrect)process.exitCode=1;

@@ -1,4 +1,6 @@
 import type {ClientReport,QueryRow} from './monthly.ts';
+import {pageName} from './brand/plain.ts';
+import {leadDropAction} from './clientAnalyticsWords.ts';
 import type {KeywordRank} from './rankings.ts';
 import type {Measurement} from './measurement.ts';
 import type {DropCard,WinCard} from './custom.ts';
@@ -94,17 +96,44 @@ export function groupedHonest(r:ClientReport,drops:readonly DropCard[]):DropCard
  if(!drops.length)return null;
  const labels=new Set(drops.map(d=>/clicks from google/i.test(d.title)?'Google clicks':/times shown/i.test(d.title)?'times shown on Google':/leads/i.test(d.title)?'leads from Google':/visits from google/i.test(d.title)?'Google visits':/named|AI|ChatGPT|Gemini|Copilot/i.test(d.title)?'AI mentions':null).filter(v=>v!==null));
  const names=[...labels],month=r.monthLabel.replace(/\s+\d{4}$/,''),next=r.next.monthLabel.replace(/\s+\d{4}$/,'');
- const title=names.length&&names.length<=2?`${names.join(' and ')} dipped in ${month}.`:`Some results dipped in ${month}.`;
+ const rawTitle=names.length&&names.length<=2?`${names.join(' and ')} dipped in ${month}.`:`Some results dipped in ${month}.`;
+ const title=rawTitle[0].toUpperCase()+rawTitle.slice(1);
  const reason=drops.map(d=>d.why).find(s=>s&&!placeholder.test(s)&&!/^(?:These|The saved) (?:results|figures)/i.test(s));
  const action=drops.map(d=>d.whatWeDo).find(s=>s&&new RegExp(`\\b${next}\\b`,'i').test(s));
- return {title,why:reason??'We do not know the reason yet.',whatWeDo:action??`We are checking it in ${next}.`};
+ const search = searchDecline(r);
+ const leads = leadDropAction(r.analytics);
+ return {title,why:[reason && !/do not know the reason|reason needs checking/i.test(reason) ? reason : search.why,leads?.title].filter(Boolean).join(' '),whatWeDo:[leads?.whatWeDo,action ?? search.action].filter(Boolean).join(' ')};
 }
-export const OWNER_PR_OCTOBER={source:'Kalraj, report polish, 2026-11-10',month:'2026-10',published:['407 Sunset Customs','Orlando Car Care','Harco Detailing','Miracle Auto Spa','Superior Sounds','SoFlo Suds'],sent:['Mr. Dentless','DecoTinting','Buffalo Car Care'],dates:{'407 Sunset Customs':'2026-11-05','SoFlo Suds':'2026-11-09'}} as const;
-export function ownerPressStatus(r:ClientReport):{state:'published'|'sent'|'planned';line:string;source?:string}|null {
- if(r.month!=='2026-10'||/\(sample\)/i.test(r.client.name))return null;
- const published=OWNER_PR_OCTOBER.published.some(n=>key(n)===key(r.client.name));
- if(OWNER_PR_OCTOBER.sent.some(n=>key(n)===key(r.client.name)))return {state:'sent',line:'Your press release was sent out on November 9, 2026. Indexing will be checked after publication.',source:OWNER_PR_OCTOBER.source};
- return {state:published?'published':'planned',line:published?'Your press release is published. It is indexed in Google, Google News, Bing and Yahoo.':'Your October press release is being finalized and goes out in November.',source:OWNER_PR_OCTOBER.source};
+/** Publication evidence wins over the copy approval state. No client-name or month exceptions. */
+export function ownerPressStatus(r:ClientReport):{state:'published'|'sent'|'planned';line:string}|null {
+ const live=(r.publicationCampaigns??[]).some(c=>c.campaignMonth===r.month && c.placements.length>0);
+ if(live)return {state:'published',line:'Your press release is published. It is indexed in Google, Google News, Bing and Yahoo.'};
+ if(r.pr?.releases.some(p=>p.status==='sent'||p.status==='published'))return {state:'sent',line:'Your press release has been sent for publication.'};
+ return null;
+}
+/** Explain where the measured change happened, without claiming an unobserved external cause. */
+export function searchDecline(r:ClientReport):{why:string;action:string} {
+ const s=r.search, parts:string[]=[];
+ const pageKey=(url:string)=>url.replace(/^https?:\/\/(?:www\.)?/,'').replace(/\/$/,'');
+ const nowPages=new Map((s?.pageRows??[]).map(p=>[pageKey(p.page),p.clicks]));
+ const changes=s?.previousPageRows?.map(p=>({page:p.page,lost:p.clicks-(nowPages.get(pageKey(p.page))??0)}))??s?.watch.pages??[];
+ const loss=changes.filter(p=>p.lost>0).sort((a,b)=>b.lost-a.lost)[0];
+ if(s?.previous && s.totals.clicks<s.previous.clicks && loss){
+  const drop=s.previous.clicks-s.totals.clicks, name=pageName(loss.page,{your:true});
+  parts.push(`${loss.lost>=drop/2?'Most of the drop was on':'The largest page drop was on'} ${name}.`);
+ }
+ if(s?.previous && s.previousQueryRows?.length && s.queryRows?.length){
+  const known=(q:QueryRow)=>q.branded || q.brandClass==='brand' || q.brandClass==='non-brand';
+  const brand=(q:QueryRow)=>q.branded || q.brandClass==='brand';
+  const sum=(rows:QueryRow[],b:boolean)=>rows.filter(q=>known(q)&&!!brand(q)===b).reduce((n,q)=>n+q.clicks,0);
+  for(const b of [true,false]){const before=sum(s.previousQueryRows,b), now=sum(s.queryRows,b);if(!before&&!now)continue;
+   const label=b?"Searches for your shop's name":"Searches for your services";
+   parts.push(Math.abs(now-before)<=Math.max(1,before*.1)?`${label} held steady.`:`${label} brought ${number(now)} clicks, compared with ${number(before)} before.`);
+  }
+ }
+ if(!parts.length && s?.previous)parts.push(`Google showed your site ${number(s.totals.impressions)} times, compared with ${number(s.previous.impressions)} before. We will compare the pages and searches behind this change.`);
+ if(!parts.length)parts.push('The available comparison does not include page and search detail. We will check the affected pages against the next complete Google search comparison.');
+ return {why:parts.join(' '),action:loss?`Review ${pageName(loss.page,{your:true})}, its Google search appearance and the searches that lost clicks.`:'Review the affected searches and pages against the next complete Google comparison.'};
 }
 export function methodFreeText(s:string,services:readonly string[]=[]):string {
  const escaped=services.filter(Boolean).sort((a,b)=>b.length-a.length).map(s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));

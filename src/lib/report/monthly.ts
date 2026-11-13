@@ -278,7 +278,7 @@ export interface ClientReport {
     partial: boolean;
     timeZone?: string; comparisonBasis?: string; previousPeriod?: {start:string;end:string}; dailyChange?: Change | null;
     queryCoverage?: {clicks:number;propertyClicks:number;unavailableClicks:number|null;unclassifiedClicks:number;nonBrandClicks:number;note:string};
-    queryRows?: QueryRow[]; previousQueryRows?:QueryRow[]; pageRows?: PageRow[];
+    queryRows?: QueryRow[]; previousQueryRows?:QueryRow[]; pageRows?: PageRow[]; previousPageRows?: PageRow[];
     totals: Totals;
     vsPrevious: Change | null;
     previous: Totals | null;
@@ -429,7 +429,7 @@ export function buildReport(i: ReportInput): ClientReport {
       totals: g.totals,
       vsPrevious: changeOf(g.totals, g.prevTotals),
       comparisonBasis:"monthly totals", timeZone:"America/Los_Angeles", previousPeriod:g.prevPeriod, dailyChange:changeOf(g.totals, perDay(g.prevTotals, g.prevPeriod, g.period)),
-      queryRows:[...g.queriesNow], previousQueryRows:[...g.queriesPrev], pageRows:[...g.pagesNow],
+      queryRows:[...g.queriesNow], previousQueryRows:[...g.queriesPrev], pageRows:[...g.pagesNow], previousPageRows:[...g.pagesPrev],
       queryCoverage:(()=>{const clicks=g.queriesNow.reduce((n,q)=>n+q.clicks,0);return {clicks,propertyClicks:g.totals.clicks,unavailableClicks:clicks<=g.totals.clicks?g.totals.clicks-clicks:null,unclassifiedClicks:g.queriesNow.filter(q=>q.brandClass==="unclassified").reduce((n,q)=>n+q.clicks,0),nonBrandClicks:g.queriesNow.filter(q=>q.brandClass==="non-brand"||q.brandClass==="excluded-competitor").reduce((n,q)=>n+q.clicks,0),note:"Query rows can omit private searches and use a different aggregation. The remainder is unavailable query coverage, not proven non-brand."};})(),
       previous: g.prevTotals,
       vsLastYear: changeOf(g.totals, g.yoyTotals),
@@ -455,7 +455,7 @@ export function buildReport(i: ReportInput): ClientReport {
   // --- work done in the month ---
   const unsupported = work.filter(w=>w.status==='done' && reportMonthOf(w)===i.month && w.doneBy==='evidence' && (!w.proof?.at || !w.proof.source || ['gbp-change','gbp-replies','recorded-external'].includes(w.proof.source) && w.proof.ownership!=='agency'));
   if(unsupported.length)notes.push(`Completed-work evidence needs review: ${unsupported.length} saved records lack dated agency evidence and are excluded from completed totals.`);
-  const done = work.filter((w) => w.status === "done" && (reportMonthOf(w) === i.month) && (!!w.doneOn || (w.doneBy === "owner" && !!w.doneMonth && i.month <= i.today.slice(0,7) && (!i.startedOn || i.startedOn.slice(0,7) <= i.month))) && !unsupported.some(x=>x.id===w.id));
+  const done = work.filter((w) => w.status === "done" && (reportMonthOf(w) === i.month) && (!!w.doneOn || (w.doneBy === "owner" && !!w.doneMonth && i.month <= i.today.slice(0,7) && (!i.startedOn || i.startedOn.slice(0,7) <= i.month || w.reportMonth===i.month || w.doneBy==="owner"))) && !unsupported.some(x=>x.id===w.id));
   const areaOf = (w: ReportWork) => (w.area as WorkArea | undefined) ?? "onpage";
   const byArea = AREA_ORDER.map((area) => ({
     area,
@@ -569,6 +569,7 @@ export function buildReport(i: ReportInput): ClientReport {
   // --- the local sections (map grid, Business Profile, pictures) ---
   let local: LocalSections | undefined;
   if (i.local) {
+    notes.push(...(i.local.notes??[]).filter(n=>n.startsWith("Map identity needs review:")));
     const l = buildLocalSections(i.local, i.month);
     if (l.grid || l.gbp || l.shots.length) {
       local = l;

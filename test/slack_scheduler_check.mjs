@@ -33,8 +33,17 @@ const scans=(source,size,share,id)=>({grids:{scans:[{keyword:'tint',source,size,
 assert.equal(alertsFrom(scans('ranklens',7,90,1),scans('brightlocal',7,20,2),client).length,0,'different sources are not compared');
 assert.equal(alertsFrom(scans('ranklens',7,90,1),scans('ranklens',9,20,2),client).length,0,'different grids are not compared');
 assert.equal(alertsFrom(scans('ranklens',7,90,1),scans('ranklens',7,20,2),client)[0].kind,'alertDrops');
-const other=alertsFrom(null,{changes:{days:[{events:[{id:'g1',kind:'gbp_name',summary:'GBP name changed'}]}]},health:{ok:false,headline:'Checks failed',items:[{id:'bad'}]}},client);
+const other=alertsFrom(null,{changes:{days:[{events:[{id:'g1',kind:'gbp_name',at:5000,summary:'GBP name changed.',detail:{you:true}}]}]},health:{ok:false,headline:'Checks failed',items:[{id:'bad'}]}},client);
 assert.deepEqual(other.map(x=>x.kind),['alertGbp','alertTracking']);
+assert.ok(!/\.\./.test(other[0].text),'no doubled period');
+// 2026-11-13 flood: competitors' photos / reviews / posts and changes from before alerts started are never alerts.
+const ev=(o)=>({changes:{days:[{events:[{id:'x'+Math.random(),at:5000,summary:'s',...o}]}]}});
+assert.equal(alertsFrom(null,ev({kind:'gbp_photos',detail:{you:false},who:'Excel Window Tinting'}),client).length,0,'a competitor adding photos');
+assert.equal(alertsFrom(null,ev({kind:'gbp_reviews',detail:{you:false},who:'Bliss Auto'}),client).length,0,'a competitor getting reviews');
+assert.equal(alertsFrom(null,ev({kind:'gbp_category',detail:{you:false},who:'VS Detailing'}),client).length,0,'a competitor changing categories');
+assert.equal(alertsFrom(null,ev({kind:'gbp_photos',detail:{you:true}}),client).length,0,'our own new photos are not an alert');
+assert.equal(alertsFrom(null,ev({kind:'gbp_category',detail:{you:true}}),client).length,1,'our own category change is');
+assert.equal(alertsFrom(null,ev({kind:'gbp_hours',detail:{you:true},at:1000}),client,{gbpSince:2000}).length,0,'a change from before alerts started is not posted');
 assert.equal(alertsFrom({rankings:{rows:[{keyword:'other',position:9}]}},{rankings:{rows:[{keyword:'other',position:1}]},moneyKeywords:['tint']},client).length,0,'non-money terms do not alert');
 store.close();fs.rmSync(dir,{recursive:true,force:true});
 console.log('slack_scheduler_check: all passed (Karachi, Pacific, DST, Monday, restart, alert sources, spend and switches)');

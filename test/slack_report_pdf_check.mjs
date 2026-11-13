@@ -161,14 +161,12 @@ const flow = () => slackCalls.map((c) => c.method).filter((m) => m.startsWith("f
 {
   reset();
   openaiScript = [callTool("report_pdf", { project: "nvs" }), say("Sent.")];
-  assert.equal(bot.status().sendDraftPdfs, true, "the setting is on by default");
+  assert.equal(bot.status().sendDraftPdfs, false);
   await ask("can I get the nvs report file?");
-  const done = slackCalls.find((c) => c.method === "files.completeUploadExternal").params;
-  assert.equal(slackCalls.find((c) => c.method === "files.getUploadURLExternal").params.filename, "DRAFT-NVS-Customs-October-2026-SEO-Report.pdf");
-  assert.equal(JSON.parse(done.files)[0].title, "DRAFT-NVS-Customs-October-2026-SEO-Report.pdf");
-  assert.match(done.initial_comment, /NVS Customs, October 2026 report \(DRAFT\)/);
-  assert.match(done.initial_comment, /This is a DRAFT, not approved by Kalraj yet\. Don't send it to the client\./);
-  ok("draft, setting on: sent as DRAFT-….pdf, and the comment says it is not approved and not for the client");
+  assert.equal(slackCalls.filter(c=>c.method.startsWith('files.')).length,0);
+  assert.equal(pdfCalls.length,0);
+  assert.match(posts().join(' '),/Readiness: owner approval is still required/);
+  ok('unapproved report is neither rendered nor uploaded, regardless of legacy setting');
 }
 {
   reset();
@@ -199,7 +197,7 @@ const flow = () => slackCalls.map((c) => c.method).filter((m) => m.startsWith("f
   assert.equal(bad.code, 400, "only true or false is accepted");
   const on = {};
   await api(Object.assign({ [Symbol.asyncIterator]: async function* () { yield Buffer.from('{"sendDraftPdfs":true}'); } }, { method: "PUT", headers: {} }), on, new URL("https://x/api/slack/settings"));
-  assert.equal(on.body.sendDraftPdfs, true);
+  assert.equal(on.code, 400);
 }
 
 // ---- busy, Chrome failed, missing scope, upload failed --------------------------------------------------------------------------

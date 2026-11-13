@@ -140,7 +140,11 @@ export function dedupeKey(url: string): string {
   try {
     const u = new URL(url);
     const host = u.hostname.toLowerCase().replace(/^www\./, "");
-    const path = u.pathname.replace(/\/+$/, "") || "";
+    // Decode safe path characters only; encoded separators still identify different pages.
+    const path = u.pathname.replace(/%[0-9a-f]{2}/gi, token => {
+      const char = String.fromCharCode(parseInt(token.slice(1), 16));
+      return /[A-Za-z0-9._~+ -]/.test(char) ? char : token.toUpperCase();
+    }).replace(/\/+$/, "") || "";
     return `${host}${path}${u.search}`;
   } catch {
     return url.toLowerCase();

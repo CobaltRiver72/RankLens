@@ -59,7 +59,8 @@ export function createSlackApi({ store, bot, sendJson, log = console }) {
         if ('alertsChannel' in b) store.setSetting('alertsChannel',b.alertsChannel);
         if ("sendDraftPdfs" in b) {
           if (typeof b.sendDraftPdfs !== "boolean") return sendJson(res, 400, { ok: false, code: "sendDraftPdfs", message: "sendDraftPdfs must be true or false." }), true;
-          store.setSetting("sendDraftPdfs", b.sendDraftPdfs ? null : "0"); // on is the default: nothing stored
+          if(b.sendDraftPdfs)return sendJson(res,400,{ok:false,code:"approval-required",message:"Only approved report PDFs can be shared."}),true;
+          store.setSetting("sendDraftPdfs", "0");
         }
         if ("model" in b) {
           const m = String(b.model ?? "").trim();

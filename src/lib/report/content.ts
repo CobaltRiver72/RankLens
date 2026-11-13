@@ -262,19 +262,20 @@ export function clientCopyItems(items:CopyItem[]):CopyItem[] {
 }
 
 /** Final client presentation: retain source text and dates in the report model. */
-export function clientPresentationHtml(html:string,startedOn?:string,month?:string,searchPeriod?:{start:string;end:string},leadAction?:string,hasVisibility=false,hasAi=false,connectedLeadDetail?:string,page1?:{value:string;detail:string}):string {
+export function clientPresentationHtml(html:string,startedOn?:string,month?:string,searchPeriod?:{start:string;end:string},leadAction?:string,hasVisibility=false,hasAi=false,connectedLeadDetail?:string,page1?:{value:string;detail:string},publishedPress=false):string {
   const root=parse(html), skip=new Set(['head','style','script','svg']);
   const nodes=(n:Node):Node[]=>n.raw!==undefined?(/^</.test(n.raw)?[]:[n]):n.children.flatMap(nodes);
   const erase=(n:Node)=>{n.open='';n.close='';n.children=[];};
   const internal=/\b(?:filed .*?(?:saved|search|keyword).*?roster|updated saved tracking settings|added .*?(?:selected )?searches to (?:the )?tracking roster|stored completed monitoring results from .*?tracking sources)\b/i;
   const startInMonth=!!startedOn&&/^\d{4}-\d{2}-\d{2}$/.test(startedOn)&&startedOn.slice(0,7)===month;
   const preWorkCorrection=!startInMonth||searchPeriod&&searchPeriod.end<startedOn! ? null : !searchPeriod ? 'the timing of individual results varies' : searchPeriod.start>=startedOn! ? 'the monthly Google search totals were measured after our work began' : 'the monthly Google search totals include time before and after our work began';
-  function structural(n:Node,inWork=false,inSearch=false,inStep=false,inHonest=false) {
+  function structural(n:Node,inWork=false,inSearch=false,inStep=false,inHonest=false,inPress=false) {
     if(skip.has(n.tag))return;
     const id=attr(n,'id')??'',cls=(attr(n,'class')??'').split(/\s+/);
     inWork ||= id==='onpageWork'||attr(n,'data-report-scope')==='onpageWork';
     inSearch ||= id==='search'||attr(n,'data-report-scope')==='search';
     inStep ||= cls.includes('step');
+    inPress ||= id==='pr';
     inHonest ||= id==='honest'||attr(n,'data-report-scope')==='honest';
     if(inHonest && preWorkCorrection && ['p','span'].includes(n.tag)) {const parts=nodes(n),raw=parts.map(x=>x.raw).join('');for(const match of [...raw.matchAll(/\bthese results (?:come|are|were) before our work(?: began| started)?\b/gi)].reverse()){const start=match.index!,end=start+match[0].length;let pos=0,inserted=false;for(const p of parts){const value=p.raw!,a=Math.max(0,start-pos),b=Math.min(value.length,end-pos);if(a<b){p.raw=value.slice(0,a)+(inserted?'':preWorkCorrection)+value.slice(b);inserted=true;}pos+=value.length;}}}
     if(page1 && attr(n,'data-page1-tile')==='true'){for(const [className,value] of [['num',page1.value],['small',page1.detail]]){const part=n.children.find(c=>(attr(c,'class')??'').split(/\s+/).includes(className));if(part)part.children=[{tag:'raw',open:'',close:'',children:[],raw:esc(value)}];}}
@@ -297,9 +298,17 @@ export function clientPresentationHtml(html:string,startedOn?:string,month?:stri
       children.push(c);
     }
     n.children=children;
-    if(inStep && n.tag==='p') {const parts=nodes(n),raw=parts.map(x=>x.raw).join('');for(const match of [...raw.matchAll(/\bTo confirm\s*:/gi)].reverse()){const start=match.index!,end=start+match[0].length;let pos=0,inserted=false;for(const p of parts){const value=p.raw!,a=Math.max(0,start-pos),b=Math.min(value.length,end-pos);if(a<b){p.raw=value.slice(0,a)+(inserted?'':'Confirmation pending:')+value.slice(b);inserted=true;}pos+=value.length;}}}
-    if(inStep && n.raw!==undefined)n.raw=n.raw.replace(/\bTo confirm\s*:/gi,'Confirmation pending:');
-    n.children.forEach(c=>structural(c,inWork,inSearch,inStep,inHonest));
+    if(inPress && n.tag==='p' && /press release is drafted|Publication is planned|planned for November|Planned outlets|Indexing will be checked|scheduled for November/i.test(textOf(n))){n.children=[{tag:'raw',open:'',close:'',children:[],raw:publishedPress?'Your press release is published. It is indexed in Google, Google News, Bing and Yahoo.':'Your press release is being prepared.'}];}
+    if(publishedPress && attr(n,'data-report-key')==='publication-status')n.children=[{tag:'raw',open:'',close:'',children:[],raw:'Your press release is published. It is indexed in Google, Google News, Bing and Yahoo.'}];
+    if(n.raw!==undefined)n.raw=n.raw.replace(/every page on your site/gi,'all your website pages').replace(/Google Analytics is not connected for profile-link attribution\./gi,'Website visits from your Google listing are unavailable for this period.');
+    if(publishedPress && n.raw!==undefined)n.raw=n.raw.replace(/Your [^.!?]*press release is drafted\.[^.!?]*planned for November\.?/gi,'Your press release is published.');
+    if(inStep && n.raw!==undefined)n.raw=n.raw
+      .replace(/\b(?:To confirm|Proposed(?: timing)?|Confirmation pending)\s*:\s*/gi,'')
+      .replace(/\([^)]*(?:planned;|Agency team|unassigned)[^)]*\)/gi,'')
+      .replace(/\bDate to be agreed\.?/gi,'')
+      .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,'')
+      .replace(/(?:^|(?<=\.))\s*Cloud links and business listings\.\s*$/gi,'');
+    n.children.forEach(c=>structural(c,inWork,inSearch,inStep,inHonest,inPress));
   }
   structural(root);
   const months=['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -333,6 +342,10 @@ export function clientPresentationHtml(html:string,startedOn?:string,month?:stri
     n.children.forEach(rewrite);
   }
   rewrite(root);
+  // Saved copy can hide an entire section after layout. Number only the final visible sections.
+  let sectionNumber=0;
+  function renumber(n:Node){if((attr(n,'class')??'').split(/\s+/).includes('ey') && /^\d+\s*·/.test(textOf(n))){const parts=nodes(n);if(parts[0])parts[0].raw=parts[0].raw!.replace(/^\d+(?=\s*·)/,String(++sectionNumber));}n.children.forEach(renumber);}
+  renumber(root);
   const find=(n:Node,id:string):Node|undefined=>attr(n,'id')===id?n:n.children.map(c=>find(c,id)).find(Boolean);
   const honest=find(root,'honest');
   const ai=find(root,'ai'), aiNote='We ask AI tools the same sample questions each month. Answers change from one ask to the next, so this is a sample, not a full count.';

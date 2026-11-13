@@ -1,3 +1,4 @@
+import {campaignMonthOf} from '../pr/campaignMonth.ts';
 // What was done for a client, filled in by EVIDENCE (docs/REPORTS-PLAN.md §1). Every change becomes a Work Log item that is marked done only
 // when RankLens saw it happen, with the day it was seen and what was seen (the proof); nobody has to remember to log it. Each item also
 // carries a plain line for the client's report, checked by the hard-rule guard (no agency name, no disavow).
@@ -13,7 +14,7 @@ import { groupedCompletions, type CompletionEvent } from "./completionEvents.ts"
 import type { LinkPlanItem, PrRelease } from "../db.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
 import { isoDay } from "../placement/results.ts";
-import { checkerStateOfRow } from "../pr/syndicationRows.ts";
+import { checkerStateOfRow, publicationStateOfRow, publicationObservationDay } from "../pr/syndicationRows.ts";
 import { pressClientLine } from "../pr/pressLine.ts";
 import { buildWorkItem, type Clock } from "../work/model.ts";
 import type { ProofSource, WorkItem, WorkProof } from "../work/types.ts";
@@ -145,7 +146,7 @@ export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
   /** Mark an item done by evidence (never one already done: the owner's tick or an earlier proof stands). */
   const done = (cur: WorkItem, proof: WorkProof, clientLine: string, extra: Partial<WorkItem> = {}) => {
     if (cur.status === "done") return;
-    puts.set(cur.id, { ...cur, ...extra, status: "done", doneOn: proof.at, doneBy: "evidence", proof, clientLine: cur.clientLine || clientLine, updatedAt: i.clock.now, updatedBy: "evidence" });
+    puts.set(cur.id, { ...cur, ...extra, status: "done", doneOn: proof.at, doneBy: "evidence", proof, clientLine: cur.kind === "pr" ? clientLine : cur.clientLine || clientLine, updatedAt: i.clock.now, updatedBy: "evidence" });
   };
   const create = (id: string, key: string, kind: string, title: string, subject: { kind: WorkItem["subjectKind"]; value?: string }, proof: WorkProof, clientLine: string, extra: Partial<WorkItem> = {}) => {
     const row = buildWorkItem({ projectId: i.projectId, kind, title, subjectKind: subject.kind, subjectValue: subject.value, status: "done", doneOn: proof.at, plannedFor: proof.at.slice(0, 7), dedupeKey: key, createdBy: "evidence" }, id, i.clock);
@@ -190,10 +191,12 @@ export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
   const liveByRelease = new Map<string, { n: number; first: number }>();
   for (const s of i.syndication) {
     if (!s.prReleaseId) continue;
-    if (checkerStateOfRow(s) !== "live" || !s.linkPresent || s.lostAt) continue;
+    const state=publicationStateOfRow(s,i.clock.today);
+    if (s.projectId!==i.projectId || state.state!=="live" || ['gone','suspect-soft-404','live-unverified','link-missing'].includes(state.checkerState) || state.liveReason==='no-clickable-link') continue;
     const e = liveByRelease.get(s.prReleaseId) ?? { n: 0, first: Infinity };
     e.n++;
-    const seenAt=s.firstSeenAt ?? s.lastCheckedAt;
+    const observed=publicationObservationDay(s,i.clock.today);
+    const seenAt=state.checkerState==="live" ? s.firstSeenAt??s.lastCheckedAt : observed?Date.parse(observed+"T12:00:00Z"):undefined;
     if(!seenAt || seenAt>i.clock.now)continue;
     e.first = Math.min(e.first, seenAt);
     liveByRelease.set(s.prReleaseId, e);
@@ -202,18 +205,24 @@ export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
   // instead of a second item being made; an item is created only when there is none. The item is linked to the release, starts in the campaign month,
   // finishes on the live day and is shown in the campaign month's report.
   const linkedPr = new Set(mine.map((w) => w.prReleaseId).filter(Boolean) as string[]);
-  for (const r of i.prReleases.filter((x) => x.projectId === i.projectId && x.status !== "superseded" && x.status !== "draft")) {
+  for (const r of i.prReleases.filter((x) => x.projectId === i.projectId && x.status !== "superseded")) {
     const live = liveByRelease.get(r.id);
     if (!live) continue;
     const key = `ev:pr:${r.id}`;
-    const campaignMonth = r.publicationEvidence?.campaignMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(r.publicationEvidence.campaignMonth) ? r.publicationEvidence.campaignMonth : r.month;
+    const campaignMonth = campaignMonthOf(r,mine);
     const proof: WorkProof = { source: "press", at: isoDay(live.first), note: `${live.n} cop${live.n === 1 ? "y" : "ies"} seen live` };
     const placements = i.syndication
-      .filter((s) => s.prReleaseId === r.id && checkerStateOfRow(s) === "live" && s.linkPresent && !s.lostAt)
+      .filter((s) => s.prReleaseId === r.id && publicationStateOfRow(s,i.clock.today).state === "live" && !["gone","suspect-soft-404","live-unverified","link-missing"].includes(publicationStateOfRow(s,i.clock.today).checkerState) && publicationStateOfRow(s,i.clock.today).liveReason!=="no-clickable-link")
       .map((s) => ({ url: s.url, outlet: (s as { outletName?: string }).outletName || "" }));
     const line = pressClientLine(r, placements);
     const dates = { prReleaseId: r.id, startedMonth: campaignMonth, reportMonth: campaignMonth };
     const have = byKey.get(key) ?? mine.find((w) => w.prReleaseId === r.id);
+    const campaignPlan=mine.filter(w=>w.kind==='pr' && ['planned','doing'].includes(current(w.id)?.status??'') && !w.prReleaseId && !linkedPr.has(w.id) && w.plannedFor===campaignMonth).sort((a,b)=>Number(b.stepKey==='a5954ad8')-Number(a.stepKey==='a5954ad8')||a.createdAt-b.createdAt)[0];
+    if(campaignPlan){
+      done(campaignPlan,proof,line,dates); linkedPr.add(campaignPlan.id);
+      if(have && have.id!==campaignPlan.id && have.doneBy==='evidence')puts.set(have.id,{...have,status:'dropped',reportEligible:false,notes:`${have.notes??''} Superseded by campaign work item ${campaignPlan.id}.`,updatedAt:i.clock.now,updatedBy:'evidence'});
+      continue;
+    }
     if (have) {
       if (have.status !== "done") done(have, proof, line, dates);
       else {
@@ -222,7 +231,10 @@ export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
         const explicit = r.publicationEvidence?.campaignMonth && r.publicationEvidence.campaignMonth !== (have.doneOn ?? have.doneMonth ?? "").slice(0, 7) ? r.publicationEvidence.campaignMonth : undefined;
         const fill: Partial<WorkItem> = {};
         if (!have.prReleaseId) fill.prReleaseId = r.id;
-        if (explicit && !have.reportMonth && !have.startedMonth && !have.startedOn) Object.assign(fill, { startedMonth: explicit, reportMonth: explicit });
+        if (explicit && have.doneBy==='evidence') Object.assign(fill, { startedMonth: explicit, reportMonth: explicit });
+        else if(explicit && !have.reportMonth && !have.startedMonth && !have.startedOn)Object.assign(fill,{startedMonth:explicit,reportMonth:explicit});
+        if(have.doneBy==='evidence' && have.clientLine!==line)fill.clientLine=line;
+        for(const k of Object.keys(fill) as (keyof WorkItem)[])if(fill[k]===have[k])delete fill[k];
         if (Object.keys(fill).length) puts.set(have.id, { ...have, ...fill, updatedAt: i.clock.now, updatedBy: "evidence" });
       }
       continue;
