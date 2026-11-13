@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS client_report (
   share_token TEXT,
   PRIMARY KEY (client, month)
 );
+CREATE INDEX IF NOT EXISTS client_report_approved_since ON client_report (approved_at, client, month) WHERE status = 'approved';
 CREATE UNIQUE INDEX IF NOT EXISTS client_report_share ON client_report (share_token) WHERE share_token IS NOT NULL;
 
 -- Each approval replaced by an explicit owner reopen is kept forever, in insertion order.
@@ -338,6 +339,8 @@ function create(db) {
     },
     /** Every stored report of a month (no body). */
     list: (month) => prep("SELECT * FROM client_report WHERE month = ? ORDER BY client").all(String(month)).map((r) => row(r)),
+    // Covering index: the minute Slack pass never loads report JSON or HTML.
+    approvedSince: (since) => prep("SELECT client, month, approved_at AS approvedAt, 'approved' AS status FROM client_report WHERE status = 'approved' AND approved_at >= ? ORDER BY approved_at, client, month").all(Number(since)),
     months: () => prep("SELECT DISTINCT month FROM client_report ORDER BY month DESC").all().map((r) => r.month),
 
     /** Save a freshly built draft (new, or replacing a draft). An approved report is never replaced. */

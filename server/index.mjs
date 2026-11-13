@@ -1446,9 +1446,14 @@ async function startSlack() {
   const cycle = createSlackCycle({store:slackStore,readReport,
     listReports:async month=>{
       if (!reportsApi || !reportStore) throw new Error("Reports are starting up");
-      if(month)return reportsApi.list(month);
+      return reportsApi.list(month);
+    },
+    listApprovedReports:async since=>{
+      if (!reportStore) throw new Error("Reports are starting up");
+      const rows=reportStore.approvedSince(since).filter(r=>!slackStore.hasDelivery(`approved-handoff:${r.client}:${r.month}:${r.approvedAt}`));
+      if (!rows.length) return [];
       const names=new Map((await listClients()).map(c=>[c.id,c.name]));
-      return reportStore.months().flatMap(m=>reportStore.list(m).map(r=>({...r,name:names.get(r.client)}))).filter(r=>names.has(r.client));
+      return rows.filter(r=>names.has(r.client)).map(r=>({...r,name:names.get(r.client)}));
     },
     buildReport:(clientId,month)=>reportsApi.build({clientId,month}),
     reportPdf:(client,month)=>reportsApi.pdfFor({client,month}),

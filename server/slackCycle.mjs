@@ -3,7 +3,7 @@ import {monthContext,monthName} from './slackTools.mjs';
 // No model can approve. A signed Slack action names an issued, version-bound button.
 // The monthly pass starts on the 4th (Pacific), like the reports' own auto-build: before then Search Console's last days aren't settled, and an
 // early draft could be approved with incomplete numbers.
-export function createSlackCycle({store,listReports,readReport,buildReport,reportPdf,approveReport,now=Date.now}) {
+export function createSlackCycle({store,listReports,listApprovedReports,readReport,buildReport,reportPdf,approveReport,now=Date.now}) {
   let running;
   if(store.setting("approvedHandoffSince")===null)store.setSetting("approvedHandoffSince",now());
   async function tick(transport) {
@@ -53,7 +53,7 @@ export function createSlackCycle({store,listReports,readReport,buildReport,repor
       if(!failed)store.setSetting(activeKey,'0');
     }
     if(ali){
-      for(const r of await listReports()){
+      for(const r of await listApprovedReports(Number(since))){
         if(r.status!=='approved' || !Number.isFinite(r.approvedAt) || r.approvedAt<Number(since))continue;
         const key=`approved-handoff:${r.client}:${r.month}:${r.approvedAt}`;
         if(store.hasDelivery(key))continue;
