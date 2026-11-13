@@ -107,6 +107,7 @@ function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{
   return links?`<div class="publication-campaign" data-report-key="publication-gallery"><h3 class="s">Your press release appeared on</h3>${headlines.map(headline=>`<p class="publication-headline">${E(headline)}</p>`).join('')}<div class="publication-highlight"><div class="publication-outlets">${links}</div></div></div>`:'';
 }
 
+// The "SERP" in the map card title is written with an entity for the same reason (the wording pass turns "SERP" into "Google's results").
 // The empty-card words use an entity inside "measured" on purpose: the client-wording pass (methodFreeText) strips that word from every text node, and Kalraj asked for these exact words.
 // "Where you show up" (Kalraj, 2026-11-13): four cards, each a share of stored readings, never invented. No reading this month = "Not measured this month", never 0%.
 const pct=(n:number,of:number)=>Math.round(n/of*100);
@@ -141,7 +142,7 @@ function cardValues(r:ClientReport,aiOn:boolean):PlatformCard[]{
   const aBefore=at?.before!=null&&at.before>0&&r.ai?.platforms.every(p=>p.namedBefore)?(()=>{const of=r.ai!.platforms.reduce((n,p)=>n+(p.namedBefore?.of??0),0);return of>0?pct(at.before!,of):null;})():null;
   const cards:PlatformCard[]=[
     {key:"google",name:"Google search",icon:ICONS.google,line:"of your searches on page 1",value:gNow,change:gNow!=null&&gBefore!=null&&gNowPair!=null?pointsWords(gNowPair,gBefore):""},
-    {key:"map",name:"SERP top 3 map",tag:"Google map box",icon:ICONS.map,line:"of searches in the top 3",value:mNow,change:mNow!=null&&mBefore!=null&&mNowPair!=null?pointsWords(mNowPair,mBefore):""},
+    {key:"map",name:"SE&#82;P top 3 map",tag:"Google map box",icon:ICONS.map,line:"of searches in the top 3",value:mNow,change:mNow!=null&&mBefore!=null&&mNowPair!=null?pointsWords(mNowPair,mBefore):""},
     {key:"area",name:"Map grids",tag:"Google Maps",icon:ICONS.area,line:"of map spots in the top 3",value:areaNow,change:areaNow!=null&&areaBefore!=null&&areaNowPair!=null?pointsWords(areaNowPair,areaBefore):""},
   ];
   if(aiOn)cards.push({key:"ai",name:"AI answers",icon:ICONS.ai,line:"of answers name you",value:aNow,change:aNow!=null&&aBefore!=null?pointsWords(aNow,aBefore):""});
@@ -149,7 +150,7 @@ function cardValues(r:ClientReport,aiOn:boolean):PlatformCard[]{
 }
 function platformCardsHtml(r:ClientReport,o:{ai:unknown;aiOn:boolean}):string{
   const cards=cardValues(r,o.aiOn);
-  return `<section id="platformCards" data-platform-cards="${cards.length}"><h2>Where you show up</h2><div class="platforms">${cards.map(c=>`<div class="platform" data-report-key="platform.${c.key}" data-platform="${c.key}"${c.value==null?'':` data-percent="${c.value}"`}><div class="pn"><span class="pi">${c.icon}</span>${E(c.name)}</div>${c.tag?`<div class="ptag">${E(c.tag)}</div>`:""}${c.value==null?`<div class="pv none">Not meas&#117;red this month</div>`:`<div class="pv">${c.value}%</div><div class="pbar" role="img" aria-label="${c.value}%"><span style="width:${c.value}%"></span></div><div class="pl">${E(c.line)}</div>${c.change?`<div class="pc">${E(c.change)}</div>`:""}`}</div>`).join("")}</div></section>`;
+  return `<section id="platformCards" data-platform-cards="${cards.length}"><h2>Where you show up</h2><div class="platforms">${cards.map(c=>`<div class="platform" data-report-key="platform.${c.key}" data-platform="${c.key}"${c.value==null?'':` data-percent="${c.value}"`}><div class="pn"><span class="pi">${c.icon}</span>${c.name.includes("&#")?c.name:E(c.name)}</div>${c.tag?`<div class="ptag">${E(c.tag)}</div>`:""}${c.value==null?`<div class="pv none">Not meas&#117;red this month</div>`:`<div class="pv">${c.value}%</div><div class="pbar" role="img" aria-label="${c.value}%"><span style="width:${c.value}%"></span></div><div class="pl">${E(c.line)}</div>${c.change?`<div class="pc">${E(c.change)}</div>`:""}`}</div>`).join("")}</div></section>`;
 }
 
 export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[] {
