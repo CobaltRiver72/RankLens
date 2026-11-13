@@ -637,6 +637,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
         now: nowSnap,
         work: (tables.workItem || []).filter((w) => w.projectId === p.id),
         ...(prepared ? { preparedBy: prepared } : {}),
+        aiInReport: packages ? aiInReportOf(packages.peek(clientId, p.name, today().slice(0, 7))) : true,
       });
       return store.since.saveDraft({ client: clientId, baselineId: base.id, asOf: report.asOf, report, html: guardedSinceHtml(report, await brandOf(clientId)), preparedBy: prepared, now: now() });
     });
@@ -677,6 +678,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
         // keeps it; a per-client "what worked" can come later.
         patterns: null,
         ...(prepared ? { preparedBy: prepared } : {}),
+        aiInReport: packages ? aiInReportOf(packages.peek(clientId, p.name, today().slice(0, 7))) : true,
       });
       const html = guardedPage(renderYearHtml(report, await brandOf(clientId)), prepared);
       return store.year.saveDraft({ client: clientId, baselineId: base.id, asOf: report.through ?? today().slice(0, 7), report, html, preparedBy: prepared, now: now() });

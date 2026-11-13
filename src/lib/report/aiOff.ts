@@ -87,3 +87,14 @@ export function withoutAi(r: ClientReport): ClientReport {
   };
   return out;
 }
+
+// "Since we started" and "Year in review" (Kalraj, 2026-11-13, Fix 15): the same package rule as the monthly report. A client whose package shows no AI data gets
+// no AI part, number, word or work line in these two reports. They are made from frozen snapshots, so the AI part of every snapshot is taken out before anything
+// is worked out (the figures, headline, wins, notes, table columns and page all follow), and the gaps are checked for AI words. These reports show no
+// search visibility score, so there is no score to work out again without AI.
+import type { Snapshot } from "./snapshot.ts";
+export const snapshotWithoutAi = <T extends Snapshot | null | undefined>(s: T): T =>
+  (s ? { ...s, ai: null, gaps: (s.gaps ?? []).filter((g) => !hasAiTrace(g)) } : s) as T;
+/** Finished-work groups without the AI lines (the AI work kinds and any line that points at AI). */
+export const workGroupsWithoutAi = (groups: WorkGroup[]): WorkGroup[] =>
+  groups.map((g) => ({ ...g, items: g.items.filter((w) => !hasAiTrace(w.line) && !AI_WORK_KINDS.has(String(w.kind ?? ""))).map((w) => (w.kind === "faq" && w.line === LINE.faqAi ? { ...w, line: LINE.faqPlain } : w)) })).filter((g) => g.items.length);

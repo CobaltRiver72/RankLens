@@ -19,6 +19,7 @@ import { bullet, honestBlock, indexedBars, kpiThen, statRow } from "./brand/part
 import { TO_CONFIRM, plainText as P } from "./brand/plain.ts";
 import { buildWorkGroups, defaultLine, internalSetupLine, TRACKING_KINDS, type GroupWork, type WorkGroup } from "./workGroups.ts";
 import { changeRatio } from "../ga4/numbers.ts";
+import { snapshotWithoutAi, workGroupsWithoutAi, hasAiTrace } from "./aiOff.ts";
 import { matchedRanks, sameScanGrid, type Snapshot, type SnapGridScan } from "./snapshot.ts";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -169,6 +170,8 @@ export interface SinceReport {
   workGroups: WorkGroup[];
   /** What the numbers cannot say, in plain words. */
   notes: string[];
+  /** Set when the client's package shows no AI data: every AI part was left out when this report was built. */
+  aiOff?: true;
 }
 
 /** Finished work since the start, as the client reads it (the same grouping and lines as the monthly report). */
@@ -185,12 +188,16 @@ export function buildSinceReport(o: {
   now: Snapshot;
   work: readonly (GroupWork & { status: string; kind: string; title: string })[];
   preparedBy?: string;
+  /** False for a client whose package shows no AI data (Fix 11/15): nothing about AI is worked out or printed. Default true (older callers). */
+  aiInReport?: boolean;
 }): SinceReport {
+  const off = o.aiInReport === false;
+  if (off) o = { ...o, baseline: snapshotWithoutAi(o.baseline), now: snapshotWithoutAi(o.now) };
   const figures = sinceFigures(o.baseline, o.now);
   const notes: string[] = [];
   for (const [label, s] of [["The starting point", o.baseline], ["Today's figures", o.now]] as const) {
     for (const g of s.gaps) notes.push(`${label}: ${g}`);
-    for (const part of [s.rankings, s.mapGrid, s.gbp, s.search]) if (part?.note) notes.push(`${label}: ${part.note}`);
+    for (const part of [s.rankings, s.mapGrid, s.gbp, s.search]) if (part?.note && !(off && hasAiTrace(part.note))) notes.push(`${label}: ${part.note}`);
   }
   if (o.baseline.ai?.platforms.some((p) => p.apiAnswer) || o.now.ai?.platforms.some((p) => p.apiAnswer)) notes.push("Some of our AI checks read the answer straight from the AI provider, so they can differ a little from what a person sees in the app.");
   if (o.baseline.ai) notes.push("AI answers change from one check to the next, so each AI number says how many answers it is made of.");
@@ -206,8 +213,9 @@ export function buildSinceReport(o: {
     figures,
     baseline: o.baseline,
     now: o.now,
-    workGroups: sinceWork(o.work, o.startedOn, o.now.asOf),
-    notes,
+    workGroups: off ? workGroupsWithoutAi(sinceWork(o.work, o.startedOn, o.now.asOf)) : sinceWork(o.work, o.startedOn, o.now.asOf),
+    notes: off ? notes.filter((n) => !hasAiTrace(n)) : notes,
+    ...(off ? { aiOff: true } : {}),
   };
 }
 
