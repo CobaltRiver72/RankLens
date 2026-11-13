@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS slack_team (
   updated_at INTEGER NOT NULL,
   does TEXT                          -- what this person works on (free text, optional); added to older databases below
 );
+CREATE TABLE IF NOT EXISTS slack_thread (channel TEXT NOT NULL, thread_ts TEXT NOT NULL, PRIMARY KEY(channel, thread_ts));
 CREATE TABLE IF NOT EXISTS slack_event (
   event_id TEXT PRIMARY KEY,
   at INTEGER NOT NULL
@@ -270,6 +271,11 @@ function create(db, now) {
       if (value == null || value === "") q("DELETE FROM slack_setting WHERE key = ?").run(String(key));
       else q("INSERT INTO slack_setting (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(String(key), String(value), now());
     },
+
+    rememberThread(channel, threadTs) {
+      if (channel && threadTs) q("INSERT OR IGNORE INTO slack_thread VALUES (?, ?)").run(channel, threadTs);
+    },
+    inThread(channel, threadTs) { return !!q("SELECT 1 FROM slack_thread WHERE channel = ? AND thread_ts = ?").get(channel, threadTs); },
 
     // ---- events already handled -----------------------------------------------------------------------------------------------
     /** True the first time an event id is seen, false after. Ids older than two days are dropped. */

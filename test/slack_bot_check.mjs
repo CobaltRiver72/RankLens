@@ -198,6 +198,22 @@ const reset = () => ((slackCalls.length = 0), (openaiCalls.length = 0), (openaiS
   ok("retries (X-Slack-Retry-Num) and repeated event ids answer once; bot messages, edits and chatter are ignored");
 }
 
+// Follow-ups are allowed only after our own reply, including after reopening the store.
+{
+  reset();
+  openaiScript = [say("First reply."), say("Follow-up reply.")];
+  await slackPost(mention("hello again", { ts: "thread.1" }));
+  await slackPost({ ...mention("x"), event: { type: "message", channel_type: "group", user: "UCARLOS01", channel: "C1", ts: "thread.2", thread_ts: "thread.1", text: "tell me more" } });
+  assert.equal(posts().length, 2);
+  assert.equal(posts()[1].params.thread_ts, "thread.1");
+  for (const extra of [{ thread_ts: "other" }, { subtype: "message_changed" }, { bot_id: "BOTHER" }]) {
+    await slackPost({ ...mention("x"), event: { type: "message", channel_type: "channel", user: "UCARLOS01", channel: "C1", ts: `ignore.${++n}`, thread_ts: "thread.1", text: "skip", ...extra } });
+  }
+  assert.equal(posts().length, 2);
+  assert.ok(store.inThread("C1", "thread.1"));
+  ok("untagged follow-ups: our threads only; other threads, bots and edits ignored");
+}
+
 // ---- a direct message, with the thread as context --------------------------------------------------------------------------------
 {
   reset();

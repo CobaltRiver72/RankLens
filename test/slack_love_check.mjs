@@ -13,7 +13,7 @@ const kinds = {
   miss: ["I missed you", "miss you buddy"],
   thanks: ["thanks", "Thank you RankLens!", "thx bro", "ty", "appreciate it", "thank u so much"],
   praise: ["good bot", "great job", "nice work ranklens", "you rock", "well done"],
-  morning: ["good morning", "Good morning RankLens ☀️", "gm", "morning boss"],
+  morning: ["Hi, Buddy, Good Morning", "Hey, good morning, darling", "Buddy, good morning", "good morning", "Good morning RankLens ☀️", "gm", "morning boss"],
   night: ["good night", "gn ranklens", "sweet dreams"],
   hello: ["how are you?", "how's it going ranklens", "what's up", "How are you? Sweetheart!", "@RankLens how are you?"],
   loveSeo: ["do you love SEO?", "ranklens do you love seo", "do you like rankings?"],

@@ -155,7 +155,7 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
     `CHATGPT / OPENAI / GPT COST: when someone asks what ChatGPT, OpenAI, GPT or "the bot" / "you" cost or spent, they mean YOUR OWN answers in Slack (the OpenAI key): call bot_ai_spend. That is NOT the DataForSEO "ChatGPT" AI-visibility checks (those are part of costs_this_month): never answer a ChatGPT-cost question with DataForSEO figures, unless they ask for the AI visibility checks by name.`,
     `THE TEAM (who does what):\n${teamLines(team).join("\n") || "- (no team list yet)"}\nA person can reach you as "@Naveed Ahmad" or just "Naveed": match them to this list by name (a first name is enough, ignore capital letters). WHAT SHOULD <PERSON> DO / WORK ON TODAY: if the person has notes on what they do, call work_items with every client, open work only (show open, no client; add kind or search words from what they do if the list is long), and pick the open tasks that match what they do, most overdue first (do NOT pass assignee for this: tasks have no assignees), across clients. Give the top few, each with the client, the task, how late it is, and a few words on why it fits ("citations: 9 days late"). If they have no notes on what they do, say so in one line (for example "I don't have notes on what Naveed does yet, so these are the most overdue overall:") and suggest the most overdue tasks across all clients. "What should I do" means the person asking. You only SUGGEST: you cannot assign, change or finish a task, and nobody can mark one done from Slack. If someone asks to assign, change, move or tick off a task, call log_request (it goes to ${ownerName}) and say it is logged.`,
     isOwner
-      ? `${asker.name} is the owner: you may give a link into RankLens when it helps.`
+      ? `${asker.name} is the owner: you may give a link into RankLens when it helps. In your own greetings call the owner Sir.`
       : `${asker.name} is a team member and CANNOT open RankLens: never give a RankLens link or tell them to "open RankLens" or "check the Reports screen". For a report, offer to send the PDF ("Want me to send the PDF?") or send it with report_pdf if they asked for the file. Say "ask ${ownerName}" for anything only the app can do.`,
     `You can READ RankLens data with your tools: clients, keywords and their latest positions (computer and phone), map grid results, monthly reports, costs, tracking health, setup status, and the Work Plan's tasks (work_items). Use them; do not guess which client is meant if it is unclear: ask, or call list_clients.`,
     `NEVER invent a number, a position, a date or a name. If a tool returns nothing, an error or an empty answer, say plainly that the data is not there (and, if the tool said why, why). Say how recent a figure is when you know it.`,
@@ -199,6 +199,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
   }
   async function post(channel, threadTs, text) {
     for (const part of chunksOf(toSlackText(text))) await slack("chat.postMessage", { channel, thread_ts: threadTs, text: part, unfurl_links: false, unfurl_media: false });
+    store.rememberThread(channel, threadTs);
     state.lastReplyAt = now();
   }
   /**
@@ -211,6 +212,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     const sent = await fetchImpl(got.upload_url, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: bytes });
     if (!sent.ok) throw new Error(`Slack's upload address answered HTTP ${sent.status}`);
     await slack("files.completeUploadExternal", { files: [{ id: got.file_id, title }], channel_id: channel, thread_ts: threadTs, initial_comment: comment }, { form: true });
+    store.rememberThread(channel, threadTs);
     state.lastReplyAt = now();
   }
   async function nameOf(id) {
@@ -407,6 +409,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     if (e.user === (payload.authorizations?.[0]?.user_id || botIdGuess)) return false;
     if (e.type === "app_mention") return true;
     if (e.type === "message" && e.channel_type === "im") return true;
+    if (e.type === "message" && ["channel", "group"].includes(e.channel_type) && e.thread_ts && e.thread_ts !== e.ts) return store.inThread(e.channel, e.thread_ts);
     return false;
   }
 
