@@ -195,12 +195,17 @@ try {
     // 2026-11-13 (e70d390): the OWNER alone is given a reopened (unapproved) draft's PDF, named DRAFT-... with a comment saying it is a draft; anyone else gets one short line and no file.
     let file;
     const pdf = JSON.parse((await tools.run('report_pdf', { project: client, month }, { text:'Send the October report PDF',fromName:'Kalraj',fromSlackId:'U_OWNER',isOwner:true,uploadFile: async value => { file = value; } })).text);
-    assert.equal(pdf.sent, true, JSON.stringify(pdf)); assert.equal(pdf.status, 'draft', JSON.stringify(pdf)); assert.equal(pdf.approvedVersions.length, 1);
-    assert.ok(file, 'the owner gets the draft PDF');
-    assert.match(file.filename, /^DRAFT-.*\.pdf$/, 'the file name says DRAFT'); assert.equal(pdf.filename, file.filename);
+    // The owner in a channel gets no draft file (a channel can be seen by the team, and so by a client); the owner in a direct message gets the DRAFT PDF; the team never does.
+    assert.equal(pdf.status, 'draft', JSON.stringify(pdf)); assert.equal(pdf.approvedVersions.length, 1);
+    assert.equal(file,undefined,'reopened unapproved draft is never uploaded to a channel');
+    assert.match(pdf.exactReply,/isn't approved yet.*so I can't send it/);
+    const dm = JSON.parse((await tools.run('report_pdf', { project: client, month }, { text:'Send the October report PDF',fromName:'Kalraj',fromSlackId:'U_OWNER',isOwner:true,isDm:true,uploadFile: async value => { file = value; } })).text);
+    assert.equal(dm.sent, true, JSON.stringify(dm)); assert.equal(dm.status, 'draft'); assert.equal(dm.approvedVersions.length, 1);
+    assert.ok(file, 'the owner gets the draft PDF in a direct message');
+    assert.match(file.filename, /^DRAFT-.*\.pdf$/, 'the file name says DRAFT'); assert.equal(dm.filename, file.filename);
     assert.match(file.comment, /DRAFT, not approved/, 'the Slack comment says it is a draft');
     let teamFile;
-    const team = JSON.parse((await tools.run('report_pdf', { project: client, month }, { text:'Send the October report PDF',fromName:'Teammate',fromSlackId:'U_TEAM',isOwner:false,uploadFile: async value => { teamFile = value; } })).text);
+    const team = JSON.parse((await tools.run('report_pdf', { project: client, month }, { text:'Send the October report PDF',fromName:'Teammate',fromSlackId:'U_TEAM',isOwner:false,isDm:true,uploadFile: async value => { teamFile = value; } })).text);
     assert.equal(teamFile, undefined, 'a reopened unapproved draft is never uploaded to a non-owner');
     assert.equal(team.sent, false); assert.equal(team.status, 'draft'); assert.match(team.exactReply, /isn't approved yet/); assert.doesNotMatch(team.exactReply, /Readiness/);
     const noFlag = JSON.parse((await tools.run('report_pdf', { project: client, month }, { text:'Send the October report PDF',fromName:'Teammate',fromSlackId:'U_TEAM',uploadFile: async value => { teamFile = value; } })).text);

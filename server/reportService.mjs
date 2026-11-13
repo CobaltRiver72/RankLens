@@ -83,6 +83,19 @@ export function createReportService({ store, vault, buildFor, available = null, 
   let baselineTimer = null;
   let summaryTimer = null;
   const state = { lastRunAt: null, last: null, lastError: null };
+  // When the heavy passes (rebuild every draft, market share) last ran, kept across restarts (2026-11-13: ~20 deploys in a day each started
+  // a full rebuild of 37 large drafts 5 minutes later, which tied the server up: Approve and loading hung or failed).
+  const runtime = (() => {
+    try {
+      store.db?.exec("CREATE TABLE IF NOT EXISTS report_runtime (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+      return {
+        get: (k) => Number(store.db.prepare("SELECT value FROM report_runtime WHERE key = ?").get(k)?.value) || 0,
+        set: (k, v) => store.db.prepare("INSERT INTO report_runtime (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(k, String(v)),
+      };
+    } catch {
+      return { get: () => 0, set: () => {} };
+    }
+  })();
   const building = new Map();
   // Ephemeral progress for the existing builder; no second scheduler or persistent job system.
   const buildJobs = new Map();
@@ -1181,6 +1194,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     }
     }
     state.lastRunAt = now();
+    try { runtime.set("autoBuildAt", state.lastRunAt); } catch { /* kept in memory only */ }
     state.last = out;
     return out;
   }
@@ -1547,17 +1561,19 @@ export function createReportService({ store, vault, buildFor, available = null, 
     status: () => ({ on: !!timer, ...state }),
     start({ firstAfterMs = 5 * 60_000, everyMs = 3 * HOUR } = {}) {
       const go = () => void autoBuild().catch((e) => log.warn?.(`[reports] ${e?.message || e}`));
-      setTimeout(go, firstAfterMs).unref?.();
+      // After a restart, wait out the rest of the usual gap instead of rebuilding everything again 5 minutes in.
+      const waitFor = (key) => { const last = runtime.get(key); const since = now() - last; return last && since >= 0 && since < everyMs ? Math.max(firstAfterMs, everyMs - since) : firstAfterMs; };
+      setTimeout(go, waitFor("autoBuildAt")).unref?.();
       timer = setInterval(go, everyMs);
       timer.unref?.();
       // A saved start date gets its baseline within minutes; the monthly summaries are written from the 4th (the same pass as the draft reports).
       const goBaseline = () => void baselineTick().catch((e) => log.warn?.(`[reports] baselines: ${e?.message || e}`));
-      const goShare = () => void shareTick().catch((e) => log.warn?.(`[reports] market share: ${e?.message || e}`));
+      const goShare = () => void Promise.resolve(shareTick()).then(() => runtime.set("shareAt", now())).catch((e) => log.warn?.(`[reports] market share: ${e?.message || e}`));
       const goSummary = () => void summaryTick().catch((e) => log.warn?.(`[reports] summaries: ${e?.message || e}`));
       setTimeout(goBaseline, 2 * 60_000).unref?.();
       setTimeout(goSummary, firstAfterMs + 60_000).unref?.();
       // The market share snapshots: first pass a few minutes after the boot (the overview is read from stored data, a client at a time), then every pass of the reports timer.
-      setTimeout(goShare, firstAfterMs + 3 * 60_000).unref?.();
+      setTimeout(goShare, waitFor("shareAt") + 3 * 60_000).unref?.();
       baselineTimer = setInterval(goBaseline, 10 * 60_000);
       baselineTimer.unref?.();
       summaryTimer = setInterval(() => (goSummary(), goShare()), everyMs);
