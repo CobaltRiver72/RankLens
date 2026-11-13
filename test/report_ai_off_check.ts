@@ -192,3 +192,11 @@ assert.equal(hasAiTrace("Windows and detailing"), false);
 assert.equal(hasAiTrace("We maintain this"), false);
 assert.equal(hasAiTrace("Saw it in AI Mode"), true);
 console.log("report_ai_off_check: passed");
+
+// PM, 2026-11-13: AI text beside tags inside a bigger block (Eclipse Auto Pros' tracking work line) is cleaned too; the rest stays.
+{
+  const { stripAiHtml } = await import("../src/lib/report/content.ts");
+  const out = stripAiHtml(`<section id="work"><div class="group"><b>Tracking</b> Set up tracking for your shop on Google, the Google map and AI tools. Added 5 citations.</div></section>`, hasAiTrace);
+  assert.ok(!/AI tools/.test(out), "the AI sentence beside a bold label is removed");
+  assert.match(out, /<b>Tracking<\/b> Added 5 citations\./, "the rest of the line stays");
+}

@@ -393,6 +393,8 @@ export function stripAiHtml(html:string,trace:(s:string)=>boolean):string {
       return;
     }
     if(unit(n)&&trace(textOf(n))){erase(n);return;}
+    // Text sitting beside tags inside a bigger block (a work line with a bold label, a card body): drop just its AI sentences.
+    for(const c of n.children)if(c.raw!==undefined&&!/^\s*</.test(c.raw)&&trace(c.raw)){const lead=/^\s*/.exec(c.raw)![0];c.raw=lead+c.raw.trim().split(/(?<=[.!?])\s+/).filter(x=>!trace(x)).join(' ');}
     n.children.forEach(walk);
   }
   walk(root);
