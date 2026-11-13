@@ -146,7 +146,7 @@ export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
   /** Mark an item done by evidence (never one already done: the owner's tick or an earlier proof stands). */
   const done = (cur: WorkItem, proof: WorkProof, clientLine: string, extra: Partial<WorkItem> = {}) => {
     if (cur.status === "done") return;
-    puts.set(cur.id, { ...cur, ...extra, status: "done", doneOn: proof.at, doneBy: "evidence", proof, clientLine: cur.clientLine || clientLine, updatedAt: i.clock.now, updatedBy: "evidence" });
+    puts.set(cur.id, { ...cur, ...extra, status: "done", doneOn: proof.at, doneBy: "evidence", proof, clientLine: cur.kind === "pr" ? clientLine : cur.clientLine || clientLine, updatedAt: i.clock.now, updatedBy: "evidence" });
   };
   const create = (id: string, key: string, kind: string, title: string, subject: { kind: WorkItem["subjectKind"]; value?: string }, proof: WorkProof, clientLine: string, extra: Partial<WorkItem> = {}) => {
     const row = buildWorkItem({ projectId: i.projectId, kind, title, subjectKind: subject.kind, subjectValue: subject.value, status: "done", doneOn: proof.at, plannedFor: proof.at.slice(0, 7), dedupeKey: key, createdBy: "evidence" }, id, i.clock);

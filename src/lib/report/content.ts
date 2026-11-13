@@ -300,7 +300,7 @@ export function clientPresentationHtml(html:string,startedOn?:string,month?:stri
     n.children=children;
     if(inPress && n.tag==='p' && /press release is drafted|Publication is planned|planned for November|Planned outlets|Indexing will be checked|scheduled for November/i.test(textOf(n))){n.children=[{tag:'raw',open:'',close:'',children:[],raw:publishedPress?'Your press release is published. It is indexed in Google, Google News, Bing and Yahoo.':'Your press release is being prepared.'}];}
     if(publishedPress && attr(n,'data-report-key')==='publication-status')n.children=[{tag:'raw',open:'',close:'',children:[],raw:'Your press release is published. It is indexed in Google, Google News, Bing and Yahoo.'}];
-    if(n.raw!==undefined)n.raw=n.raw.replace(/Google Analytics is not connected for profile-link attribution\./gi,'Website visits from your Google listing are unavailable for this period.');
+    if(n.raw!==undefined)n.raw=n.raw.replace(/every page on your site/gi,'all your website pages').replace(/Google Analytics is not connected for profile-link attribution\./gi,'Website visits from your Google listing are unavailable for this period.');
     if(publishedPress && n.raw!==undefined)n.raw=n.raw.replace(/Your [^.!?]*press release is drafted\.[^.!?]*planned for November\.?/gi,'Your press release is published.');
     if(inStep && n.raw!==undefined)n.raw=n.raw
       .replace(/\b(?:To confirm|Proposed(?: timing)?|Confirmation pending)\s*:\s*/gi,'')
