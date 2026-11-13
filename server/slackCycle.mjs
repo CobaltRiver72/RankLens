@@ -1,6 +1,8 @@
 import {randomUUID} from 'node:crypto';
 import {monthContext,monthName} from './slackTools.mjs';
 // No model can approve. A signed Slack action names an issued, version-bound button.
+// The monthly pass starts on the 4th (Pacific), like the reports' own auto-build: before then Search Console's last days aren't settled, and an
+// early draft could be approved with incomplete numbers.
 export function createSlackCycle({store,listReports,readReport,buildReport,reportPdf,approveReport,now=Date.now}) {
   let running;
   if(store.setting("approvedHandoffSince")===null)store.setSetting("approvedHandoffSince",now());
@@ -15,7 +17,7 @@ export function createSlackCycle({store,listReports,readReport,buildReport,repor
     let since=store.setting('approvedHandoffSince');
     if(since===null){since=String(now());store.setSetting('approvedHandoffSince',since);}
     const activeKey=`monthly-active:${mc.lastMonth}`;
-    if(mc.today.endsWith('-01') && !store.hasDelivery(`monthly-summary:${mc.lastMonth}`))store.setSetting(activeKey,'1');
+    if(Number(mc.today.slice(-2))>=4 && !store.hasDelivery(`monthly-summary:${mc.lastMonth}`))store.setSetting(activeKey,'1');
     if(kalraj && store.setting(activeKey)==='1') {
       const rows=await listReports(mc.lastMonth);
       const drafts=[];let failed=0;

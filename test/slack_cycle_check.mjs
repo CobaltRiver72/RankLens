@@ -8,7 +8,7 @@ import {openSlackStore} from '../server/slackStore.mjs';
 import {createSlackCycle} from '../server/slackCycle.mjs';
 import {createSlackWork} from '../server/slackWork.mjs';
 import {createSlackBot} from '../server/slackBot.mjs';
-let time=Date.parse('2026-12-01T08:05:00Z');
+let time=Date.parse('2026-12-02T17:05:00Z'); // 2 Dec, 9:05 AM Pacific: too early (Search Console not settled)
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'slack-cycle-')),file=path.join(dir,'slack.sqlite');
 let {store}=await openSlackStore(file,{now:()=>time});
 for(const m of [{slackId:'UKALRAJ01',name:'Kalraj',role:'owner'},{slackId:'UCARLOS01',name:'Carlos',role:'owner'},{slackId:'UALI00001',name:'Ali Asghar',role:'team'},{slackId:'UNAVEED01',name:'Naveed Ahmad',role:'team',does:'website team lead'},{slackId:'UWRITER01',name:'Writer',role:'team',does:'content writing'}])store.setTeamMember(m);
@@ -20,6 +20,8 @@ const options=()=>({store,now:()=>time,listReports:async month=>month?active:[..
 let cycle=createSlackCycle(options());const dms=[],files=[],buttons=[];
 const transport={dm:async(...x)=>dms.push(x),uploadToUser:async(...x)=>files.push(x),approvalButton:async(...x)=>buttons.push(x)};
 store.rememberThread("COLD","1");
+await cycle.tick(transport);assert.equal(built,0,'before the 4th nothing is built and nobody is told');assert.equal(dms.length,0);
+time=Date.parse('2026-12-04T17:05:00Z'); // the 4th: the monthly pass starts
 await cycle.tick(transport);assert.equal(built,1);assert.equal(buttons.length,1);assert.equal(files.length,0);assert.match(dms[0][1],/1 drafts ready for November 2026/);
 store.close();({store}=await openSlackStore(file,{now:()=>time}));cycle=createSlackCycle(options());assert.ok(store.inThread("COLD","1"));await cycle.tick(transport);assert.equal(built,1);assert.equal(buttons.length,1);assert.equal(dms.length,1);
 const nonce=buttons[0][1].nonce;
@@ -40,7 +42,7 @@ let work=[{id:'w1',projectId:'c1',kind:'title-meta',area:'onpage',title:'Fix hom
 const vault={read:async()=>({mtimeMs:1,tables:{workItem:structuredClone(work)}}),patch:async ops=>{for(const op of ops)work=work.map(w=>w.id===op.row.id?op.row:w);return {ok:true};}};
 const close=createSlackWork({store,vault,now:()=>time});
 const ctx={fromSlackId:'UNAVEED01',text:'done: Fix homepage title, https://soflosuds.com/proof'};
-assert.match((await close({project:'c1',task:'w1',proof:'https://soflosuds.com/proof'},ctx)).exactReply,/Marked done/);assert.equal(work[0].status,'done');assert.equal(work[0].doneOn,'2026-12-01');assert.deepEqual(work[0].evidenceUrls,['https://soflosuds.com/proof']);assert.equal(work[0].doneBy,'owner');assert.equal(store.recentCompletions(0).length,1);
+assert.match((await close({project:'c1',task:'w1',proof:'https://soflosuds.com/proof'},ctx)).exactReply,/Marked done/);assert.equal(work[0].status,'done');assert.equal(work[0].doneOn,'2026-12-04');assert.deepEqual(work[0].evidenceUrls,['https://soflosuds.com/proof']);assert.equal(work[0].doneBy,'owner');assert.equal(store.recentCompletions(0).length,1);
 assert.match((await close({project:'c1',task:'w2',proof:'https://proof.test'}, {...ctx,text:'done: Set up tracking, https://proof.test'})).exactReply,/stays with Kalraj/);assert.equal(work[1].status,'planned');
 assert.match((await close({project:'c1',task:'w4',proof:'https://proof.test'}, {...ctx,text:'done: Fix schema, https://proof.test'})).exactReply,/named owner/);
 assert.match((await close({project:'c1',task:'w3',proof:'https://proof.test'}, {...ctx,fromSlackId:'UWRITER01',text:'done: Write a tint guide, https://proof.test'})).exactReply,/Marked done/);
