@@ -151,21 +151,7 @@ export function SlackSettings() {
                 {busy === "model" && <Loader2 className="animate-spin" />}Save model
               </Button>
             </div>
-            <label className="flex items-start gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="mt-1"
-                checked={st.sendDraftPdfs}
-                disabled={!!busy}
-                onChange={(e) => void run("drafts", async () => void (await call("/api/slack/settings", "PUT", { sendDraftPdfs: e.target.checked })), e.target.checked ? "Draft report PDFs will be sent to the team." : "Draft report PDFs are held back until you approve the report.")}
-              />
-              <span>
-                Send draft report PDFs to the team
-                <span className="block text-xs text-muted-foreground">
-                  On: when the team asks for a report that is not approved yet, the bot sends the PDF marked DRAFT, with a warning not to pass it to the client. Off: it says the report is waiting for your approval and logs a request for you.
-                </span>
-              </span>
-            </label>
+            <p className="text-sm text-muted-foreground">Only approved report PDFs are shared in Slack. Draft requests show the readiness items that need review.</p>
             {st.automation && <div className="space-y-3">
               <h4 className="text-sm font-medium">Digests and alerts</h4>
               {Object.entries({teamDigest:"Team morning DM (9 AM local time)",ownerDigest:"Kalraj morning queue (9 AM Pacific)",carlosDigest:"Carlos weekly DM (Monday, 9 AM Pacific)",alertWins:"Search wins",alertDrops:"Ranking and map drops",alertGbp:"GBP changes",alertTracking:"Failed tracking",alertSpend:"Spend near the daily limit"}).map(([key,label])=>(
@@ -175,6 +161,7 @@ export function SlackSettings() {
                 <Input defaultValue={String(st.automation.alertsChannel)} key={String(st.automation.alertsChannel)} onBlur={e=>{if(e.target.value!==st.automation.alertsChannel)void run("channel",async()=>void(await call("/api/slack/settings","PUT",{alertsChannel:e.target.value})),"Saved.");}} />
               </Field>
             </div>}
+
             <div>
               <h4 className="text-sm font-medium">Setup, step by step</h4>
               <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm text-muted-foreground">

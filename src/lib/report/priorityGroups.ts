@@ -41,7 +41,7 @@ export function priorityGroupCards(groups:readonly NativePriorityGroup[],month?:
     const seen=new Set<string>();
     const lines=group.items.flatMap(item=>{
       const words=item.displayTitle.trim(),weekly=item.cadence==='weekly'&&!/\b(?:weekly|each week|every week)\b/i.test(words)?'Weekly updates: ':'';
-      const qualifier=item.planStatus==='proposed'?'Proposed: ':item.planStatus==='approved'?'':'To confirm: ';
+      const qualifier='';
       const line=qualifier+weekly+words,key=line.toLocaleLowerCase().replace(/\s+/g,' ');
       if(seen.has(key))return[];seen.add(key);return /[.!?]$/.test(line)?[line]:[line+'.'];
     });

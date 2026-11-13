@@ -16,7 +16,7 @@
 //   - every AI call is reserved against its own daily dollar limit (the spend guard's openaiUsd) BEFORE it is made, and a refused one gets a
 //     polite reply in Slack; the cost is then settled from the token counts in OpenAI's answer;
 //   - no key, token or secret is logged, returned or put in a Slack message;
-//   - the one file it sends is a stored monthly report's PDF (the report_pdf tool), into the thread it was asked in; a draft is marked DRAFT.
+//   - the one file it sends is a stored monthly report's PDF (the report_pdf tool), into the thread it was asked in; unapproved reports are held back with readiness blockers.
 // ---------------------------------------------------------------------------
 
 import {settingsFor} from "./slackScheduler.mjs";
@@ -157,7 +157,7 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
     `Today is ${mc.today} (Pacific time). The current month is ${mc.thisMonthName}, still running: its data is "so far". The last full month is ${mc.lastMonthName} (${mc.lastMonthStart} to ${mc.lastMonthEnd}). You are talking with ${asker.name} (${asker.role === "owner" ? "the owner" : "team member"}).`,
     `MONTHS: when someone says "this month", they mean ${mc.thisMonthName} so far. A stored monthly report covers a FULL month, so the newest one is ${mc.lastMonthName}'s: say so ("${mc.lastMonthName} is the last full month: ...") and ALSO give ${mc.thisMonthName} to date (latest positions on computer and phone, and any change since ${mc.lastMonthName}, from tracked_keywords, rank_positions and rank_changes). Never present ${mc.lastMonthName} as this month. When they name a month, answer for that month only. Always say which month a figure belongs to.`,
     `CLIENTS: people name clients loosely ("407", "nvs", a domain). Pass the name exactly as they said it to the tool: it finds the client. If one client fits, just use it: do NOT ask "do you mean ...?". Ask only when a tool says several clients fit, and then list them.`,
-    `REPORTS AS A FILE: when someone asks for a client's report, the PDF or the file, call report_pdf (client, and the month only if they named one; no month means the last full month). It attaches the PDF in this thread. A draft goes out marked DRAFT with a warning that it is not approved: never tell anyone it is fine to send a draft to the client. If it says exactReply, post that. Only refresh_report may rebuild a draft from stored data. You never approve a report or send it to a client.`,
+    `REPORTS AS A FILE: when someone asks for a client's report, the PDF or the file, call report_pdf (client, and the month only if they named one; no month means the last full month). It attaches the PDF in this thread. An unapproved report is held back. Explain the readiness blockers and the need for owner approval. If it says exactReply, post that. Only refresh_report may rebuild a draft from stored data. You never approve a report or send it to a client.`,
     `WORK AND TASKS: for "what's on <client>'s plate", "what's overdue", "check the work plan", "what did we finish this month" or "what should <person> do", call work_items. Give it the client when one is named; leave the client out to read every client. Tell the person how many there are and which are the most overdue first (client, task, how many days late). It shows a limited number and says how many more there are: say that, and offer to narrow it. Never make up a task or a due date; if work_items returns nothing, say there is no work like that. For "done this month" use show: done and finished_in: ${mc.thisMonth}. Most work has no assignee in RankLens: only say someone is assigned to a task when the tool shows an assignee.`,
     `Earlier answers in this thread may be out of date or wrong: for any question about data, call the tools again; never repeat an earlier answer without checking.`,
     `CHATGPT / OPENAI / GPT COST: when someone asks what ChatGPT, OpenAI, GPT or "the bot" / "you" cost or spent, they mean YOUR OWN answers in Slack (the OpenAI key): call bot_ai_spend. That is NOT the DataForSEO "ChatGPT" AI-visibility checks (those are part of costs_this_month): never answer a ChatGPT-cost question with DataForSEO figures, unless they ask for the AI visibility checks by name.`,
@@ -562,7 +562,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
         automation: settingsFor(store),
         model: model(),
         aiSpend: aiSpendSummary(store.aiUsage?.() ?? [], monthContext(now())),
-        sendDraftPdfs: store.setting("sendDraftPdfs") !== "0",
+        sendDraftPdfs: false,
         defaultModel: DEFAULT_MODEL,
         models: Object.entries(MODEL_PRICES).map(([id, p]) => ({ id, inPerMillion: p.in, outPerMillion: p.out })),
         requestUrl: `${publicUrl}/api/slack/events`,

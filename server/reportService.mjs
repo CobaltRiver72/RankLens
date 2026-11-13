@@ -1,3 +1,4 @@
+import {createSendReadyMigration} from './reportSendReady.mjs';
 import { reportEligibility, classificationPlan, PARKED_REPORT_CLIENTS } from "./reportEligibility.mjs";
 import { normalizeSyndicationUrl } from "../src/lib/pr/syndication.ts";
 import { OUTLET_LOGOS } from "../src/lib/pr/outletLogos.ts";
@@ -167,6 +168,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     classificationPreviews.delete(token);
     return {dryRun,clientId,before,after};
   }
+  const sendReadyMigration=createSendReadyMigration({store,vault,now});
   const ownerDate=async(ms=now())=>new Intl.DateTimeFormat('en-CA',{timeZone:typeof zone==='function'?await zone():zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ms));
   const fleetMigration=async({dryRun=true}={})=>policy?.migrate((await vault.read(['project']))?.tables.project??[],{dryRun})??{dryRun,version:REPORT_POLICY_VERSION,note:'Policy store unavailable'};
 
@@ -308,6 +310,8 @@ export function createReportService({ store, vault, buildFor, available = null, 
     // Repair only the recognized legacy generated comparison; saved owner headlines retain their words.
     if(!ownerHeadline&&!base.builtHeadline && base.rankings?.summary.comparable!==base.rankings?.summary.tracked)base.headline=base.headline.map(line=>line.replace(/^(\d+ of the \d+ searches we track are on page 1 of Google(?: \((?:phone|computer)\))?), against \d+ of \d+ at the start of the month\.$/,'$1.'));
     const custom = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
+    if(custom?.selection?.pr){const {include,limit,...rest}=custom.selection.pr;custom.selection.pr=rest;}
+    if(base.rankings?.summary)base.headline=syncHeadlineNumbers(base.headline,base);
     if (custom?.kpis) custom.kpis = custom.kpis.filter((k) => reportMetricAllowed(k.metric, settingsOf(prefsFor(clientId))));
     const next = nextMonthOf(month);
     const goals = buildGoalsPart({ month, nextMonth: next, last: store.goals.get(clientId, month)?.goals, next: store.goals.get(clientId, next)?.goals, marketShare: base.marketShare, measurementBasis:base.setup?.cohort&&base.setup?.version?{calculationVersion:base.setup.version,cohort:base.setup.cohort}:null });
@@ -1207,7 +1211,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if (!stored) throw bad(404,"not-found","Build this report draft first.");
     try {
       const {reportPdf}=await import("./reportPdf.mjs");
-      const bytes=await reportPdf(stored.html,{compactClosing:['2026-11-11-client-work-volume-r1','2026-11-11-client-report-words-r2','2026-11-11-publication-logos-r3','2026-11-11-publication-logos-r3.2'].includes(stored.report?.builtWith?.presentationVersion)});
+      const bytes=await reportPdf(stored.html,{compactClosing:['2026-11-11-client-work-volume-r1','2026-11-11-client-report-words-r2','2026-11-11-publication-logos-r3','2026-11-11-publication-logos-r3.2','2026-11-13-send-ready-fix9'].includes(stored.report?.builtWith?.presentationVersion)});
       return {bytes,stored};
     } catch(error) {
       if(error?.status===429)throw error;
@@ -1244,6 +1248,9 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if (p === '/api/reports/classification' && req.method === 'GET') return sendJson(res,200,{ok:true,...await classificationMigration()}),true;
       if (p === '/api/reports/classification' && req.method === 'POST') { const body=await readJsonBody(req,4000); const result=client ? await setClassification({clientId:client,status:body.status,reason:body.reason,dryRun:body.dryRun!==false,reviewToken:body.reviewToken}) : await classificationMigration({dryRun:body.dryRun!==false,reviewToken:body.reviewToken}); return sendJson(res,200,{ok:true,...result}),true; }
       if (req.method === "GET" && p === "/api/reports") { const rows=await list(month); return sendJson(res, 200, { ok:true, featureVersion:"2026-11-11-roster-r2", month, reports:rows.filter(r=>r.eligibility.included), excluded:rows.filter(r=>!r.eligibility.included), months:store.months(), auto:{...state} }),true; }
+      if (req.method === 'POST' && p === '/api/reports/send-ready-policy') {
+        const b=await readJsonBody(req);return sendJson(res,200,{ok:true,...await sendReadyMigration(b)}),true;
+      }
       if (req.method === "GET" && p === "/api/reports/one") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const r = store.get(client, month, { body: true });

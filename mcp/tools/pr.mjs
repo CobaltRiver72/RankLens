@@ -1,3 +1,5 @@
+import {campaignMonthOf} from '../../src/lib/pr/campaignMonth.ts';
+import {reconcileEvidence} from '../../src/lib/report/evidence.ts';
 // Monthly PR — a client's press release as versions, its approval, and every
 // place it was published (docs/ROUND-7-PLAN.md, Session C).
 //
@@ -393,14 +395,15 @@ export function registerPrTools(server) {
           wouldSupersede: supersededBy(tables.prRelease || [], { ...cur, status: "approved" }, now, CLAUDE).map((v) => ({ id: v.id, version: v.version })),
         });
       }
-      const out = await writeTables(["prRelease"], (t) => {
+      const out = await writeTables(["prRelease","workItem","syndication"], (t) => {
         const rows = t.prRelease || [];
         const cur = rows.find((r) => r.id === releaseId);
         if (!cur) throw new Error(`No press release ${releaseId}. list_pr_releases shows the ids.`);
         const { now } = clock();
-        const approved = approveRelease(cur, approvedBy, now, CLAUDE, { via: "mcp", evidence });
+        const approved = {...approveRelease(cur, approvedBy, now, CLAUDE, { via: "mcp", evidence }),campaignMonth:campaignMonthOf(cur,(t.workItem??[]).filter(w=>w.projectId===cur.projectId))};
         const old = supersededBy(rows, approved, now, CLAUDE);
-        return { ops: [approved, ...old].map((row) => ({ op: "put", table: "prRelease", row })), result: { approved, superseded: old.map((v) => v.version) } };
+        const work=reconcileEvidence({projectId:cur.projectId,work:t.workItem??[],linkPlan:[],prReleases:[approved],syndication:t.syndication??[],gbp:null,redirects:{},clock:clock()}).puts;
+        return { ops: [...[approved, ...old].map((row) => ({ op: "put", table: "prRelease", row })),...work.map(row=>({op:'put',table:'workItem',row}))], result: { approved, superseded: old.map((v) => v.version) } };
       }, { dryRun });
       const { approved, superseded } = out.result;
       return json({
