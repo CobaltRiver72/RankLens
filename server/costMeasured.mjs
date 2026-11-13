@@ -36,7 +36,7 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
  *   vault?: { read(names: string[]): Promise<{ tables: Record<string, any[]> } | null> } | null,
  * }} o
  */
-export function createCostMeasurer({ market: marketOf = null, ai: aiOf = null, vault = null, spend = null }) {
+export function createCostMeasurer({ market: marketOf = null, ai: aiOf = null, slack: slackOf = null, vault = null, spend = null }) {
   /** Every measured item in the months `from`..`to` (yyyy-mm, inclusive). @returns {Promise<{ items: object[], problems: string[] }>} */
   async function measured(from, to) {
     // The stores start after the server is listening, so they are looked up on every call.
@@ -60,6 +60,19 @@ export function createCostMeasurer({ market: marketOf = null, ai: aiOf = null, v
         problems.push(`${name} could not be read (${String(e?.message || e)})`);
       }
     };
+    if (slackOf) await attempt("Slack bot AI usage", () => {
+      const slack = typeof slackOf === "function" ? slackOf() : slackOf;
+      if (!slack) throw new Error("Slack usage store is not ready");
+      const months = new Map();
+      for (const row of slack.aiUsage()) {
+        const m = row.day.slice(0,7);
+        if(m < from || m > to) continue;
+        const current = months.get(m) ?? {usd:0,calls:0};
+        current.usd += row.usd; current.calls += row.calls; months.set(m,current);
+      }
+      for(const [m,total] of months) add(m,{vendor:"OpenAI",category:"ai",feature:"slack-bot",amount:total.usd,
+        how:`${total.calls} AI calls at their recorded token rates, including cached input and reasoning. Pacific days. Calculated usage, not an invoice; Costs → AI costs shows unknown calls separately.`});
+    });
 
     if (market?.db) {
       const db = market.db;

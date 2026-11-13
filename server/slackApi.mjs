@@ -16,6 +16,7 @@
 
 import { SLACK_SWITCHES } from "./slackScheduler.mjs";
 import { REQUEST_STATUSES } from "./slackStore.mjs";
+import { monthContext } from "./slackTools.mjs";
 
 export function createSlackApi({ store, bot, sendJson, log = console }) {
   async function body(req) {
@@ -41,6 +42,13 @@ export function createSlackApi({ store, bot, sendJson, log = console }) {
     try {
       if (!store) return sendJson(res, 503, { ok: false, code: "slack-unavailable", message: "The Slack store did not open on this server." }), true;
       if (p === "/api/slack/status" && req.method === "GET") return sendJson(res, 200, { ok: true, ...bot.status(), team: store.team(), requests: store.counts() }), true;
+      if (p === "/api/slack/ai-usage" && req.method === "GET") return sendJson(res,200,{ok:true,...store.aiCostReport({month:q("month")??monthContext().thisMonth,limit:q("limit"),offset:q("offset")})}),true;
+      if (p === "/api/slack/models/test" && req.method === "POST") {
+        const b = await body(req), model = String(b.model??"").trim();
+        if(!/^[A-Za-z0-9._:-]{1,60}$/.test(model))return sendJson(res,400,{ok:false,message:"Choose a model first."}),true;
+        const result = await bot.testModel(model);
+        return sendJson(res,result.ok?200:400,{...result,message:result.message??result.error}),true;
+      }
       if (p === "/api/slack/settings" && req.method === "PUT") {
         const b = await body(req);
         for (const key of SLACK_SWITCHES) if (key in b) {

@@ -1595,7 +1595,7 @@ async function startCosts() {
     const { setApiUse } = await import("./apiUseSink.mjs");
     apiUseLog = openApiUse(costStore.db);
     setApiUse(apiUseLog);
-    const measurer = createCostMeasurer({ market: () => marketStoreRef, ai: () => aiStoreRef, vault: reader, spend: spendLedger });
+    const measurer = createCostMeasurer({ market: () => marketStoreRef, ai: () => aiStoreRef, slack: () => slackStore, vault: reader, spend: spendLedger });
     spendApi = createSpendApi({ ledger: spendLedger, vault: reader, balance: () => dfsBalanceNow(false), measurer, market: () => marketStoreRef, sendJson: json });
     v1Api.add(...spendApi.v1Routes);
     costApi = createCostApi({ store: costStore, measurer, vault: reader, sendJson: json, spend: () => spendApi, usage: () => apiUseLog });

@@ -18,13 +18,15 @@ import { Comparison } from "@/views/costs/Comparison";
 import { Platforms } from "@/views/costs/Platforms";
 import { Spend } from "@/views/costs/Spend";
 import { ApiUse } from "@/views/costs/ApiUse";
+import { AiCosts } from "@/views/costs/AiCosts";
 import { Loading } from "@/views/costs/ui";
 
-type Tab = "overview" | "spend" | "usage" | "ledger" | "platforms" | "comparison";
+type Tab = "overview" | "spend" | "usage" | "ai" | "ledger" | "platforms" | "comparison";
 const TABS: TabItem<Tab>[] = [
   { id: "overview", label: "Overview" },
   { id: "spend", label: "DataForSEO spend" },
   { id: "usage", label: "API usage" },
+  { id: "ai", label: "AI costs" },
   { id: "ledger", label: "Ledger" },
   { id: "platforms", label: "Platforms" },
   { id: "comparison", label: "Comparison" },
@@ -68,6 +70,7 @@ export function Costs() {
         ))}
       {tab === "spend" && <Spend clients={data?.clients ?? []} refreshKey={key} />}
       {tab === "usage" && <ApiUse refreshKey={key} month={month} months={months} thisMonth={thisMonth} onMonth={setMonth} />}
+      {tab === "ai" && <AiCosts refreshKey={key} report={data?.report.month === month ? data.report : null} onRefresh={refresh} month={month} months={months} thisMonth={thisMonth} onMonth={setMonth} />}
       {tab === "ledger" && <Ledger clients={data?.clients ?? []} refreshKey={key} onChanged={refresh} />}
       {tab === "platforms" && <Platforms refreshKey={key} onChanged={refresh} />}
       {tab === "comparison" && <Comparison refreshKey={key} onChanged={refresh} />}

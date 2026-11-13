@@ -30,6 +30,7 @@ let slackFails = false;
 const users = { UCARLOS01: "Carlos Real", UKALRAJ01: "Kalraj Virk", UBOT00001: "RankLens" };
 let threadReplies = [];
 let threadReadFails = false;
+let switchDuringTool = null;
 
 const jres = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
 const fetchImpl = async (url, init = {}) => {
@@ -50,6 +51,7 @@ const fetchImpl = async (url, init = {}) => {
     assert.equal(init.headers.authorization, `Bearer ${OPENAI}`);
     const body = JSON.parse(init.body);
     openaiCalls.push(body);
+    if (switchDuringTool) { const change = switchDuringTool; switchDuringTool = null; change(); }
     const next = openaiScript.shift();
     assert.ok(next, "the AI was called more often than the test scripted");
     return jres(next);
@@ -380,6 +382,17 @@ async function apiCall(method, pathname, body) {
 
 // ---- model selection and model-specific tool requests -------------------------------------------------------------------------------
 {
+  reset();
+  store.setSetting("model", "gpt-6-luna");
+  switchDuringTool = () => store.setSetting("model", "gpt-5-nano");
+  openaiScript = [callTool("tracked_keywords", { project: "NVS", summary: false }), say("NVS is #3.")];
+  await slackPost(mention("where does NVS rank?"));
+  assert.ok(openaiCalls.every(r => r.model === "gpt-6-luna"), "a settings change cannot switch models halfway through an answer");
+  reset();
+  openaiScript = [say("The next answer uses nano.")];
+  await slackPost(mention("hello, which clients do we have?"));
+  assert.equal(openaiCalls[0].model, "gpt-5-nano", "the next Slack answer uses the new saved selection");
+  store.setSetting("model", null);
   const st = (await apiCall("GET", "/api/slack/status")).body;
   assert.equal(st.defaultModel, "gpt-6-luna");
   assert.ok(st.models.some((m) => m.id === "gpt-6-luna" && m.inPerMillion === 0.1 && m.outPerMillion === 0.5));
@@ -409,10 +422,10 @@ async function apiCall(method, pathname, body) {
     }
     if (id.startsWith("gpt-5-nano")) assert.ok((await spend.status()).openaiUsd - before >= 2 * 4096 * 0.4 / 1e6, "reserve includes the reasoning/output allowance for both calls");
   }
-  assert.equal(costOf("gpt-5-nano", { prompt_tokens: 10_000_000, completion_tokens: 1_000_000 }), 0.9);
-  assert.equal(costOf("gpt-6-luna", { prompt_tokens: 10_000_000, completion_tokens: 1_000_000 }), 1.5);
+  assert.ok(Math.abs(costOf("gpt-5-nano", { prompt_tokens: 10_000, completion_tokens: 1_000 }) * 1000 - 0.9) < 1e-12);
+  assert.equal(costOf("gpt-6-luna", { prompt_tokens: 10_000, completion_tokens: 1_000 }) * 1000, 1.5);
   assert.equal(costOf("gpt-5-nano-2025-08-07", { prompt_tokens: 1_000_000, completion_tokens: 1_000_000 }), 0.45);
-  assert.equal(costOf("gpt-6-luna", { prompt_tokens: 1_000_000, prompt_tokens_details: { cached_tokens: 500_000 }, completion_tokens: 100_000 }), 0.105);
+  assert.equal(costOf("gpt-6-luna", { prompt_tokens: 100_000, prompt_tokens_details: { cached_tokens: 50_000 }, completion_tokens: 10_000 }), 0.0105);
   store.setSetting("model", null);
   ok("both models: saved selection, complete tool loop, compatible parameters, pricing, caching, retirement notice, and full output reservation");
 }
