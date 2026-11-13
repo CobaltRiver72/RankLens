@@ -8,7 +8,9 @@ import {openReportStore} from '../server/reportStore.mjs';
 const input=monthlyInput(), report=buildReport(input), before=JSON.stringify(report);
 const edited={...report,headline:['October work included tracking setup and 10 cloud links. 42 clicks and 19 reviews.'],builtHeadline:[],custom:{order:[],hidden:[],notes:{},charts:{donut:true,bars:true},numberStrip:['links','work','clicks'],blocks:[{id:'custom1',title:'Owner note',text:'We built 20 business listings. The shop earned 35 reviews.',after:'next',on:true}],priorities:[{text:'10 cloud links; 20 business listings.',date:'In November 2026'}]}} as typeof report;
 const html=renderReportHtml(edited);
-assert.doesNotMatch(html,/Coming from ChatGPT|10 cloud links|20 business listings|New links confirmed live|Pieces of work finished/);
+// The owner's own headline keeps its "10 cloud links" word for word; the owner's note block and priority still lose their work counts.
+assert.doesNotMatch(html,/Coming from ChatGPT|20 business listings|New links confirmed live|Pieces of work finished/);
+assert.equal(html.split('10 cloud links').length-1,1,'the count survives only in the owner\'s headline');
 assert.ok(html.includes(CLOUD_NEXT)); assert.ok(html.includes('42 clicks and 19 reviews')); assert.ok(html.includes('The shop earned 35 reviews.'));
 assert.ok(html.includes(CLOUD_DEFINITION));assert.equal(JSON.stringify(report),before);
 const fragment='<p>We built <strong>10</strong> cloud links and 20 business listings. Results: 42 clicks, 19 reviews, 3 AI answers, rank 2 on October 10.</p><table><caption>Built 7 articles</caption><tr><th>Backlinks</th><th>Clicks</th></tr><tr><td>14</td><td>42</td></tr></table>';

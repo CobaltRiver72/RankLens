@@ -40,9 +40,10 @@ assert.equal((await svc.layoutRead(id)).warnings.some(w=>w.includes("stale ranki
 await svc.editHeadline({...id,lines:["October work included tracking setup and 10 cloud links, with 123 clicks."]});
 const volumeItem=(await svc.layoutRead(id)).editable.find(i=>i.kind==='text'&&i.auto.includes('10 cloud links'));assert.ok(volumeItem);
 await svc.editDraft({...id,patch:{content:{[volumeItem.id]:{text:'Owner built 10 cloud links. Results: 123 clicks.'}}}});
-const volumeHtml=store.get(p.id,id.month,{body:true}).html;assert.match(volumeHtml,/Owner built cloud links/);assert.match(volumeHtml,/123 clicks/);assert.doesNotMatch(volumeHtml,/10 cloud links/);
+const volumeHtml=store.get(p.id,id.month,{body:true}).html;// The owner's own headline words are kept exactly as written, a work count included (2026-11-13: Buffalo Car Care); the work-volume guard still holds for every other part.
+assert.match(volumeHtml,/Owner built 10 cloud links\. Results: 123 clicks\./);
 const effective=(await svc.layoutRead(id)).editable.find(i=>i.id===volumeItem.id);assert.equal(effective?.source,'draft');assert.match(effective.auto,/10 cloud links/);assert.doesNotMatch(effective.text,/10 cloud links/);assert.match(effective.text,/123 clicks/);
-await svc.editDraft({...id,patch:{content:{[volumeItem.id]:null}}});assert.match(store.get(p.id,id.month,{body:true}).html,/October work included tracking setup and cloud links/);
+await svc.editDraft({...id,patch:{content:{[volumeItem.id]:null}}});assert.match(store.get(p.id,id.month,{body:true}).html,/October work included tracking setup and 10 cloud links, with 123 clicks\./);
 await svc.editHeadline({...id,lines:[]});
 store.approve({client:p.id,month:id.month,by:"owner",now:Date.now()});
 const locked=store.get(p.id,id.month,{body:true}).html;

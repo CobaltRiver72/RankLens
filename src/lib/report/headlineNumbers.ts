@@ -39,14 +39,3 @@ export function explainRankingCoverage(line:string,s:NonNullable<ClientReport['r
  return line.replace(phrase,()=>s.googleChecked===0?`Your ${s.tracked} searches have not been checked on Google yet`:`${s.googlePage1Now} of your ${s.tracked} searches are on page 1 of Google`);
 }
 
-/**
- * True when the headline is the owner's own words: it is neither the line the report built nor that line with its numbers refreshed. An owner's words are never
- * rewritten by the page or by a rebuild; stale numbers are flagged (headlineNumberWarnings) and refreshed only when the owner asks (resyncNumbers).
- */
-export function ownerHeadline(r: ClientReport): boolean {
-  if (!r.builtHeadline) return false;
-  const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
-  return !same(r.headline, r.builtHeadline) && !same(r.headline, syncHeadlineNumbers(r.builtHeadline, r));
-}
-/** The numbers of a report's own lines refreshed; the owner's edited lines come back untouched. */
-export const syncUnlessOwner = (lines: string[], r: ClientReport, owner = ownerHeadline(r)): string[] => (owner ? lines : syncHeadlineNumbers(lines, r));
