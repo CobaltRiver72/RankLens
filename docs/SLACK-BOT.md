@@ -45,7 +45,7 @@ GPT-5 nano $0.05 input / $0.40 output ($0.005 cached input). The $1.50 and $0.90
 Settings are examples for 1,000 AI calls of 10,000 input and 1,000 output tokens each, before caching.
 One Slack answer can use several AI calls. Completion usage includes billable reasoning tokens.
 
-Chat Completions tool calling uses `reasoning_effort: none` for Luna. GPT-5 nano uses `minimal`,
+Chat Completions tool calling uses `reasoning_effort: none` for Luna. GPT-5 nano uses `low`,
 omits temperature, and allows 4,096 completion tokens so reasoning leaves room for the answer.
 The spending guard reserves the full allowance. Dated model IDs use the same pricing and request settings.
 The OpenAI connection test also reports whether the account lists each model; this is a free model-list call.

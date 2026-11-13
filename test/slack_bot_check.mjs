@@ -409,7 +409,7 @@ async function apiCall(method, pathname, body) {
     for (const req of openaiCalls) {
       assert.equal(req.model, id);
       if (id.startsWith("gpt-5-nano")) {
-        assert.equal(req.reasoning_effort, "minimal");
+        assert.equal(req.reasoning_effort, "low");
         assert.ok(!("temperature" in req), "original GPT-5 rejects temperature");
         assert.equal(req.max_completion_tokens, 4096);
       } else if (id === "gpt-6-luna") {

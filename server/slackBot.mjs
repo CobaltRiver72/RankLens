@@ -67,7 +67,7 @@ export const costOf = (model, usage) => {
 
 /** The original GPT-5 requires reasoning and rejects temperature; Luna supports tools here with reasoning off. */
 function modelOptions(model) {
-  if (baseModel(model) === "gpt-5-nano") return { reasoning_effort: "minimal", max_completion_tokens: 4096, service_tier: "default" };
+  if (baseModel(model) === "gpt-5-nano") return { reasoning_effort: "low", max_completion_tokens: 4096, service_tier: "default" };
   if (baseModel(model) === "gpt-6-luna") return { reasoning_effort: "none", max_completion_tokens: 900, service_tier: "default" };
   return { temperature: 0.2, max_completion_tokens: 900 };
 }
@@ -619,18 +619,18 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       if (testingModel) return {ok:false,error:"A model test is already running. Try again shortly."};
       testingModel = true;
       try {
-        const proof = crypto.randomBytes(8).toString("hex");
-        const definitions = [{type:"function",function:{name:"ranklens_model_check",description:"Read the test value.",parameters:{type:"object",properties:{},additionalProperties:false}}}];
-        const messages = [{role:"system",content:"Call ranklens_model_check once. After it returns, reply with its value exactly."},{role:"user",content:"Check the tool connection."}];
+        const proof = String(crypto.randomInt(100,1000));
+        const definitions = [{type:"function",function:{name:"ranklens_model_check",description:"Read the saved rank for a synthetic RankLens test keyword.",parameters:{type:"object",properties:{},additionalProperties:false}}}];
+        const messages = [{role:"system",content:"For this connection test, call ranklens_model_check once to read a saved rank. After it returns, reply with its value as digits only. Never guess the rank."},{role:"user",content:"What is the saved rank for the test keyword?"}];
         const options = {modelId,definitions,purpose:"model-test"};
         const first = await chat(messages,{type:"function",function:{name:"ranklens_model_check"}},options);
         if(!first.ok)return {ok:false,error:first.error??first.reason??"Daily AI allowance reached."};
         const calls = first.message.tool_calls??[];
         if(calls.length!==1||calls[0].function?.name!=="ranklens_model_check")return {ok:false,error:"The model did not complete the requested tool call."};
-        messages.push(first.message,{role:"tool",tool_call_id:calls[0].id,content:JSON.stringify({value:proof})});
+        messages.push(first.message,{role:"tool",tool_call_id:calls[0].id,content:JSON.stringify({keyword:"RankLens connection test",value:proof})});
         const second = await chat(messages,"none",options);
         if(!second.ok)return {ok:false,error:second.error??second.reason??"Daily AI allowance reached."};
-        if(!String(second.message.content??"").includes(proof))return {ok:false,error:"The model did not read the tool result correctly."};
+        if(!String(second.message.content??"").includes(proof))return {ok:false,error:"The model did not read the tool result correctly.",diagnostics:{finishReason:second.finish,reply:safeText(String(second.message.content??"").slice(0,300))}};
         return {ok:true,model:modelId,toolCalling:true,costUsd:first.usd===null||second.usd===null?null:first.usd+second.usd,
           message:`${modelId} passed: it called a tool and read the result. Test usage is recorded in AI costs.`};
       } finally {testingModel=false;}
