@@ -117,3 +117,23 @@ one-at-a-time Chrome path as reports and return a polite busy reply.
 
 `refresh_report` rebuilds the named month's draft with the app's free build function, then
 attaches a DRAFT PDF. No month means the last full month. Approved reports remain locked.
+
+## Digests and alerts
+
+The in-process minute sweep sends each person's DM during their local 9 AM hour. Team time
+zones are optional, validated IANA names. Defaults: Asia/Karachi for Ali and Naveed;
+America/Los_Angeles for others. Kalraj gets a daily review queue; Carlos gets a Monday
+9 AM queue. Other members get tasks that fit Does, routed requests and new requests.
+
+Stored-data alerts are checked every 15 minutes: money keywords crossing into the top 3 or
+map pack, leaving page 1, comparable grid top-3 share falling by 20 percentage points,
+dated GBP changes, failed tracking and any daily limit at 80%. Wins include words Ali can
+review and send himself. The channel defaults to #ranklens-alerts; invite the bot there.
+Each digest and alert kind has a switch in Settings → Slack bot.
+
+SQLite keeps digest, alert and reminder delivery keys before each Slack send. This prevents
+duplicates after restarts, including an uncertain network result. A send interrupted after
+its key is claimed is not automatically repeated: inspect Slack and the last problem before
+resending by hand. The bot does not claim exactly-once delivery across a network failure.
+Alert history is kept for daily and weekly queues. First observation sets the rank/grid
+baseline; new changes are compared only within the same source and grid settings.

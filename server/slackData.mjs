@@ -12,7 +12,7 @@ export function createSlackData({get, reads, readReport, now = Date.now}) {
   return async function readClient(id) {
     const q = encodeURIComponent(id), unavailable = [];
     const read = async (key,fn) => {try {return await fn();} catch {unavailable.push(key);return null;}};
-    const [info,setup,website,gbp,rankings,grids,work,report] = await Promise.all([
+    const [info,setup,website,gbp,rankings,grids,work,report,roster,health,changes] = await Promise.all([
       read('client facts',()=>parse('get_project',{project:id})),
       read('setup',()=>parse('onboarding_status',{project:id})),
       read('website',()=>get(`/api/linkmap/site-plan?client=${q}`)),
@@ -25,7 +25,11 @@ export function createSlackData({get, reads, readReport, now = Date.now}) {
         return rows;
       }),
       read('report',()=>readReport(id,monthContext(now()).lastMonth)),
+      read('roster',()=>parse('list_tracked_keywords',{project:id,positions:false})),
+      read('health',()=>parse('tracking_health_check',{project:id})),
+      read('changes',()=>get(`/api/market/changes?client=${q}&from=${now()-7*86400_000}`)),
     ]);
-    return {info,setup,website,gbp,rankings,grids,tasks:work??[],report,services:info?.serviceTerms,competitors:info?.competitorDomains,gbpLink:info?.business?.hasMap ?? info?.business?.gbpUrl ?? null,gbpAccess:info?.business?.gbpAccess === true,unavailable};
+    if (rankings?.columns) rankings.rows=rankings.rows.map(r=>Array.isArray(r)?Object.fromEntries(rankings.columns.map((k,i)=>[k,r[i]])):r);
+    return {info,setup,website,gbp,rankings,grids,health,changes,moneyKeywords:(roster?.keywords??[]).filter(k=>k.tier==='money').map(k=>k.query ?? k.keyword),tasks:work??[],report,services:info?.serviceTerms,competitors:info?.competitorDomains,gbpLink:info?.business?.hasMap ?? info?.business?.gbpUrl ?? null,gbpAccess:info?.business?.gbpAccess === true,unavailable};
   };
 }

@@ -1413,7 +1413,9 @@ async function startSlack() {
       return reportsApi.pdfFor({client,month});
     }
   });
-  slackBot = createSlackBot({ store: slackStore, spend: companion.spend, tools, workflow, sendJson: json, publicUrl: PUBLIC_BASE_URL });
+  const {createSlackScheduler} = await import("./slackScheduler.mjs");
+  const scheduler = createSlackScheduler({store:slackStore,listClients,workflow,spend:companion.spend});
+  slackBot = createSlackBot({ scheduler, store: slackStore, spend: companion.spend, tools, workflow, sendJson: json, publicUrl: PUBLIC_BASE_URL });
   slackApi = createSlackApi({ store: slackStore, bot: slackBot, sendJson: json });
   slackBot.start();
   console.log("[ranklens] slack      bot ready (answers once the Slack and OpenAI keys are saved)");

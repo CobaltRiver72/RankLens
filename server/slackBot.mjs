@@ -19,6 +19,8 @@
 //   - the one file it sends is a stored monthly report's PDF (the report_pdf tool), into the thread it was asked in; a draft is marked DRAFT.
 // ---------------------------------------------------------------------------
 
+import {settingsFor} from "./slackScheduler.mjs";
+import {safeText} from "./slackWorkflow.mjs";
 import crypto from "node:crypto";
 import { monthContext } from "./slackTools.mjs";
 import { sweetReply } from "./slackLove.mjs";
@@ -174,7 +176,7 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
  * @param {typeof fetch} [o.fetchImpl]
  * @param {(res, code, body) => unknown} o.sendJson
  */
-export function createSlackBot({ store, spend, tools, env = process.env, fetchImpl = globalThis.fetch, sendJson, now = Date.now, log = console, publicUrl = "", workflow = null }) {
+export function createSlackBot({ store, spend, tools, env = process.env, fetchImpl = globalThis.fetch, sendJson, now = Date.now, log = console, publicUrl = "", workflow = null, scheduler = null }) {
   const state = { lastEventAt: null, lastReplyAt: null, lastError: null, handled: 0, botUserId: null };
   const inFlight = new Set();
   const seenMessages = new Map(); // channel:ts → at, so an app_mention and a message for the same message answer once
@@ -315,8 +317,8 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       const r = await chat(messages, force ? { type: "function", function: { name: force } } : "auto");
       if (r.capped) return { text: POLITE_CAP, logged };
       if (!r.ok) {
-        state.lastError = r.error;
-        log.warn?.(`[slack] ${r.error}`);
+        state.lastError = safeText(r.error);
+        log.warn?.(`[slack] ${safeText(r.error)}`);
         return { text: POLITE_ERROR, logged };
       }
       const msg = r.message;
@@ -385,14 +387,14 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
         // What report_pdf needs from the bot: attach a file in this thread, and keep a problem for Settings (never a key).
         uploadFile: (f) => uploadFile({ ...f, channel, threadTs }),
         noteError: (m) => {
-          state.lastError = String(m).slice(0, 200);
+          state.lastError = safeText(m).slice(0, 200);
           log.warn?.(`[slack] ${state.lastError}`);
         },
       };
       const { text: reply } = await answer({ asker: ownerLike ? { ...asker, role: "owner" } : asker, ctx, history: hist.length ? hist : [{ role: "user", content: `${asker.name}: ${text}` }] });
       await post(channel, threadTs, reply);
     } catch (e) {
-      state.lastError = String(e?.message || e).slice(0, 200);
+      state.lastError = safeText(e?.message || e).slice(0, 200);
       log.warn?.(`[slack] ${state.lastError}`);
       try {
         await post(channel, threadTs, POLITE_ERROR);
@@ -470,14 +472,20 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       return true;
     } catch (e) {
       store.noteTry(r.id);
-      state.lastError = String(e?.message || e).slice(0, 200);
+      state.lastError = safeText(e?.message || e).slice(0, 200);
       log.warn?.(`[slack] could not post the notice for #${r.id}: ${state.lastError}`);
       return false;
     }
   }
   async function sweep() {
     for (const r of store.pendingNotices()) await notify(r);
-    if (token()) await workflow?.reminders(post);
+    if (token()) {
+      await workflow?.reminders(post);
+      await scheduler?.tick({post,dm:async(user,text)=>{
+        const dm=await slack("conversations.open",{users:user});
+        await post(dm.channel.id,undefined,text);
+      }});
+    }
   }
   let timer = null;
 
@@ -504,6 +512,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       return {
         configured: { slackToken: !!token(), signingSecret: !!env.SLACK_SIGNING_SECRET, openai: !!env.OPENAI_API_KEY },
         ready: !!token() && !!env.SLACK_SIGNING_SECRET && !!env.OPENAI_API_KEY,
+        automation: settingsFor(store),
         model: model(),
         aiSpend: aiSpendSummary(store.aiUsage?.() ?? [], monthContext(now())),
         sendDraftPdfs: store.setting("sendDraftPdfs") !== "0",

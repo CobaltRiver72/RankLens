@@ -14,6 +14,7 @@
 // A request is never deleted. The change is Kalraj's: made from the app, or by Claude on his say-so (the MCP's update_request).
 // ---------------------------------------------------------------------------
 
+import { SLACK_SWITCHES } from "./slackScheduler.mjs";
 import { REQUEST_STATUSES } from "./slackStore.mjs";
 
 export function createSlackApi({ store, bot, sendJson, log = console }) {
@@ -42,11 +43,17 @@ export function createSlackApi({ store, bot, sendJson, log = console }) {
       if (p === "/api/slack/status" && req.method === "GET") return sendJson(res, 200, { ok: true, ...bot.status(), team: store.team(), requests: store.counts() }), true;
       if (p === "/api/slack/settings" && req.method === "PUT") {
         const b = await body(req);
+        for (const key of SLACK_SWITCHES) if (key in b) {
+          if (typeof b[key] !== 'boolean') throw Object.assign(new Error(`${key} must be true or false.`),{status:400});
+        }
+        if ('alertsChannel' in b && (typeof b.alertsChannel !== 'string' || !/^(#[a-z0-9_-]{1,80}|[CG][A-Z0-9]{5,})$/.test(b.alertsChannel))) throw Object.assign(new Error('Choose a channel like #ranklens-alerts, or its channel id.'),{status:400});
+        for (const key of SLACK_SWITCHES) if (key in b) store.setSetting(key,b[key]?'1':'0');
+        if ('alertsChannel' in b) store.setSetting('alertsChannel',b.alertsChannel);
         if ("sendDraftPdfs" in b) {
           if (typeof b.sendDraftPdfs !== "boolean") return sendJson(res, 400, { ok: false, code: "sendDraftPdfs", message: "sendDraftPdfs must be true or false." }), true;
           store.setSetting("sendDraftPdfs", b.sendDraftPdfs ? null : "0"); // on is the default: nothing stored
         }
-        if ("model" in b || !("sendDraftPdfs" in b)) {
+        if ("model" in b) {
           const m = String(b.model ?? "").trim();
           if (m && !/^[A-Za-z0-9._:-]{1,60}$/.test(m)) return sendJson(res, 400, { ok: false, code: "model", message: "That is not a model name (for example gpt-4.1-mini)." }), true;
           store.setSetting("model", m || null);
