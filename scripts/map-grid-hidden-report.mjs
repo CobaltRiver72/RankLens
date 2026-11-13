@@ -65,7 +65,7 @@ for (const p of projects) {
   const shown = picked.filter((s) => !out.has(s.keyword.trim().toLowerCase().replace(/\s+/g, " ")));
   if (!shown.length) wholeSection++;
   console.log(`${p.name}: ${shown.length ? `${hidden.length} grid${hidden.length === 1 ? "" : "s"} left out, ${shown.length} still shown` : "EVERY grid left out: no map section"}`);
-  for (const h of hidden) console.log(`  hidden: "${h.keyword}": the ${h.scannedOn} scan (${h.scanId}) found the shop nowhere; the ${h.laterOn} scan (${h.laterId}) found it`);
+  for (const h of hidden) console.log(h.sameDay ? `  hidden: "${h.keyword}": the ${h.scannedOn} scan (${h.scanId}) found the shop nowhere, the same day as scans proven wrong` : `  hidden: "${h.keyword}": the ${h.scannedOn} scan (${h.scanId}) found the shop nowhere; the ${h.laterOn} scan (${h.laterId}) found it`);
   for (const s of shown) console.log(`  shown:  "${s.keyword}": ${new Date(s.finishedAt ?? s.startedAt).toISOString().slice(0, 10)}, top 3 at ${s.metrics?.shareTop3 ?? "?"}% of spots, found at ${s.metrics?.foundAt ?? "?"}%`);
   console.log("");
 }

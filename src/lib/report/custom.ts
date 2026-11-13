@@ -25,6 +25,7 @@ import { normaliseKpi, type KpiSpec } from "./kpi.ts";
 export const SECTION_IDS = [
   "baselineSetup",
   "overview",
+  "platformCards",
   "wins",
   "sources",
   "marketShare",

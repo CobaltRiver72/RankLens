@@ -15,7 +15,7 @@ export function packageReport(input:ClientReport):ClientReport {
  if(p?.state!=='set'&&n?.state!=='set')return r;
  const terms=p?.state==='set'?p.effective:null;
  const allowed=terms?.reportSections??(terms?.reportType==='short'?['overview','onpageWork','baselineSetup','wins','honest','next']:null);
- const hidden=allowed?SECTION_IDS.filter(s=>s!=='honest'&&!allowed.includes(s)):[];
+ const hidden=allowed?SECTION_IDS.filter(s=>s!=='honest'&&s!=='platformCards'&&!allowed.includes(s)):[];
  const custom={order:[],hidden:[],blocks:[],notes:{},charts:{donut:true,bars:true},...r.custom};
  custom.hidden=[...new Set([...(custom.hidden??[]),...hidden])];
  custom.blocks=custom.blocks.filter(b=>!allowed||allowed.includes(b.after)||b.after==='short');

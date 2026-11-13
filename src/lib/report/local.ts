@@ -183,6 +183,8 @@ export interface HiddenGrid {
   scannedOn: string;
   laterId: string;
   laterOn: string;
+  /** No re-scan of its own: hidden because other scans of the same day found the shop nowhere and were proven wrong. */
+  sameDay?: boolean;
 }
 /**
  * The grids of a month that cannot be trusted: a keyword whose newest scan of the month found the shop at 0 points while a later scan of the same grid (same keyword,
@@ -199,11 +201,23 @@ export function hiddenGridsOf(scans: readonly ReportGridScan[], month: string, m
     const later = scans.find((l) => norm(l.keyword) === norm(s.keyword) && (l.finishedAt ?? l.startedAt) >= nextStart && (l.metrics?.foundAt ?? 0) > 0 && !gridMismatch(l as never, s as never) && near(l.center, s.center));
     if (later) out.push({ keyword: s.keyword, scanId: s.id, scannedOn: day(at), laterId: later.id, laterOn: day(later.finishedAt ?? later.startedAt) });
   }
+  // A scan that found the shop nowhere on a day when other scans are PROVEN wrong (a later scan found the shop) is left out too, even with no
+  // later re-scan of its own: it is the same broken batch (DecoTinting, 30 Oct 2026: 7 scans at 0%, 5 re-scanned and found). It would otherwise
+  // show the client a map where their shop appears nowhere.
+  const badDays = new Map(out.map((h) => [h.scannedOn, h]));
+  if (badDays.size) for (const s of pickGridKeywords(scans, month, main, 999)) {
+    const at = s.finishedAt ?? s.startedAt;
+    const proven = badDays.get(day(at));
+    if (!proven || out.some((h) => h.scanId === s.id) || !(s.metrics?.foundAt === 0 && s.metrics.points > 0) || at >= nextStart) continue;
+    out.push({ keyword: s.keyword, scanId: s.id, scannedOn: day(at), laterId: proven.laterId, laterOn: proven.laterOn, sameDay: true });
+  }
   return out;
 }
 const monthName = (month: string) => new Date(`${month}-01T00:00:00Z`).toLocaleString("en-US", { month: "long", timeZone: "UTC" });
 /** The sentence for whoever reviews the report: which grid is left out and why, in plain words. */
-export const hiddenGridNote = (keyword: string, month: string) => `Map grid for "${keyword}" hidden: the ${monthName(month)} scan found the shop nowhere, but a later scan found it. Check that scan.`;
+export const hiddenGridNote = (keyword: string, month: string, sameDay = false) => sameDay
+  ? `Map grid for "${keyword}" hidden: the ${monthName(month)} scan found the shop nowhere, on the same day as other scans that a later scan proved wrong. Check that scan.`
+  : `Map grid for "${keyword}" hidden: the ${monthName(month)} scan found the shop nowhere, but a later scan found it. Check that scan.`;
 export const isHiddenGridNote = (n: string) => /^Map grid for ".*" hidden: /.test(n);
 
 /** Read every local source a client has; one that is missing or fails is left out (the rest of the report stands). */
@@ -254,7 +268,7 @@ export async function readLocalInput(
     );
     for (const g of got) if (g) gridPictures.push(g);
   }
-  if (o.month) for (const h of hidden) notes.push(hiddenGridNote(h.keyword, o.month));
+  if (o.month) for (const h of hidden) notes.push(hiddenGridNote(h.keyword, o.month, h.sameDay));
   return { grid, gbp, shots, ...(gridPictures.length ? { gridPictures } : {}), ...(notes.length ? { notes } : {}), ...(hiddenGrids.length ? { hiddenGrids } : {}) };
 }
 

@@ -447,7 +447,10 @@ export function buildReport(i: ReportInput): ClientReport {
     if (g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period)) notes.push(`${monthLabel(i.month)} has ${daysOf(g.period)} days counted and ${monthLabel(prevMonth(i.month))} ${daysOf(g.prevPeriod)}, so changes compare monthly totals. Daily-rate changes are recorded separately.`);
     if (periods.partial) notes.push(`Google's numbers run to ${g.period.end}: the last days of ${monthLabel(i.month)} aren't settled yet (Google reports with a delay of about 3 days).`);
     const c = search.vsPrevious;
-    head(95, `${fmt(g.totals.clicks)} people clicked through to your site from Google in ${monthLabel(i.month)}${c?.clicks != null ? `, ${c.clicks >= 0 ? "up" : "down"} ${Math.abs(c.clicks)}% compared with ${monthWord(prevMonth(i.month), i.month)}` : ""}. You appeared in Google ${fmt(g.totals.impressions)} times${c?.clicks != null && c.clicks <= -DIP ? ". We saw the dip, and the honest part below says what we are doing about it" : ""}.`, "traffic");
+    // A small earlier month makes a silly percentage ("up 1133.3%" from 3 clicks): under 20 clicks before, say the numbers instead.
+    const prevClicks = g.prevTotals?.clicks;
+    const clickChange = c?.clicks == null ? "" : prevClicks != null && prevClicks < 20 ? `, ${g.totals.clicks >= prevClicks ? "up" : "down"} from ${fmt(prevClicks)} in ${monthWord(prevMonth(i.month), i.month)}` : `, ${c.clicks >= 0 ? "up" : "down"} ${Math.abs(c.clicks)}% compared with ${monthWord(prevMonth(i.month), i.month)}`;
+    head(95, `${fmt(g.totals.clicks)} people clicked through to your site from Google in ${monthLabel(i.month)}${clickChange}. You appeared in Google ${fmt(g.totals.impressions)} times${c?.clicks != null && c.clicks <= -DIP ? ". We saw the dip, and the honest part below says what we are doing about it" : ""}.`, "traffic");
     if (!g.prevTotals || (!g.prevTotals.clicks && !g.prevTotals.impressions)) notes.push(`We have no Google numbers for ${monthLabel(prevMonth(i.month))}, so there is no comparison with the month before.`);
     if (search.wins.reachedPageOne.length && !i.rankings?.summary.reachedPage1.length) head(80, `${search.wins.reachedPageOne.length} search${search.wins.reachedPageOne.length === 1 ? "" : "es"} reached page 1 of Google.`);
   } else {
