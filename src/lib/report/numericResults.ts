@@ -129,6 +129,12 @@ function dropWhere(r:ClientReport,d:DropCard,kind:DropKind):string {
  if(kind==='position'&&s?.previous&&s.totals.position!=null&&s.previous.position!=null)return `Your average place on Google moved from ${n(s.previous.position,1)} to ${n(s.totals.position,1)}.`;
  return sentenceEnd(d.title);
 }
+/** The sentences of these parts once each: a sentence the hand-written text already says is not added again by an automatic one (compared without capitals or punctuation). */
+export function uniqueSentences(parts:readonly (string|null|undefined)[]):string {
+ const seen=new Set<string>(),out:string[]=[];
+ for(const part of parts)for(const sentence of String(part??'').split(/(?<=[.!?])\s+/)){const t=sentence.trim(),k=t.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();if(!k||seen.has(k))continue;seen.add(k);out.push(t);}
+ return out.join(' ');
+}
 export function groupedHonest(r:ClientReport,allDrops:readonly DropCard[]):DropCard|null {
  // Every card is read by what it is about; an AI card is dropped when the package shows no AI.
  const noAi=aiHidden(r);
@@ -145,8 +151,8 @@ export function groupedHonest(r:ClientReport,allDrops:readonly DropCard[]):DropC
  const leads=kinds.includes('leads')||kinds.includes('visits')||kinds.includes('leadRate')?leadDropAction(r.analytics):null;
  const where=[...new Set(drops.map((d,i)=>kinds[i]==='leads'?'':dropWhere(r,d,kinds[i])))].filter(Boolean);
  const action=drops.map(d=>d.whatWeDo).find(x=>x&&new RegExp(`\\b${next}\\b`,'i').test(x));
- const why=[stored,...(stored?[]:where.slice(0,3)),search.why,leads?.title].filter(Boolean).join(' ');
- const doing=[leads?.whatWeDo,action??(kinds.some(k=>['clicks','impressions','position'].includes(k))||search.why?search.action:kindAction(kinds))].filter(Boolean).join(' ');
+ const why=uniqueSentences([stored,...(stored?[]:where.slice(0,3)),search.why,leads?.title]);
+ const doing=uniqueSentences([leads?.whatWeDo,action??(kinds.some(k=>['clicks','impressions','position'].includes(k))||search.why?search.action:kindAction(kinds))]);
  return {title,why,whatWeDo:doing};
 }
 function kindAction(kinds:readonly DropKind[]):string {

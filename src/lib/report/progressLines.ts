@@ -58,7 +58,7 @@ function blogTitle(w: ProgressWork): string {
   if (t && !GENERIC_BLOG.test(t) && !GENERIC_BLOG.test(raw) && !/^blog post$/i.test(t)) return t;
   if (w.subjectKind === "page" && w.subjectValue) {
     const n = pageName(w.subjectValue, { cap: true });
-    if (n && !/^(?:home page|website page|page|a page on your site)$/i.test(n)) return n.replace(/\s+blog post$/i, "");
+    if (n && !/^(?:home page|website page|page|a page on your site)$/i.test(n)) return n.replace(/\s+blog post$/i, "").replace(/^"(.*)"$/, "$1");
   }
   return "";
 }

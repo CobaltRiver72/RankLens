@@ -184,6 +184,20 @@ export const SHARED_DOING = "We saw each of these. We are watching them and chec
  * A page as a client reads it: its name, never its address. "/window-tint/" is "the window tint page"; the home page is "the home page". With `cap`, for the start of a
  * table cell: "Window tint page". An address that has no readable name ("/p/48213") is "a page on your site".
  */
+/** Words a shop's blog titles always print in capitals, or in their own mixed case. */
+const TITLE_WORDS: Record<string, string> = { xpel: "XPEL", ppf: "PPF", uv: "UV", suv: "SUV", suvs: "SUVs", faq: "FAQ", faqs: "FAQs", diy: "DIY", ai: "AI", "3m": "3M", stek: "STEK", llumar: "LLumar", suntek: "SunTek", gtechniq: "Gtechniq", gyeon: "Gyeon", tesla: "Tesla", fl: "FL", ny: "NY", hd: "HD", vs: "vs", ev: "EV", evs: "EVs" };
+const SMALL = new Set(["a", "an", "and", "as", "at", "but", "by", "for", "in", "nor", "of", "on", "or", "the", "to", "vs"]);
+const QUESTION = /^(?:(?:does|do|did|is|are|was|were|can|could|should|will|would|what|why|when|which|who|where)\b|how (?:do|does|did|can|long|much|often|many|much|soon)\b)/i;
+/**
+ * A blog post's name from its web address: the slug's words in normal capitals ("does-xpel-ppf-turn-yellow-over-time" → "Does XPEL PPF Turn Yellow Over Time?"). It is the
+ * best the address allows: the page's own title is not stored with the report, so a brand name is capitalised only when it is one of the known ones above.
+ */
+export function blogTitleFromWords(words: string): string {
+  const parts = words.split(" ").filter(Boolean);
+  const t = parts.map((w, i) => TITLE_WORDS[w.toLowerCase()] ?? (i > 0 && SMALL.has(w.toLowerCase()) ? w.toLowerCase() : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())).join(" ");
+  return QUESTION.test(words) && !/[?!.]$/.test(t) ? `${t}?` : t;
+}
+
 export function pageName(address: string | null | undefined, o: { cap?: boolean; your?: boolean; title?: string } = {}): string {
   const raw = String(address ?? "").trim();
   let path = raw;
@@ -197,7 +211,7 @@ export function pageName(address: string | null | undefined, o: { cap?: boolean;
   const unreadable = !!seg && (!words || /^\d+$/.test(words) || /^[0-9a-f]{12,}$/.test(words));
   const blog = /\/(?:blogs?|news|articles?)\//i.test(path);
   const title = o.title?.replace(/\s*[|–]\s*.*$/, '').trim();
-  const t = title ? `${title}${blog && !/blog post$/i.test(title) ? ' blog post' : ''}` : !raw || (!seg && !raw) ? "page" : !seg ? "home page" : unreadable ? "website page" : `${words}${blog ? " blog post" : " page"}`;
+  const t = title ? (blog && !/blog post$/i.test(title) ? `"${title}" blog post` : title) : !raw || (!seg && !raw) ? "page" : !seg ? "home page" : unreadable ? "website page" : blog ? `"${blogTitleFromWords(words)}" blog post` : `${words} page`;
   const lead = t === "page on your site" ? "a " : o.your ? "your " : "the ";
   return o.cap ? t.charAt(0).toUpperCase() + t.slice(1) : lead + t;
 }

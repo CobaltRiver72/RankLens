@@ -12,6 +12,16 @@ import { esc, kpi } from "./brand/parts.ts";
 import { TO_CONFIRM, plainText as P } from "./brand/plain.ts";
 import { suppressNewReviews } from "./reviewQuality.ts";
 
+/**
+ * Google's attribute codes ("has_wheelchair_accessible_entrance") are never printed. A code becomes plain words with a capital first letter ("Wheelchair accessible
+ * entrance"): the has_/is_/offers_ lead-in goes, the underscores become spaces. A word that already reads as words is left alone.
+ */
+export function plainAttributeWords(line: string): string {
+  const words = (code: string) => code.replace(/^(?:has|is|offers|accepts|serves|requires|allows)_/i, "").replace(/_+/g, " ").trim();
+  const out = line.replace(/\b[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+\b/g, (code) => words(code));
+  return out === line ? line : out.replace(/^[a-z]/, (c) => c.toUpperCase());
+}
+
 export interface GbpBusinessRow {
   name: string;
   isYou: boolean;
@@ -142,7 +152,7 @@ export function buildGbpPart(b: GbpBodies, month: string): GbpReportPart | null 
         open: (cl.items ?? [])
           .filter((i) => i.state === "open")
           .slice(0, 5)
-          .map((i) => ({ line: P(i.label), topShops: i.count != null && i.of ? `${i.count} of ${i.of}` : null })),
+          .map((i) => ({ line: plainAttributeWords(P(i.label)), topShops: i.count != null && i.of ? `${i.count} of ${i.of}` : null })),
       }
     : null;
   const pr = b.profile;
