@@ -17,6 +17,16 @@ export interface ReportListRow {
   headlineEdited?: boolean;
   hasShare?: boolean;
 }
+export interface ApprovedReportVersion {
+  id: number;
+  client: string;
+  month: string;
+  approvedAt: number | null;
+  approvedBy: string | null;
+  preparedBy: string | null;
+  reopenedAt: number;
+  reopenedBy: string | null;
+}
 export interface StoredReport {
   client: string;
   month: string;
@@ -24,6 +34,7 @@ export interface StoredReport {
   builtAt: number;
   builds: number;
   approvedAt: number | null;
+  approvedVersions: ApprovedReportVersion[];
   preparedBy: string | null;
   headlineEdited: boolean;
   hasShare: boolean;
@@ -61,6 +72,8 @@ export async function reportBuildBackground(client:string,month:string,preparedB
 }
 export const reportHeadline = (client: string, month: string, lines: string[]) => call<{ report: StoredReport }>("POST", `/headline?client=${q(client)}&month=${q(month)}`, { lines });
 export const reportApprove = (client: string, month: string) => call<{ report: StoredReport }>("POST", `/approve?client=${q(client)}&month=${q(month)}`, { confirm: true });
+export const reportReopen = (client: string, month: string) => call<{ report: StoredReport }>("POST", `/reopen?client=${q(client)}&month=${q(month)}`, { confirm: true });
+export const reportVersion = (client: string, month: string, id: number) => call<{ version: ApprovedReportVersion & { html: string } }>("GET", `/version?client=${q(client)}&month=${q(month)}&id=${id}`);
 export const reportShare = (client: string, month: string, action: "new" | "revoke") => call<{ report: StoredReport }>("POST", `/share?client=${q(client)}&month=${q(month)}`, { action });
 /** Take a part out of a draft ("marketShare") or put it back: the draft is rebuilt so its headline and honest part agree. */
 export const reportSection = (client: string, month: string, section: "marketShare", hidden: boolean) => call<{ report: StoredReport }>("POST", `/section?client=${q(client)}&month=${q(month)}`, { section, hidden });
@@ -91,6 +104,7 @@ export interface LayoutSelection {
   available?: { publications?: (Omit<import("@/lib/pr/publicationEvidence").PublicationCampaign,"placements"> & {placements:(import("@/lib/pr/publicationEvidence").PublicationPlacement & {logoOptions:string[]})[]})[]; selected?: import("@/lib/pr/publicationEvidence").PublicationCampaign[]; selectedOrder?: string[]; logoLibrary?: string[]; keywords?: RankOption[] | string[]; scans?: GridOption[]; platforms?: string[]; items?: ({ id: string; line: string } | string)[] };
 }
 export interface ReportLayout {
+  approvedVersions: ApprovedReportVersion[];
   identityReview?: {query:string;clicks:number;impressions:number}[];
   readiness?: import("../report/health").ReportReadiness | null;
   policy?:{name:string;version:string};
