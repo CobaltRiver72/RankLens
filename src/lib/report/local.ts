@@ -196,7 +196,7 @@ export function hiddenGridsOf(scans: readonly ReportGridScan[], month: string, m
   for (const s of pickGridKeywords(scans, month, main, 999)) {
     const at = s.finishedAt ?? s.startedAt;
     if (!(s.metrics?.foundAt === 0 && s.metrics.points > 0) || day(at).slice(0, 7) !== month || at >= nextStart) continue;
-    const later = scans.find((l) => norm(l.keyword) === norm(s.keyword) && (l.finishedAt ?? l.startedAt) >= nextStart && (l.metrics?.foundAt ?? 0) > 0 && !gridMismatch(l, s) && near(l.center, s.center));
+    const later = scans.find((l) => norm(l.keyword) === norm(s.keyword) && (l.finishedAt ?? l.startedAt) >= nextStart && (l.metrics?.foundAt ?? 0) > 0 && !gridMismatch(l as never, s as never) && near(l.center, s.center));
     if (later) out.push({ keyword: s.keyword, scanId: s.id, scannedOn: day(at), laterId: later.id, laterOn: day(later.finishedAt ?? later.startedAt) });
   }
   return out;
