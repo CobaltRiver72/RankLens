@@ -147,11 +147,6 @@ function serviceRows(S: string[]): Map<string, [string, string]> {
   });
   return out;
 }
-/** The row of a results table that is this service in its home city ("Window Tinting" matches "Window tinting in Alpharetta"). */
-const homeRow = (rows: Map<string, [string, string]>, service: string): string | undefined => {
-  const s = service.toLowerCase();
-  return [...rows.keys()].find((k) => k.toLowerCase().startsWith(s.replace(/s$/, "") + " in ") || k.toLowerCase().startsWith(s + " in "));
-};
 const cleanCell = (s: string) => s.replace(/^Not in the top/, "Not in top");
 
 // ----------------------------------------------------------------------------------------------------------------------------------------------------
@@ -190,22 +185,33 @@ function mapTop3({ L, T }: Ctx): ConsistencyFinding[] {
   return [{ ...f, what: `${f.what} The Google results table shows ${table} search${table === 1 ? "" : "es"} in the top 3.` }];
 }
 
-/** Core services against results by service, row by row, for the same service in its home city (Google and map each). */
+/** The rows of results by service that are this service ("Window Tinting" matches "Window tinting in Alpharetta"). */
+const homeRows = (rows: Map<string, [string, string]>, service: string): string[] => {
+  const s = service.toLowerCase();
+  return [...rows.keys()].filter((k) => k.toLowerCase().startsWith(s.replace(/s$/, "") + " in ") || k.toLowerCase().startsWith(s + " in "));
+};
+
+/**
+ * Core services against results by service, for the same service (Google and map each). One rank per service per city: the core row is the home city's, so it must be
+ * the number one of that service's city rows shows. Told from the first row when none matches.
+ */
 function serviceRanks({ L }: Ctx): ConsistencyFinding[] {
   const core = serviceRows(sectionRange(L, /^\d+ · Your services/, [/^Part 2/, /^\d+ · /]).map(cleanCell));
   const res = serviceRows(sectionRange(L, /^\d+ · Search results/, [/^\d+ · /]).map(cleanCell));
   const out: ConsistencyFinding[] = [];
   for (const [svc, [g, m]] of core) {
-    const key = homeRow(res, svc);
-    if (!key) continue;
-    const [rg, rm] = res.get(key)!;
-    if (rg !== g) out.push({ where: `${SEC.core} and ${SEC.results}`, what: `${SEC.core} says ${svc} on Google ${g}; ${SEC.results} says "${key}" ${rg}.` });
-    if (rm !== m) out.push({ where: `${SEC.core} and ${SEC.results}`, what: `${SEC.core} says ${svc} map ${m}; ${SEC.results} says "${key}" map ${rm}.` });
+    const keys = homeRows(res, svc);
+    if (!keys.length) continue;
+    if (!keys.some((k) => res.get(k)![0] === g)) out.push({ where: `${SEC.core} and ${SEC.results}`, what: `${SEC.core} says ${svc} on Google ${g}; ${SEC.results} says "${keys[0]}" ${res.get(keys[0])![0]}.` });
+    if (!keys.some((k) => res.get(k)![1] === m)) out.push({ where: `${SEC.core} and ${SEC.results}`, what: `${SEC.core} says ${svc} map ${m}; ${SEC.results} says "${keys[0]}" map ${res.get(keys[0])![1]}.` });
   }
   return out;
 }
 
-/** A win must say what the tables say: "#N on the Google map" or "#N on Google" for a service is the number both tables show for it. */
+/**
+ * A win must say what the tables say: "#N on the Google map" or "#N on Google" for a service in a city is the number both tables show for it. A win names its city
+ * ("Window tinting in Alpharetta (search “…”, checked 28 Oct): #1 on the Google map."): then it is read against that city's row.
+ */
 function winsVsTables({ L }: Ctx): ConsistencyFinding[] {
   const core = serviceRows(sectionRange(L, /^\d+ · Your services/, [/^Part 2/, /^\d+ · /]).map(cleanCell));
   const res = serviceRows(sectionRange(L, /^\d+ · Search results/, [/^\d+ · /]).map(cleanCell));
@@ -214,13 +220,35 @@ function winsVsTables({ L }: Ctx): ConsistencyFinding[] {
   for (const l of wins) {
     const m = /^\S+ (?:Top shop on the Google map|Top 3 on the Google map|First page of Google) (.+?): #(\d+) on (the Google map|Google)\.?$/.exec(l);
     if (!m) continue;
-    const kw = m[1].trim().toLowerCase(), want = `#${m[2]}`, onMap = m[3] === "the Google map";
+    const shown = m[1].trim(), name = shown.replace(/ \(search .*\)$/, "").toLowerCase(), want = `#${m[2]}`, onMap = m[3] === "the Google map";
     const col = onMap ? 1 : 0, place = onMap ? "on the Google map" : "on Google";
     for (const [src, D] of [[SEC.core, core], [SEC.results, res]] as const) {
-      const key = [...D.keys()].find((k) => k.toLowerCase().startsWith(kw) || kw.startsWith(k.toLowerCase().split(" in ")[0]));
-      if (key && D.get(key)![col] !== want) out.push({ where: `${SEC.wins} and ${src}`, what: `${SEC.wins} says ${m[1].trim()} is ${want} ${place}; ${src} says "${key}" ${onMap ? "map " : ""}${D.get(key)![col]}.` });
+      const service = name.split(" in ")[0];
+      // a win that names its city is read against that city's row; a win with no city against any city row of the service
+      const keys = [...D.keys()].filter((k) => (src === SEC.results && / in /.test(name) ? k.toLowerCase() === name : k.toLowerCase().startsWith(service) || service.startsWith(k.toLowerCase().split(" in ")[0])));
+      if (!keys.length || keys.some((k) => D.get(k)![col] === want)) continue;
+      out.push({ where: `${SEC.wins} and ${src}`, what: `${SEC.wins} says ${shown.replace(/ \(search .*\)$/, "")} is ${want} ${place}; ${src} says "${keys[0]}" ${onMap ? "map " : ""}${D.get(keys[0])![col]}.` });
     }
   }
+  return out;
+}
+
+/** The page rows of "Pages that brought the leads" never add up to more than the total they are part of (Next Level: 21 leads on pages, 20 in total). */
+function leadPages({ L }: Ctx): ConsistencyFinding[] {
+  const S = sectionRange(L, /^\d+ · Visits and leads/, [/^\d+ · /, /^Part 2/]);
+  const at = S.indexOf("Pages that brought the leads");
+  if (at < 0) return [];
+  const leadsTotal = tileNumbers(S, ["Leads"], SEC.analytics)[0]?.value, visitsTotal = tileNumbers(S, ["Visits from Google"], SEC.analytics)[0]?.value;
+  let i = at + 1;
+  if (S[i] === "Page" && S[i + 1] === "Visits" && S[i + 2] === "Leads") i += 3;
+  let leads = 0, visits = 0, anyVisits = false;
+  for (; i + 2 < S.length && /^[\d,]+$|^–$/.test(S[i + 1]) && /^[\d,]+$/.test(S[i + 2]); i += 3) {
+    leads += toNum(S[i + 2]);
+    if (S[i + 1] !== "–") { visits += toNum(S[i + 1]); anyVisits = true; }
+  }
+  const out: ConsistencyFinding[] = [];
+  if (leadsTotal != null && leads > leadsTotal) out.push({ where: SEC.analytics, what: `Pages that brought the leads add up to ${leads}; the total is ${leadsTotal}.` });
+  if (visitsTotal != null && anyVisits && visits > visitsTotal) out.push({ where: SEC.analytics, what: `The visits listed by page add up to ${fmt(visits)}; the visits from Google total is ${fmt(visitsTotal)}.` });
   return out;
 }
 
@@ -395,6 +423,7 @@ const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
   ["map top 3", mapTop3],
   ["service ranks", serviceRanks],
   ["wins", winsVsTables],
+  ["lead pages", leadPages],
   ["clicks", clicks],
   ["leads", leads],
   ["visibility", visibility],

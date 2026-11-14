@@ -110,6 +110,28 @@ ok("a consistent report has no findings");
   ok("wins: a win says what the core services and results tables say, on the map and on Google");
 }
 
+// --- 4b. stage 2 formats: a win that names its city and search, a core row that is one of several city rows, page rows against the total ---
+{
+  const g2 = (html: string) => consistencyFindings(rep({ headline: [] }), html);
+  const city = (g: string, m: string, pageRows = "") => page(
+    sec(2, "Your services", tbl(["Service", "Google", "Google map", "Based on"], [["Window Tinting", g, m, "“window tint estero”, checked 28 Oct"]])),
+    sec(3, "Wins", `<div class="cards">${win(m, "Top shop on the Google map", `window tinting in Estero (search “window tint estero”, checked 28 Oct): ${m} on the Google map.`)}</div>`),
+    sec(5, "Search results", tbl(["Service", "Google", "Google map", "Based on"], [["Window Tinting in Naples", "#9", "#2", "“window tint naples”, checked 28 Oct"], ["Window Tinting in Estero", "#4", "#1", "“window tint estero”, checked 28 Oct"]])),
+    pageRows,
+  );
+  assert.deepEqual(g2(city("#4", "#1")), [], "the core row is the home city's (Estero), one of two city rows; the win names Estero and matches its row");
+  const f = g2(city("#4", "#2"));
+  assert.ok(has(f, /Wins says window tinting in Estero is #2 on the Google map; Results by service and city says "Window Tinting in Estero" map #1/), JSON.stringify(f));
+  const g = g2(city("#7", "#1"));
+  assert.ok(has(g, /Your core services says Window Tinting on Google #7; Results by service and city says "Window Tinting in Naples" #9/), JSON.stringify(g));
+  const pages = (leads: string[]) => sec(6, "Visits and leads", `${tile("Visits from Google", "1,176")}${tile("Leads", "20")}<h3 class="s">Pages that brought the leads</h3>${tbl(["Page", "Visits", "Leads"], leads.map((l, i) => [`P${i}`, "–", l]))}`);
+  assert.deepEqual(g2(city("#4", "#1", pages(["12", "8"]))), []);
+  assert.ok(has(g2(city("#4", "#1", pages(["12", "9"]))), /Pages that brought the leads add up to 21; the total is 20\./));
+  const vis = sec(6, "Visits and leads", `${tile("Visits from Google", "1,176")}${tile("Leads", "20")}<h3 class="s">Pages that brought the leads</h3>${tbl(["Page", "Visits", "Leads"], [["A", "700", "10"], ["B", "639", "10"]])}`);
+  assert.ok(has(g2(city("#4", "#1", vis)), /The visits listed by page add up to 1,339; the visits from Google total is 1,176\./));
+  ok("stage 2: a win that names its city, a core row among several city rows, and page rows against the totals");
+}
+
 // --- 5. clicks ---
 {
   const f = gate(good().replace(tile("Clicks", "412"), tile("Clicks", "410")));

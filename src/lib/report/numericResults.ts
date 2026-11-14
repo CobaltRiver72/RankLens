@@ -4,12 +4,12 @@ import {leadDropAction} from './clientAnalyticsWords.ts';
 import type {KeywordRank} from './rankings.ts';
 import type {Measurement} from './measurement.ts';
 import type {DropCard,WinCard} from './custom.ts';
-import {canonicalService} from '../market/markets.ts';
-import {marketReading,competingShop} from './resultWords.ts';
+import {competingShop} from './resultWords.ts';
 import {esc} from './brand/parts.ts';
 import {formatNumber as number} from './formatNumber.ts';
 import {canonicalPage} from './pageUrl.ts';
 import {hasAiTrace,showsAi} from './aiOff.ts';
+import {coreRank,basedOn,rowRank} from './serviceRanks.ts';
 export {formatNumber as number} from './formatNumber.ts';
 const key=(s:string)=>s.toLocaleLowerCase().trim().replace(/\s+/g,' ');
 export function sentenceService(topic:string):string {
@@ -71,24 +71,23 @@ export function rankNote(k:KeywordRank):string {
  return map===1?'Top shop on the map':map!==null&&map<=3?'Top 3 on the map':google!==null&&google<=10?'First page':google!==null||map!==null?'Working to move up':'';
 }
 export function corePositions(service:NonNullable<ClientReport['setup']>['services'][number],r:ClientReport){
- const canonical=(s:string)=>canonicalService(s.split(' in ')[0]).toLowerCase();
- const queries=new Set([service.query,...service.queries??[]].filter((s):s is string=>!!s).map(key));
- const rows=(r.rankings?.keywords??[]).filter(k=>queries.has(key(k.keyword)));
- const find=(place:'google'|'map',marketPlace:'organic'|'mapPack')=>{
-  const candidates=rows.filter(k=>{const m=k.measurements?.[place];return m?['measured','checked-not-found'].includes(m.state):(place==='map'?k.mapRead:k.computerRead)!==false;}).map(k=>({rank:k.measurements?.[place]?k.measurements[place].value:k[place].end,depth:k.measurements?.[place]?.depth}));
-  for(const m of r.marketShare?.markets??[])if(canonical(m.title)===canonical(service.name)){const cell=m.rows.find(c=>c.place===marketPlace),reading=marketReading(cell);if(reading.checked)candidates.push({rank:reading.rank,depth:cell?.now.match(/^not in the top (\d+)/)?Number(cell.now.match(/^not in the top (\d+)/)![1]):undefined});}
-  const found=candidates.filter(c=>c.rank!==null).sort((a,b)=>a.rank!-b.rank!)[0];return found?{rank:found.rank,text:'#'+number(found.rank,1),checked:true}:candidates.length?{rank:null,text:candidates[0].depth?`Not in top ${candidates[0].depth}`:'Not found',checked:true}:{rank:null,text:'Not checked',checked:false};
- };
- const google=find('google','organic'),map=find('map','mapPack');return {google,map,win:map.rank===1?5:map.rank!==null&&map.rank<=3?4:google.rank!==null&&google.rank<=3?3:google.rank!==null&&google.rank<=10?2:0};
+ // FIX 17 stage 2: one search per service and city, its Google and map rank from the same check (src/lib/report/serviceRanks.ts).
+ const one=coreRank(r,service),google=one.google,map=one.map;
+ return {google,map,keyword:one.keyword,city:one.city,date:one.date,win:map.rank===1?5:map.rank!==null&&map.rank<=3?4:google.rank!==null&&google.rank<=3?3:google.rank!==null&&google.rank<=10?2:0};
 }
+/** A win names the service, the city and the one search its number comes from: "window tinting in Naples (search “window tint naples”, checked 28 Oct)". */
+const winSubject=(v:{service:{name:string};city:string|null;keyword:string|null;date:string|null}):string=>{
+ const name=sentenceService(v.service.name),city=v.city&&!/ in /i.test(name)?` in ${v.city}`:'',from=basedOn({keyword:v.keyword,city:null,date:v.date});
+ return `${name}${city}${from?` (search ${from})`:''}`;
+};
 export function winningNow(r:ClientReport):WinCard[]{
  const out:WinCard[]=[];
  const results=(r.setup?.services??[]).map(s=>({service:s,...corePositions(s,r)})).sort((a,b)=>b.win-a.win);
  const map=results.find(v=>v.map.rank!==null&&v.map.rank<=3);
- if(map)out.push({number:'#'+map.map.rank,title:map.map.rank===1?'Top shop on the Google map':'Top 3 on the Google map',sentence:`${sentenceService(map.service.name)}: #${map.map.rank} on the Google map.`});
+ if(map)out.push({number:'#'+map.map.rank,title:map.map.rank===1?'Top shop on the Google map':'Top 3 on the Google map',sentence:`${winSubject(map)}: #${map.map.rank} on the Google map.`});
  const google=results.find(v=>v.google.rank!==null&&v.google.rank<=10);
- if(google)out.push({number:'#'+google.google.rank,title:'First page of Google',sentence:`${sentenceService(google.service.name)}: #${google.google.rank} on Google.`});
- if(!out.length){const rows=uniqueRankRows(r.rankings?.keywords??[]);const first=rows.find(k=>positionText(k.map.end,k.measurements?.map,k.mapRead!==false).startsWith('#')&&k.map.end!==null&&k.map.end<=3)||rows.find(k=>positionText(k.google.end,k.measurements?.google,k.computerRead!==false).startsWith('#')&&k.google.end!==null&&k.google.end<=10);if(first){const map=first.map.end!==null&&first.map.end<=3;out.push({number:'#'+(map?first.map.end:first.google.end),title:map?'Top 3 on the Google map':'First page of Google',sentence:`${searchSubject(first.keyword,first.location)}: #${map?first.map.end:first.google.end} ${map?'on the Google map':'on Google'}.`});}}
+ if(google)out.push({number:'#'+google.google.rank,title:'First page of Google',sentence:`${winSubject(google)}: #${google.google.rank} on Google.`});
+ if(!out.length){const rows=uniqueRankRows(r.rankings?.keywords??[]);const first=rows.find(k=>positionText(k.map.end,k.measurements?.map,k.mapRead!==false).startsWith('#')&&k.map.end!==null&&k.map.end<=3)||rows.find(k=>positionText(k.google.end,k.measurements?.google,k.computerRead!==false).startsWith('#')&&k.google.end!==null&&k.google.end<=10);if(first){const map=first.map.end!==null&&first.map.end<=3;out.push({number:'#'+(map?first.map.end:first.google.end),title:map?'Top 3 on the Google map':'First page of Google',sentence:`${searchSubject(first.keyword,first.location)}${(()=>{const d=rowRank(first,r.rankings?.primaryDevice).date;return d?` (checked ${basedOn({keyword:first.keyword,city:null,date:d}).split(', checked ')[1]})`:'';})()}: #${map?first.map.end:first.google.end} ${map?'on the Google map':'on Google'}.`});}}
  const ai=r.ai?.platforms.find(p=>p.named.of>=5&&p.named.hits>0);
  if(ai)out.push({number:`${number(ai.named.hits)} of ${number(ai.named.of)}`,title:'AI tools mention your shop',sentence:`${ai.label} named your shop in ${number(ai.named.hits)} of ${number(ai.named.of)} answers.`});
  return out.slice(0,3);
