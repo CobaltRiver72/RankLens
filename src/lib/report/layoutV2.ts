@@ -17,7 +17,7 @@ import { findOutletLogo, publicationCardKey, verifiedOutletLogo, type VerifiedOu
 import { renderGoalsHtml } from "./goals.ts";
 import { normalizeSyndicationUrl } from "../pr/syndication.ts";
 import type { PublicationCampaign, PublicIndexObservation } from "../pr/publicationEvidence.ts";
-import { renderAiKeywordsHtml } from "./aiSearch.ts";
+import { renderAiKeywordsHtml, aiTotalOf, AI_COUNTED_MIN } from "./aiSearch.ts";
 import { phoneReport } from "./phoneView.ts";
 import { settingsOf } from "./settings.ts";
 import { queryInArea, reportAreas } from "./queryArea.ts";
@@ -87,7 +87,7 @@ export const clicksVisitsNote=(clicksPct:number|null|undefined,visitsPct:number|
  return `${plain} This month clicks ${clicksPct>0?"rose":"fell"} ${num(Math.abs(clicksPct),1)}% while visits ${visitsPct>0?"rose":"fell"} ${num(Math.abs(visitsPct),1)}%. The two tools do not always move together. We do not know the cause yet.`;
 };
 const main = (r: ClientReport, word: string) => r.rankings?.keywords.some(k=>k.keyword.toLowerCase()===word.toLowerCase() && k.tier===1);
-const aiTotals = (r:ClientReport) => r.ai?.platforms.some(p=>p.named.of>0) ? {hits:r.ai.platforms.reduce((s,p)=>s+p.named.hits,0),of:r.ai.platforms.reduce((s,p)=>s+p.named.of,0), before:r.ai.platforms.every(p=>p.namedBefore) ? r.ai.platforms.reduce((s,p)=>s+(p.namedBefore?.hits??0),0) : null} : null;
+const aiTotals = (r:ClientReport) => aiTotalOf(r.ai?.platforms);
 
 function page1Words(summary:NonNullable<ClientReport['rankings']>['summary']|undefined):{value:string;detail:string} {
  const value=summary?.googleChecked===0 ? 'Not available yet' : num(summary?.googlePage1Now);
@@ -114,10 +114,16 @@ function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{
   if(highlightOrder){const order=new Map(highlightOrder.map((url,i)=>[normalizeSyndicationUrl(url)??url,i]));entries.sort((a,b)=>(order.get(normalizeSyndicationUrl(a.p.url)??a.p.url)??Infinity)-(order.get(normalizeSyndicationUrl(b.p.url)??b.p.url)??Infinity));}
   else entries.sort((a,b)=>rank(pin,a)-rank(pin,b)||(manual?rank(include,a)-rank(include,b):outletRank(a.p)-outletRank(b.p)));
   const cleanHeadline=(headline:string)=>headline.replace(/\s*\b(?:via|distributed by|from)\s+AB\s*Newswire(?:\.com)?\b/gi,'').replace(/\bAB\s*Newswire(?:\.com)?\b/gi,'').replace(/\s{2,}/g,' ').trim();
-  const headlinesByMonth=new Map<string,Set<string>>();
-  for(const {c} of entries){const headline=cleanHeadline(c.headline);if(headline){const headlines=headlinesByMonth.get(c.campaignMonth)??new Set<string>();headlines.add(headline);headlinesByMonth.set(c.campaignMonth,headlines);}}
-  const headlines=[...new Set(entries.map(({c})=>cleanHeadline(c.headline)).filter(Boolean))];
-  const links=entries.map(({c,p})=>{
+  // FIX 17 stage 6: an outlet is listed once (The Chronicle-Journal twice, USA Today twice): the placement of the newest campaign stays. The generic "Press release" is not a title.
+  const outletKey=(e:typeof entries[number])=>outletDisplayName(e.p.outlet,e.p.url).toLowerCase().replace(/[^a-z0-9]/g,'');
+  const keep=new Set<typeof entries[number]>();const outletSeen=new Set<string>();
+  for(const e of [...entries].sort((a,b)=>b.c.campaignMonth.localeCompare(a.c.campaignMonth))){const k=outletKey(e);if(!k||outletSeen.has(k))continue;outletSeen.add(k);keep.add(e);}
+  const once=entries.filter(e=>keep.has(e));
+  const realHeadline=(h:string)=>{const t=cleanHeadline(h);return t&&!/^press release$/i.test(t)?t:'';};
+  // each release's title carries its month when there are several, so an August title is never read as November's
+  const shownCampaigns=[...new Map(once.map(e=>[e.c.releaseId,e.c])).values()].filter(c=>realHeadline(c.headline));
+  const headlines=shownCampaigns.map(c=>shownCampaigns.length>1?`${new Date(c.campaignMonth+'-01T00:00:00Z').toLocaleDateString('en-US',{month:'long',year:'numeric',timeZone:'UTC'})}: ${realHeadline(c.headline)}`:realHeadline(c.headline));
+  const linkOf=({c,p}:typeof entries[number])=>{
     const url=normalizeSyndicationUrl(p.url)!;
     const stored=p.logoAsset;
     const originOK=stored?.sourceType==='owner-file'?!!stored.provenance?.trim():stored?.sourceType==='official-url'&&!!stored.sourceUrl&&/^https:\/\//i.test(stored.sourceUrl)&&publisherHost(stored.sourceUrl)===publisherHost(url);
@@ -129,8 +135,8 @@ function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{
     const parts=[...((p.publishedOn||c.publishedOn)?[`Published ${day((p.publishedOn||c.publishedOn)!)}`]:[])];
     const campaign=parts.join(' · ');
     return `<a class="publication-outlet" data-report-key="${esc(publicationCardKey(c.releaseId,url))}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${logo}<span>${E(outletDisplayName(p.outlet,url))}${campaign?`<small>${campaign}</small>`:''}${indexing?`<small>${esc(indexing)}</small>`:''}</span></a>`;
-  }).join('');
-  return links?`<div class="publication-campaign" data-report-key="publication-gallery"><h3 class="s">Your press release appeared on</h3>${headlines.map(headline=>`<p class="publication-headline">${E(headline)}</p>`).join('')}<div class="publication-highlight"><div class="publication-outlets">${links}</div></div></div>`:'';
+  };
+  return once.length?`<div class="publication-campaign" data-report-key="publication-gallery"><h3 class="s">Your press release appeared on</h3>${headlines.map(h=>`<p class="publication-headline">${E(h)}</p>`).join('')}<div class="publication-highlight"><div class="publication-outlets">${once.map(linkOf).join('')}</div></div></div>`:'';
 }
 
 // The "SERP" in the map card title is written with an entity for the same reason (the wording pass turns "SERP" into "Google's results").
@@ -168,7 +174,7 @@ function cardValues(r:ClientReport,aiOn:boolean):PlatformCard[]{
   // AI answers: answers that name the shop of the answers read.
   const at=aiTotals(r);
   const aNow=at&&at.of>0?pct(at.hits,at.of):null;
-  const aBefore=at?.before!=null&&at.before>0&&r.ai?.platforms.every(p=>p.namedBefore)?(()=>{const of=r.ai!.platforms.reduce((n,p)=>n+(p.namedBefore?.of??0),0);return of>0?pct(at.before!,of):null;})():null;
+  const aBefore=at?.before!=null&&at.before>0&&(at.beforeOf??0)>0?pct(at.before,at.beforeOf!):null;
   const cards:PlatformCard[]=[
     {key:"google",name:"Google search",icon:ICONS.google,line:"of your searches on page 1",value:gNow,change:gNow!=null&&gBefore!=null&&gNowPair!=null&&gPair.length===gChecked?pointsWords(gNow,gBefore):""},
     {key:"map",name:"SE&#82;P top 3 map",tag:"Google map box",icon:ICONS.map,line:"of searches in the top 3",value:mNow,change:mNow!=null&&mBefore!=null&&mNowPair!=null&&mPair.length===mapRead.length?pointsWords(mNow,mBefore):""},
@@ -178,8 +184,10 @@ function cardValues(r:ClientReport,aiOn:boolean):PlatformCard[]{
   return cards;
 }
 function platformCardsHtml(r:ClientReport,o:{ai:unknown;aiOn:boolean}):string{
+  // FIX 17 stage 6: a card with no reading for the month says where the first results are when the page shows them (a first look or a starting baseline), never "Not measured" beside numbers.
+  const none=r.firstLook?'First results are shown above':'Not meas&#117;red this month';
   const cards=cardValues(r,o.aiOn);
-  return `<section id="platformCards" data-platform-cards="${cards.length}"><h2>Where you show up</h2><div class="platforms" data-count="${cards.length}">${cards.map(c=>`<div class="platform" data-report-key="platform.${c.key}" data-platform="${c.key}"${c.value==null?'':` data-percent="${c.value}"`}><div class="pn"><span class="pi">${c.icon}</span>${c.name.includes("&#")?c.name:E(c.name)}</div>${c.tag?`<div class="ptag">${E(c.tag)}</div>`:""}${c.value==null?`<div class="pv none">Not meas&#117;red this month</div>`:`<div class="pv">${c.value}%</div><div class="pbar" role="img" aria-label="${c.value}%"><span style="width:${c.value}%"></span></div><div class="pl">${E(c.line)}</div>${c.change?`<div class="pc">${E(c.change)}</div>`:""}`}</div>`).join("")}</div></section>`;
+  return `<section id="platformCards" data-platform-cards="${cards.length}"><h2>Where you show up</h2><div class="platforms" data-count="${cards.length}">${cards.map(c=>`<div class="platform" data-report-key="platform.${c.key}" data-platform="${c.key}"${c.value==null?'':` data-percent="${c.value}"`}><div class="pn"><span class="pi">${c.icon}</span>${c.name.includes("&#")?c.name:E(c.name)}</div>${c.tag?`<div class="ptag">${E(c.tag)}</div>`:""}${c.value==null?`<div class="pv none">${none}</div>`:`<div class="pv">${c.value}%</div><div class="pbar" role="img" aria-label="${c.value}%"><span style="width:${c.value}%"></span></div><div class="pl">${E(c.line)}</div>${c.change?`<div class="pc">${E(c.change)}</div>`:""}`}</div>`).join("")}</div></section>`;
 }
 
 export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[] { return buildSections(input).sections; }
@@ -301,6 +309,8 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
   if (pics.length) {
     // FIX 17 stage 3: strongest and weakest are the highest and lowest share among this month's grids, a 0% grid included, and only when the grids differ (all equal: neither).
     const inMonth=pics.filter(p=>p.now.day.slice(0,7)===r.month && p.now.shareTop3!=null),shares=inMonth.map(p=>p.now.shareTop3 as number),hi=Math.max(...shares),lo=Math.min(...shares);
+    // "Starting point" only when the scan is in the client's starting month (Precision: June is the starting month, the October scan is not the starting point)
+    const startMonth=r.startedOn?.slice(0,7);
     const anyAfter=pics.some(p=>p.now.day.slice(0,7)<=r.month&&comparableGrids(p.before,p.now));
     const mapRows=new Map((r.rankings?.keywords??[]).map(k=>[k.keyword.toLowerCase().trim().replace(/\s+/g,' '),k]));
     add("mapGrid","The map","Where you show on the Google map",`<p class="sub">Each square is one map check.${anyAfter?" Before and after use matching grids.":""}</p><div class="grids">${pics.map(p=>{
@@ -314,12 +324,13 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
       const why=topShop?`<p class="sub">In the Google results table this search is the top shop on the map. That is the map as seen from your shop's own spot. This grid checks spots all around it, and here you are in the top 3 at ${p.now.shareTop3}% of them.</p>`:"";
       // a scan that read only some of its spots (Mr. Dentless "ceramic coating greeley": 24 of 49): say so, so the grey dots are not read as misses
       const partial=p.now.spots&&p.now.spots<p.now.size*p.now.size?`<p class="sub">Only ${p.now.spots} of the ${p.now.size*p.now.size} spots were read in this scan. The grey dots are spots that were not read, and they are not counted.</p>`:"";
-      return `<div class="gcard">${tags}<h3>${E(p.keyword)}</h3><div class="${before?"grid-pair":"grid-single"}">${before?one(before,"Before"):""}${one(p.now,preview?"Later preview, starting point; outside this month":before?"After":"Starting point")}</div>${partial}${why}</div>`;
+      return `<div class="gcard">${tags}<h3>${E(p.keyword)}</h3><div class="${before?"grid-pair":"grid-single"}">${before?one(before,"Before"):""}${one(p.now,preview?"Later preview, starting point; outside this month":before?"After":startMonth&&p.now.day.slice(0,7)>startMonth?"First scan":"Starting point")}</div>${partial}${why}</div>`;
     }).join("")}${pics.length%2?'<div class="gcard how"><h3>How to read the map</h3><p>Your shop sits in the middle. Each square is a map check.</p><p>Green means nearby customers can see you near the top.</p><p>Main searches are marked above. Use these checks to guide the next work.</p></div>':""}</div>${legend}${source(`RankLens map grid and recorded imports. ${[...new Set(pics.flatMap(p=>[p.now.day,...(p.before&&comparableGrids(p.before,p.now)?[p.before.day]:[])]))].sort().map(day).join(", ")}.`)}`);
   } else add("mapGrid","The map","Where you show on the Google map",empty("No map results are saved for your shop this month."));
   if (a) add("analytics","Visits and leads","Visits and leads from Google",`<p class="sub">People who came from Google search, and what they did next.</p>${tiles(tile("Visits from Google",num(a.visits.now),change(a.visits.changePct),"visits")+tile("Stayed and looked around",`${num(a.stayed.now*100)}%`,a.stayed.prev==null?noEarlier:`${num(a.stayed.prev*100)}% before`,"stayed")+tile("Leads",num(a.leads?.now),a.leads?change(a.leads.changePct):"Lead tracking is not connected.","leads")+tile("Leads per visit",E(leadRateWords(a).value),E(leadRateWords(a).detail),"leadRate"))}${s?`<p class="small">${E(clicksVisitsNote(s.vsPrevious?.clicks,a.visits.changePct))}</p>`:''}<h3 class="s">Pages that brought the leads</h3>${a.topPages.length?(()=>{const fit=fitToTotals(a.topPages,{leads:a.leads?.now,visits:a.visits.now}),names=pageLabels(fit.rows.map(x=>x.page),pg=>pageName(pg,{cap:true}));return table(["Page","Visits","Leads"],fit.rows.map((p,i)=>row([E(p.label??names[i]),p.visits==null||!fit.showVisits?"–":num(p.visits),num(p.leads)])).join(""))+(fit.note?`<p class="small">${E(fit.note)}</p>`:"");})():empty("No page visits were recorded this month.")}${source(`Google Analytics. ${period(a.period)}. Changes compare monthly totals. Previous period: ${period(a.previousPeriod??undefined)}. Source days: ${a.timeZone??"property time zone not recorded"}. Lead events: ${(a.leadEvents??[]).join(", ")||"none configured"}; these are events, not unique customers.${a.approx?" Some days are approximate.":""}`)}`);
   else add("analytics","Visits and leads","Visits and leads from Google",empty(clientReason(r.dataStates?.analytics?.reason,"No eligible Google Analytics source period is available for this month.")));
-  const pageRows=mergePageRows(s?.pageRows??[]).sort((a,b)=>b.clicks-a.clicks||b.impressions-a.impressions).slice(0,8);
+  // (a duplicate page the site's editor made, "Copy of ceramic coating", is not a page of the shop's to report on)
+  const pageRows=mergePageRows((s?.pageRows??[]).filter(p=>!/(?:^|[\/_-])copy-of-|[-_]copy(?:-\d+)?\/?$/i.test(p.page))).sort((a,b)=>b.clicks-a.clicks||b.impressions-a.impressions).slice(0,8);
   const pageNames=pageLabels(pageRows.map(p=>p.page),pg=>pageName(pg,{cap:true}));
   const pageEvidence=pageRows.length?`<h3 class="s">Google results by page</h3>${table(["Page","Clicks","Times shown","Clicked","Average place"],pageRows.map((p,i)=>row([E(pageNames[i]),num(p.clicks),num(p.impressions),`${num(p.impressions?p.clicks/p.impressions*100:0,1)}%`,num(p.position,1)])).join(""))}`:"";
   if (s) add("search","Google search","What Google sent you",`<p class="sub">Clicks are people who tapped your site in Google's results.</p>${tiles(tile("Clicks",num(s.totals.clicks),change(s.vsPrevious?.clicks),"clicks")+tile("Times shown",num(s.totals.impressions),change(s.vsPrevious?.impressions),"impressions")+tile("Shown and clicked",s.totals.ctr==null?"Not available yet":`${num(s.totals.ctr*100,1)}%`,change(s.totals.ctr==null||s.previous?.ctr==null?null:pointChange(s.totals.ctr*100,s.previous.ctr*100),false," points"),"ctr")+tile("Average place",num(s.totals.position,1),change(s.vsPrevious?.position,true,s.vsPrevious?.position!=null&&s.vsPrevious.position>0?" places worse":" places better"),"position"))}<p class="small">Average place is where your site appeared in Google on average, over everyone who searched and on every device (Google Search Console). It is a different measure from the tracked ranks under Google results, which are one search checked on one day.</p><h3 class="s">Top searches that found you</h3>${s.topQueries.length?table(["Search","Clicks","Times shown","Average place"],s.topQueries.map(q=>row([`${E(q.query)}`,num(q.clicks),num(q.impressions),num(q.position,1)])).join("")):empty("No local searches were recorded this month.")}${pageEvidence}${source(`Google Search Console. ${period(s.period)}. Far-away searches outside your area are left out of this table. Totals include all searches. Changes compare monthly totals. Earlier period: ${period(s.previousPeriod)}. Pacific source days; all recorded devices.`)}`);
@@ -340,19 +351,24 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
 
   const b=r.gbp;
   // Fix 13: "Photos: 2 of 3 shops." is the only shape of an idea line. A line with no count is left out, and so is the whole block when none is left.
-  const ideaLines=(b?.checklist?.open??[]).filter(x=>x.line?.trim()&&x.topShops&&/\d/.test(x.topShops)).map(x=>({...x,line:plainAttributeWords(x.line)}));
+  const ideaLines=(()=>{const seen=new Set<string>();return (b?.checklist?.open??[]).filter(x=>x.line?.trim()&&x.topShops&&/\d/.test(x.topShops)).map(x=>({...x,line:plainAttributeWords(x.line),category:/categor/i.test(x.line)})).filter(x=>{const k=x.line.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();if(seen.has(k))return false;seen.add(k);return true;});})();
+  // FIX 17 stage 6: a rival is listed once under the name it has; a same-name business that is not the shop (a body shop called the same) and a stray number on a name ("American Car Craft 3") are not printed.
+  const clientKey=r.client.name.toLowerCase().replace(/[^a-z0-9]+/g,'');
+  const rivalName=(n:string)=>n.replace(/\s+\d{1,2}$/,'').trim();
+  const rivalSeen=new Set<string>();
+  const rivals=(b?.businesses??[]).filter(p=>p.isYou||(competingShop(p.name)&&p.name.toLowerCase().replace(/[^a-z0-9]+/g,'')!==clientKey)).filter(p=>{if(p.isYou)return true;const k=rivalName(p.name).toLowerCase().replace(/[^a-z0-9]+/g,'');if(rivalSeen.has(k))return false;rivalSeen.add(k);return true;});
   // Fix 13/15: no visits measured from the profile link means the part is left out (it never says "tagged profile sessions" or "does not prove").
   const profileAttribution=b&&b.visits?`<h3 class="s">Website visits from your profile link</h3>${tiles(tile(listingVisitLabels.visits,num(b.visits.visits),b.visits.before==null?noEarlier:`${num(b.visits.before)} before`,"gbp-sessions")+tile(listingVisitLabels.leads,num(b.visits.leads),"Events, not unique customers.","gbp-leads"))}<p class="small">These are only the visits that came through the link on your Google listing, counted from that link. They are a part of your Google visits and leads, counted a different way, so they are not added to the totals in Visits and leads.</p>${source("")}`:"";
   if(b&&!b.visits)notePending("Website visits from your profile link",b.visitsStatus?.state==="disconnected"?"Google Analytics is not connected":"no visits from the profile link were measured this month");
 
-  if (b) add("gbp","Google Business Profile","Your Google listing",`<p class="sub">Your shop next to other shops in the saved Google listing checks.</p>${b.businesses.length?table(["Business","Rating","Reviews","Reviews you replied to","Posts","Photos added"],b.businesses.filter(p=>p.isYou || competingShop(p.name)).map(p=>row([E(p.isYou?r.client.name:p.name),num(p.rating,1),num(p.totalReviews),p.replies?`${num(p.replies.answered)} of ${num(p.replies.of)}`:"Not available yet",num(p.posts?.month),p.photosAdded?num(p.photosAdded.count):"Not available yet"],p.isYou?"you":"")).join("")):empty("No rival listing checks are saved yet.")}${b.checklist?`<div class="todo"><div><div class="big">${num(b.checklist.done)}<small> /${num(b.checklist.total)}</small></div><p>Things the top shops have that you have too.</p></div>${ideaLines.length?`<div><b>Ideas from the top shops</b><ul>${ideaLines.map(x=>`<li>${E(x.line)}: ${E(x.topShops)} shops.</li>`).join("")}</ul><p class="small">Only add categories that match work your shop does.</p></div>`:""}</div>`:empty("No profile checklist is saved.")}${profileAttribution}${source(`Saved Google Business Profile checks, read ${day(r.local?.gbp?.asOf??r.builtOn)}. Reviews are totals. No new-review count is shown.`)}`);
+  if (b) add("gbp","Google Business Profile","Your Google listing",`<p class="sub">Your shop next to other shops in the saved Google listing checks.</p>${b.businesses.length?table(["Business","Rating","Reviews","Reviews you replied to","Posts","Photos added"],rivals.map(p=>row([E(p.isYou?r.client.name:rivalName(p.name)),num(p.rating,1),num(p.totalReviews),p.replies?`${num(p.replies.answered)} of ${num(p.replies.of)}`:"Not available yet",num(p.posts?.month),p.photosAdded?num(p.photosAdded.count):"Not available yet"],p.isYou?"you":"")).join("")):empty("No rival listing checks are saved yet.")}${b.checklist?`<h3 class="s">How complete your listing is</h3><div class="todo"><div><div class="big">${num(b.checklist.done)}<small> /${num(b.checklist.total)}</small></div><p>You have ${num(b.checklist.done)} of the ${num(b.checklist.total)} things the top shops have on their Google listing.</p></div>${ideaLines.length?`<div><b>Ideas from the top shops</b><ul>${ideaLines.map(x=>`<li>${E(x.line)}: ${E(x.topShops)} shops.</li>`).join("")}</ul>${ideaLines.some(x=>x.category)?'<p class="small">Only add categories that match work your shop does.</p>':''}</div>`:""}</div>`:empty("No profile checklist is saved.")}${profileAttribution}${source(`Saved Google Business Profile checks, read ${day(r.local?.gbp?.asOf??r.builtOn)}. Reviews are totals. No new-review count is shown.`)}`);
   else add("gbp","Google Business Profile","Your Google listing",empty("No Google listing data is saved for this month."));
   const aiPart=r.ai;
   if(aiPart){
-    const valid=aiPart.platforms.filter(p=>p.named.of>=5);
+    const valid=aiPart.platforms.filter(p=>p.named.of>=AI_COUNTED_MIN);
     const rivals=[...(aiPart.competitors??[]),...(aiPart.alsoNamed??[])].filter(c=>c.named.hits>0&&competingShop(c.name)).sort((a,b)=>b.named.hits-a.named.hits);
     const seen=new Set<string>();
-    add("ai","AI search","Do AI tools name your shop?",`<p class="sub">We ask AI tools the same sample questions each month. Answers change from one ask to the next, so this is a sample, not a full count.</p>`+(valid.length?table(["Tool","Named you","Cited your site"],valid.map(p=>row([E(p.label),`${num(p.named.hits)} of ${num(p.named.of)} answers`,`${num(p.cited.hits)} of ${num(p.cited.of)} answers`])).join('')):rivals.length?'':empty("Too few AI answers were read this month to say anything (at least 5 from one tool)."))+(rivals.length?`<h3 class="s">Other shops AI tools mention</h3>${table(['Shop','Named in'],rivals.filter(c=>!seen.has(c.name)&&(seen.add(c.name),true)).map(c=>row([`<span data-competitor-cell="true">${E(c.name)}</span>`,`${num(c.named.hits)} of ${num(c.named.of)} answers`])).join(''))}`:''));
+    add("ai","AI search","Do AI tools name your shop?",`<p class="sub">We ask AI tools the same sample questions each month. Answers change from one ask to the next, so this is a sample, not a full count.</p>`+(valid.length?table(["Tool","Named you","Cited your site"],valid.map(p=>row([E(p.label),`${num(p.named.hits)} of ${num(p.named.of)} answers`,`${num(p.cited.hits)} of ${num(p.cited.of)} answers`])).join('')):rivals.length?'':empty("Too few AI answers were read this month to say anything (at least 5 from one tool)."))+(rivals.length?`<h3 class="s">Other shops AI tools mention</h3>${table(['Shop','Named in'],rivals.filter(c=>{const k=c.name.toLowerCase().replace(/\b(?:llc|inc|co|the)\b/g,'').replace(/[^a-z0-9]+/g,'');if(!k||seen.has(k))return false;seen.add(k);return true;}).map(c=>row([`<span data-competitor-cell="true">${E(c.name)}</span>`,`${num(c.named.hits)} of ${num(c.named.of)} answers`])).join(''))}`:''));
   }else add("ai","AI search","Do AI tools name your shop?",empty("No AI answers are saved for your shop this month."));
   if(r.aiKeywords){const aiBySearch=renderAiKeywordsHtml(r.aiKeywords,1000);if(!(/Too few AI answers yet for:/i.test(aiBySearch)&&!/<table\b/i.test(aiBySearch)))add("aiKeywords","AI by search","AI answers for your main searches",aiBySearch.replace(/^<section[^>]*>|<\/section>$/g,'').replace(/^<h2>[^<]*<\/h2>/,''));}
   else add("aiKeywords","AI by search","AI answers for your main searches",empty("No search-based AI answers are saved for your shop this month."));
@@ -479,7 +495,7 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   const r=phoneReport(applySelection(packageReport(input))),editorial=r.editorial??resolveEditorial();
   const gone=[...new Set(["aiKeywords",...(r.hidden??[]),...(r.custom?.hidden??[])])];
   const kpiBlocks=(r.custom?.kpis??[]).filter(k=>Object.prototype.hasOwnProperty.call(METRICS,k.metric) && !/\b(?:links?|listings?|citations?|articles?|posts?|placements?|distribution network|publication copies|work|tasks?)\b/i.test(`${k.title??""} ${k.caption??""}`)).flatMap(k=>{const result=r.kpis?.find(x=>x.id===k.id);return result?[{id:k.id,title:k.title??"",text:"",after:k.after,html:renderKpiHtml({...k,caption:undefined},result,brand).replace(/<p class="sub">[\s\S]*?<\/p>/g,'')}]:[]});
-  const custom={order:[],notes:{},charts:{donut:true,bars:true},...r.custom,hidden:gone,blocks:[...(r.custom?.blocks??[]).filter(b=>!/(?:tracking setup|not connected|agency team|unassigned|Indexing will be checked|scheduled for November|Planned outlets|Your services in Google.s own search data|AI answers for your main searches|Too few AI answers)/i.test(`${b.title} ${b.text}`)),...kpiBlocks]};
+  const custom={order:[],notes:{},charts:{donut:true,bars:true},...r.custom,hidden:gone,blocks:[...(r.custom?.blocks??[]).filter(b=>!/(?:tracking setup|not connected|agency team|unassigned|Indexing will be checked|scheduled for November|Planned outlets|Your services in Google.s own search data|AI answers for your main searches|Too few AI answers|went out today|are publishing it now|We will check where it appears)/i.test(`${b.title} ${b.text}`)).map(b=>({...b,text:String(b.text??'').split('\n').filter(l=>!/^\s*[^\n:]{2,40}:\s*$/.test(l)).join('\n')})),...kpiBlocks]}; // (FIX 17 stage 6: a block line that is only a label, "Tracking:", is not printed; nor is press wording that has gone stale)
   const copyEdits={...r.custom?.content,...r.custom?.clientContent,...r.custom?.draftContent};
   custom.blocks=custom.blocks.map(b=>({...b,html:authoredResultBlock(b,r)??(Object.entries(copyEdits).some(([id,edit])=>(id===b.id||id.startsWith(`${b.id}/`))&&!edit.auto)?b.html:serviceQueryTable(b)??b.html)}));
   const authoredIds=new Set(custom.blocks.map(b=>b.id));
@@ -513,7 +529,7 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   html=clientResultText(html,r.setup?.services.map(s=>s.name));
   const terms=glossaryEntries(putBack(html).replace(closing,"").replace(/<!--sp:toc-->[\s\S]*?<!--\/sp:toc-->/,""),editorial,{ai:!r.aiOff});
   const part2Toc=(h:string)=>h.replace("<!--toc:part2-->",[...toc.part2,...(terms.length?["Words used"]:[])].length?`<div><b>Part 2 · The details</b><br>${[...toc.part2,...(terms.length?["Words used"]:[])].join(" · ")}</div>`:"");
-  const glossary=!terms.length?"":`<section id="glossary"><div class="ey" data-report-scope="glossaryLabel">Words used</div><h2 data-report-scope="glossaryTitle">Words used in this report</h2><div class="gloss">${terms.map(t=>`<p data-report-scope="glossaryEntry.${encodeURIComponent(t.term.toLowerCase())}"><strong>${esc(t.term)}:</strong> ${esc(t.definition)}</p>`).join("")}</div></section>`;
+  const glossary=!terms.length?"":`<section id="glossary"><div class="ey" data-report-scope="glossaryLabel">Words used</div><h2 data-report-scope="glossaryTitle">Words used in this report</h2><div class="gloss">${terms.map(t=>`<p data-report-scope="glossaryEntry.${encodeURIComponent(t.term.toLowerCase())}"><strong>${esc(t.term).replace(/SERP/g,'SE&#82;P')}:</strong> ${esc(t.definition)}</p>`).join("")}</div></section>`;
   const glossaryEdits = (edits:Record<string,unknown> | undefined) => Object.fromEntries(Object.entries(edits??{}).filter(([key])=>/^glossary(?:Label|Title|Entry\.)/.test(key)&&!key.startsWith("glossaryEntry.cloud%20links")&&!key.startsWith("glossaryEntry.search%20visibility")));
   const finalGlossary=automaticCopy||!glossary?glossary:reportCopy(glossary,glossaryEdits(r.custom?.clientContent??r.custom?.content) as never,glossaryEdits(r.custom?.draftContent) as never).html;
   const result=clientResultText(part2Toc(html).replace("<!--report:glossary-->",finalGlossary),r.setup?.services.map(s=>s.name)).replace(/—|&mdash;|&#8212;/g,",");

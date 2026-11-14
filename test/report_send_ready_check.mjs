@@ -23,7 +23,7 @@ const campaigns=publicationCampaigns('p','2026-10','2026-11-13',[rel],syndicatio
 const arranged=arrangePublicationHighlights(campaigns,'2026-10');assert.equal(arranged.order.length,13);assert.match(arranged.order[0],/apnews/);assert.match(arranged.order[1],/usatoday/);assert.match(arranged.order[2],/streetinsider/);
 const plan={id:'plan',projectId:'p',kind:'pr',title:'PR',status:'planned',plannedFor:'2026-10',stepKey:'a5954ad8',createdAt:1,updatedAt:1};
 let work=reconcileEvidence({projectId:'p',work:[plan],prReleases:[rel],syndication,linkPlan:[],gbp:null,redirects:{},clock}).puts;
-assert.equal(work.length,1);assert.equal(work[0].id,'plan');assert.equal(work[0].reportMonth,'2026-10');assert.match(work[0].clientLine,/AP News, USA Today, StreetInsider/);
+assert.equal(work.length,1);assert.equal(work[0].id,'plan');assert.equal(work[0].reportMonth,'2026-10');assert.match(work[0].clientLine,/AP News, USA Today and StreetInsider/);
 assert.equal(reconcileEvidence({projectId:'p',work,prReleases:[rel],syndication,linkPlan:[],gbp:null,redirects:{},clock}).puts.length,0);
 assert.equal(campaignMonthOf({...rel,campaignMonth:undefined},[plan]),'2026-10');
 const prior={...work[0],id:'evidence',reportMonth:'2026-11',dedupeKey:'ev:pr:r',doneBy:'evidence'};const fixed=reconcileEvidence({projectId:'p',work:[plan,prior],prReleases:[rel],syndication,linkPlan:[],gbp:null,redirects:{},clock}).puts;assert.equal(fixed.find(x=>x.id==='plan').status,'done');assert.equal(fixed.find(x=>x.id==='evidence').reportEligible,false);

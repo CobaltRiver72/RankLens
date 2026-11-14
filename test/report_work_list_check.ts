@@ -79,7 +79,7 @@ const text = (html: string) => html.replace(/<style[\s\S]*?<\/style>/g, "").repl
   const put = r.puts[0];
   assert.equal(put.id, "plan-pr");
   assert.deepEqual([put.status, put.doneOn, put.prReleaseId, put.startedMonth, put.reportMonth], ["done", "2026-11-11", "r1", "2026-10", "2026-10"]);
-  assert.equal(put.clientLine, "Wrote and sent your press release about ceramic coating in Fort Lauderdale. It went live on AP News, USA Today, KTVK and local TV news sites.");
+  assert.equal(put.clientLine, "Wrote and sent your press release about ceramic coating in Fort Lauderdale. It went live on AP News, USA Today and KTVK."); // (FIX 17 stage 6: 'local TV news sites' only when two or more stations carried it)
   assert.doesNotMatch(put.clientLine!, /\d/, "no count in the press line");
   assert.equal(reconcileEvidence(input([put])).puts.length, 0, "a second run changes nothing");
   // no plan item: one is created, linked to the release
@@ -91,7 +91,7 @@ const text = (html: string) => html.replace(/<style[\s\S]*?<\/style>/g, "").repl
   const other = buildWorkItem({ projectId: "c1", kind: "pr", title: "January campaign", plannedFor: "2027-01" }, "other-pr", clock);
   assert.ok(reconcileEvidence(input([other])).puts.every((p) => p.id !== "other-pr"));
   assert.deepEqual(topOutlets([{ outlet: "Local Daily", url: "https://localdaily.example/x" }, { outlet: "USA Today", url: "https://usatoday.com/x" }, { outlet: "AB Newswire", url: "https://abnewswire.com/x" }], 3), ["USA Today", "Local Daily"]);
-  assert.equal(pressClientLine({}, []), "Wrote and sent your press release about your business. It went live on local TV news sites.");
+  assert.equal(pressClientLine({}, []), "Wrote and sent your press release about your business. It went live on news websites.");
   ok("a Work Plan press item is completed instead of a second one; created only when none; linked to the release; start = campaign month, finish = live day; no count");
 }
 

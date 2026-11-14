@@ -30,6 +30,7 @@ import { syncHeadlineNumbers, headlineNumberWarnings } from "../src/lib/report/h
 import { lineProblem } from "../src/lib/report/evidence.ts";
 import { CONSISTENCY_VERSION, consistencyOf, disagreementWhere } from "../src/lib/report/consistency.ts";
 import { renderReportHtml, renderReportCatalogHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections, reportLeftOut, reportStats } from "../src/lib/report/monthly.ts";
+import { hasAiTrace } from "../src/lib/report/aiOff.ts";
 import { progressLine } from "../src/lib/report/progressLines.ts";
 import { groupMarkets } from "../src/lib/market/markets.ts";
 import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
@@ -810,8 +811,10 @@ export function createReportService({ store, vault, buildFor, available = null, 
       const report = decorate({ ...plain, ...(hidden.length && hidden.length !== kept.length ? { hiddenByOwner: kept } : {}) }, clientId, month);
       const fingerprintOf=r=>{const {builtOn:_b,sourceFingerprint:_f,...data}=r;if(data.setup)data.setup={...data.setup,asOf:"current configuration"};return createHash('sha256').update(JSON.stringify(data)).digest('hex');};
       report.sourceFingerprint=fingerprintOf(report);
-      if(cur?.report?.sourceFingerprint===report.sourceFingerprint && cur.report.consistency?.version===CONSISTENCY_VERSION && cur.preparedBy===prepared && markOf(cur.html).key===brandKey(await brandOf(clientId)))return cur;
-      return store.saveDraft({ client: clientId, month, report, html: guardedHtml(report, prepared, await brandOf(clientId)), preparedBy: prepared, headlineEdit: edit, now: now() });
+      const html = guardedHtml(report, prepared, await brandOf(clientId));
+      // Nothing to write only when the data, the page and the gate's result are all what is stored (a rebuild after the page or the gate changed is stored again: it gets a new build time).
+      if(cur?.report?.sourceFingerprint===report.sourceFingerprint && cur.preparedBy===prepared && cur.html===html && JSON.stringify(cur.report.consistency)===JSON.stringify(report.consistency))return cur;
+      return store.saveDraft({ client: clientId, month, report, html, preparedBy: prepared, headlineEdit: edit, now: now() });
       });
       });
     }).finally(() => building.delete(key));
@@ -844,9 +847,13 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if (Array.isArray(lines) && lines.length) {
       if (lines.length > 5) throw bad(400, "bad-request", "A headline is at most 5 lines.");
       edit = lines.map((l) => String(l ?? "").trim());
+      // FIX 17 stage 6: a client whose package shows no AI never has an AI line in the headline, hand-written or not: the line is refused when it is saved.
+      const noAi = packages ? !aiInReportOf(packages.peek(clientId, cur.report?.client?.name, month)) : false;
+      const shop = cur.report?.client?.name;
       for (const l of edit) {
         const why = lineProblem(l);
         if (why) throw bad(400, "bad-line", why);
+        if (noAi && hasAiTrace(shop ? l.split(shop).join(" ") : l)) throw bad(400, "bad-line", "This client's package has no AI, so its headline can't mention AI (ChatGPT, Gemini, AI answers or AI tools). Take that sentence out.");
       }
     }
     // The built headline is whatever the first build gave; keep it in `builtHeadline` so "back to the built one" works after an edit.

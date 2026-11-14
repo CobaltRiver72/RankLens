@@ -113,11 +113,20 @@ export function recountAiKeywordsPart(part:AiKeywordsPart,rows:AiKeywordRow[]):A
 const x = (r: Rate) => `${formatNumber(r.hits)} of ${formatNumber(r.of)}`;
 
 /** The headline lines these two parts give the report's opening. */
+/** A tool is counted (in the table, the headline, the tile and the card) once it has this many answers; one total, from the same tools, everywhere (FIX 17 stage 6: 99 and 101). */
+export const AI_COUNTED_MIN = 5;
+/** The AI answers that named the shop, over the tools that have enough answers; null when none has. */
+export function aiTotalOf(platforms: readonly { named: { hits: number; of: number }; namedBefore?: { hits: number; of: number } | null }[] | null | undefined): { hits: number; of: number; before: number | null; beforeOf: number | null } | null {
+  const c = (platforms ?? []).filter((p) => p.named.of >= AI_COUNTED_MIN);
+  if (!c.length) return null;
+  const every = c.every((p) => p.namedBefore);
+  return { hits: c.reduce((n, p) => n + p.named.hits, 0), of: c.reduce((n, p) => n + p.named.of, 0), before: every ? c.reduce((n, p) => n + (p.namedBefore?.hits ?? 0), 0) : null, beforeOf: every ? c.reduce((n, p) => n + (p.namedBefore?.of ?? 0), 0) : null };
+}
 export function aiHeadline(ai: AiReportPart | null | undefined, k: AiKeywordsPart | null | undefined, client: string): { s: number; t: string }[] {
   const out: { s: number; t: string }[] = [];
-  if (ai?.platforms.some(p=>p.named.of>0)) {
-    const hits = ai.platforms.reduce((n, p) => n + p.named.hits, 0);
-    const of = ai.platforms.reduce((n, p) => n + p.named.of, 0);
+  const total = aiTotalOf(ai?.platforms);
+  if (total) {
+    const { hits, of } = total;
     out.push({ s: 50, t: `When we asked the AI tools, they named ${client} in ${hits} of ${of} answers this month.` });
   }
   if (k && k.named.of>0 && k.answersOn !== false && k.rows.every((r) => r.sufficient)) out.push({ s: 47, t: `On your main searches, the AI tools named you in ${x(k.named)} answers${k.before ? ` (${x(k.before)} the month before)` : ""}.` });

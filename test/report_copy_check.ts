@@ -26,7 +26,7 @@ const targets = [
  // Fix 13/15: the Posts column is empty in every row on the finished page (the work-volume guard) and is not printed, so another listing column stands in.
  find(i=>i.id.startsWith("gbp/") && i.kind==="column" && i.auto==="Rating"),
  find(i=>i.id.startsWith("rankings/") && i.kind==="column" && i.auto === "Google map"),
- find(i=>i.id.startsWith("mapGrid/") && i.kind==="text" && i.auto==="Starting point"),
+ find(i=>i.id.startsWith("mapGrid/") && i.kind==="text" && /^(?:Starting point|First scan)$/.test(i.auto)),
  find(i=>i.id.includes("work.w4") && i.kind==="text" && i.auto.includes("Got a link")),
  find(i=>i.id.startsWith("gbp/") && i.kind==="text" && i.auto === "Rival One"),
  find(i=>i.id.startsWith("ai/") && i.kind==="text" && i.auto==="Other shops AI tools mention"),

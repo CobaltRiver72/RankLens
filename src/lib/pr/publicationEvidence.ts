@@ -66,7 +66,7 @@ export function publicationCampaigns(clientId: string, month: string | null, tod
     if(!ev && !placements.length)return [];
     const ds=r.distributionSummary;
     const distributionSummary: PublicDistributionSummary | undefined = ds && ds.scope !== 'unspecified' && ['distribution-network-size','published-placement-count'].includes(ds.scope) && Number.isSafeInteger(ds.count) && ds.count > 0 && ['approximate','exact'].includes(ds.precision) && ds.evidenceType === 'owner-confirmed' && day(ds.recordedOn) && ds.recordedOn <= today ? {scope:ds.scope,count:ds.count,precision:ds.precision,basis:'owner-reported'} : undefined;
-    return [{releaseId:r.id,campaignMonth,headline:ev?.publicHeadline || (ev ? 'Press release' : r.headline || 'Press release'),...((ev?.publishedOn || placements.map(p=>p.publishedOn).filter(Boolean).sort()[0] || sentOn)?{publishedOn:ev?.publishedOn || placements.map(p=>p.publishedOn).filter(Boolean).sort()[0] || sentOn}:{}),placements,indexing:publicIndex(ev?.indexing,today),...(distributionSummary?{distributionSummary}:{})}];
+    return [{releaseId:r.id,campaignMonth,headline:ev?.publicHeadline || r.headline || 'Press release',...((ev?.publishedOn || placements.map(p=>p.publishedOn).filter(Boolean).sort()[0] || sentOn)?{publishedOn:ev?.publishedOn || placements.map(p=>p.publishedOn).filter(Boolean).sort()[0] || sentOn}:{}),placements,indexing:publicIndex(ev?.indexing,today),...(distributionSummary?{distributionSummary}:{})}];
   });
 }
 

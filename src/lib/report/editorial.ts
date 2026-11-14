@@ -36,6 +36,7 @@ export const REPORT_GLOSSARY: readonly GlossaryTerm[] = [
   seed("Search visibility", VISIBILITY_DEFINITION, ["market share", "share of the market"]),
   seed("Map grid", "a check of the Google map from many spots around your shop. It shows where nearby customers see you near the top.", ["grid"]),
   seed("Google map top three", "the three shops Google shows first on the map, above the regular list.", ["map pack", "top 3 on the map", "map's top 3", "map top 3", "top three on the Google map"]),
+  seed("SERP top 3 map", "the share of the searches we track where your shop is one of the first three shops in the Google map box.", ["Google map box"]),
   seed("Leads", "calls, form fills and other ways a customer reached out after visiting from Google."),
   seed("Press release", "a short news story about your business, sent to news and business websites that then publish it."),
   seed("Google's AI box", "the short answer Google writes at the top of some searches.", ["AI Overview", "AI box"]),

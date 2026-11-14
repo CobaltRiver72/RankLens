@@ -5,7 +5,7 @@ import {normalisePrefs,applyPatch,EMPTY_EDITS,resolveCustom,clientTextProblem} f
 import {buildReport,renderReportHtml} from "../src/lib/report/monthly.ts";
 import {monthlyInput} from "./lib/brandFixture.ts";
 assert.equal(CEO_NOTE,fs.readFileSync(new URL('./fixtures/report-ceo-note.txt',import.meta.url),'utf8'));
-assert.equal(REPORT_GLOSSARY.length,19); // 19 terms: "Google's AI box" was added and "Page 1" became "First page" (plain words, 2026-11-09)
+assert.equal(REPORT_GLOSSARY.length,20); // 20 terms ("SERP top 3 map" was added in FIX 17 stage 6, so the card is a word the report explains); 19 before that: "Google's AI box" was added and "Page 1" became "First page" (plain words, 2026-11-09)
 for(const t of REPORT_GLOSSARY) assert.equal(clientTextProblem(t.definition,{label:'definition',max:600}),null,t.term);
 const report=buildReport(monthlyInput());
 let html=renderReportHtml(report);

@@ -1,12 +1,13 @@
 import type { ClientReport } from "./monthly.ts";
 import { mapTop3Reading } from "./mapDefinition.ts";
+import { aiTotalOf } from "./aiSearch.ts";
 /** Refresh the recognized numeric claims without throwing away the editor's prose. */
 export function syncHeadlineNumbers(lines: string[], r: ClientReport): string[] {
   const s = r.rankings?.summary;
   const clicks = r.search?.totals.clicks.toLocaleString("en-US");
   const impressions = r.search?.totals.impressions.toLocaleString("en-US");
-  const aiHits = r.ai?.platforms.reduce((n,p)=>n+p.named.hits,0);
-  const aiOf = r.ai?.platforms.reduce((n,p)=>n+p.named.of,0);
+  const aiTotal = aiTotalOf(r.ai?.platforms);
+  const aiHits = aiTotal?.hits, aiOf = aiTotal?.of;
   const refreshed = lines.map(line => line
     .replace(/\b[\d,]+( people clicked through to your site from Google)/gi, (all,end)=>clicks == null ? all : clicks+end)
     .replace(/(You appeared in Google )[\d,]+( times)/gi, (all,start,end)=>impressions == null ? all : start+impressions+end)

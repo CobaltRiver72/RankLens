@@ -20,11 +20,12 @@ import { hasAiTrace } from "./aiOff.ts";
 import type { ClientReport } from "./monthly.ts";
 import { presentedReport } from "./layoutV2.ts";
 import { WORK, promiseCovered } from "./numericResults.ts";
+import { aiTotalOf } from "./aiSearch.ts";
 import { heldSteady } from "./cards.ts";
 import { internalWording, isFinishedWork, sameTask, thirdPerson } from "./clientCopy.ts";
 
 /** Bumped when the checks change: a stored result of an older version is worked out again (the build keeps no stale "no findings"). */
-export const CONSISTENCY_VERSION = 1;
+export const CONSISTENCY_VERSION = 2;
 
 export interface ConsistencyFinding {
   /** The section(s) that disagree, in the words the page uses ("Your core services and Results by service and city"). */
@@ -226,7 +227,7 @@ function mapSection({ L }: Ctx): ConsistencyFinding[] {
   let tags: string | null = null, keyword = "";
   S.forEach((l, i) => {
     if (/^(?:Main search|Strongest|Weakest)(?: (?:Main search|Strongest|Weakest))*$/.test(l)) { tags = l; keyword = S[i + 1] ?? ""; return; }
-    const cur = /^(?:Starting point|After) · /.test(l);
+    const cur = /^(?:Starting point|First scan|After) · /.test(l);
     const m = cur ? /^Top 3: (\d+)%/.exec(S[i + 1] ?? "") : null;
     if (m) { cards.push({ share: Number(m[1]), tags: tags ?? "", keyword: tags ? keyword : "", at: i }); tags = null; }
   });
@@ -419,8 +420,20 @@ function ai({ L, head, r, aiOn }: Ctx): ConsistencyFinding[] {
   if (ha) pairs.push({ at: SEC.headline, hits: Number(ha[1]), of: Number(ha[2]) });
   const tile = tileLead(L, "AI answers that named you", /^([\d,]+) of ([\d,]+)$/);
   if (tile) pairs.push({ at: SEC.glance, hits: toNum(tile[1]), of: toNum(tile[2]) });
-  const ps = r?.ai?.platforms;
-  if (ps?.some((p) => p.named.of > 0) && pairs.length) pairs.push({ at: "The saved AI answers", hits: ps.reduce((n, p) => n + p.named.hits, 0), of: ps.reduce((n, p) => n + p.named.of, 0) });
+  const total = aiTotalOf(r?.ai?.platforms);
+  if (total && pairs.length) pairs.push({ at: "The saved AI answers", hits: total.hits, of: total.of });
+  // the AI table's own rows add up to the same total
+  const T0 = sectionRange(L, /^\d+ · AI search/, [/^\d+ · /, /^Part 2/]);
+  const hdr = T0.indexOf("Cited your site");
+  if (hdr >= 0) {
+    let h = 0, o = 0, n = 0;
+    for (let i = hdr + 1; i + 2 < T0.length; i += 3) {
+      const m = /^([\d,]+) of ([\d,]+) answers$/.exec(T0[i + 1] ?? ""), c = /^([\d,]+) of ([\d,]+) answers$/.exec(T0[i + 2] ?? "");
+      if (!m || !c) break;
+      h += toNum(m[1]); o += toNum(m[2]); n++;
+    }
+    if (n) pairs.push({ at: SEC.ai, hits: h, of: o });
+  }
   const differ = pairs.length > 1 && pairs.some((p) => p.hits !== pairs[0].hits || p.of !== pairs[0].of);
   if (differ) out.push({ where: [...new Set(pairs.map((p) => p.at))].join(" and "), what: `AI answers that named you: ${pairs.map((p) => `${p.at} says ${p.hits} of ${p.of}`).join("; ")}.` });
   const card = cardPercent(L, "AI answers");
@@ -439,11 +452,65 @@ function listing({ L, head, r }: Ctx): ConsistencyFinding[] {
   for (const l of sectionRange(L, /^\d+ · Google Business Profile/, [/^\d+ · /, /^Part 2/])) {
     const m = /^(\d+) ?\/ ?(\d+)$/.exec(l);
     if (m) pairs.push({ at: SEC.listing, x: Number(m[1]), y: Number(m[2]) });
+    const sentence = /^You have (\d+) of the (\d+) things the top shops have/.exec(l);
+    if (sentence) pairs.push({ at: SEC.listing, x: Number(sentence[1]), y: Number(sentence[2]) });
   }
   const c = r?.gbp?.checklist;
   if (c && pairs.length) pairs.push({ at: "The saved listing checklist", x: c.done, y: c.total });
+  const uniq = pairs.filter((p, i) => pairs.findIndex((q) => q.at === p.at && q.x === p.x && q.y === p.y) === i);
+  pairs.splice(0, pairs.length, ...uniq);
   if (pairs.length < 2 || pairs.every((p) => p.x === pairs[0].x && p.y === pairs[0].y)) return [];
   return [{ where: [...new Set(pairs.map((p) => p.at))].join(" and "), what: `Things the top shops have that you have too: ${pairs.map((p) => `${p.at} says ${p.x} of ${p.y}`).join("; ")}.` }];
+}
+
+/**
+ * The Google listing section (FIX 17 stage 6): a rival is listed once, under a name with no stray number ("American Car Craft 3"), and is not a same-name business that is not the
+ * shop; an idea is listed once; the "only add categories" caution is there only when an idea is a category; the checklist says what its score is (it is not left to read as
+ * the last row's number).
+ */
+function listingSection({ L, r }: Ctx): ConsistencyFinding[] {
+  const S = sectionRange(L, /^\d+ · Google Business Profile/, [/^\d+ · /, /^Part 2/]);
+  if (!S.length) return [];
+  const out: ConsistencyFinding[] = [];
+  const key = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const clientKey = key(r?.client?.name ?? "");
+  const names: string[] = [];
+  S.forEach((l, i) => { if (/^\d(?:\.\d)?$/.test(S[i + 1] ?? "") && /^\d{1,3}(?:,\d{3})*$/.test(S[i + 2] ?? "") && !/^\d/.test(l) && !/^(?:Business|Rating|Reviews)/.test(l)) names.push(l); });
+  names.forEach((n, i) => {
+    if (/\s\d{1,2}$/.test(n)) out.push({ where: SEC.listing, what: `"${n}" has a stray number on its name.` });
+    if (i > 0 && clientKey && key(n) === clientKey) out.push({ where: SEC.listing, what: `"${n}" is listed as a rival but has the shop's own name. It is a different business or the shop itself.` });
+  });
+  const seenName = new Set<string>();
+  for (const n of names) { const k = key(n); if (seenName.has(k)) out.push({ where: SEC.listing, what: `"${n}" is listed twice.` }); seenName.add(k); }
+  const at = S.indexOf("Ideas from the top shops");
+  if (at >= 0) {
+    const ideas: string[] = [];
+    for (let i = at + 1; i < S.length && /: \d+ (?:of \d+ )?shops?\.$/.test(S[i]); i++) ideas.push(S[i]);
+    if (!ideas.length) out.push({ where: SEC.listing, what: `"Ideas from the top shops" has no idea under it.` });
+    const seen = new Set<string>();
+    for (const x of ideas) { const k = key(x.replace(/: .*$/, "")); if (seen.has(k)) out.push({ where: SEC.listing, what: `The idea "${x}" is listed twice.` }); seen.add(k); }
+    const caution = S.some((l) => /^Only add categories that match work your shop does\.$/.test(l));
+    if (caution && !ideas.some((x) => /categor/i.test(x))) out.push({ where: SEC.listing, what: `The page says "Only add categories that match work your shop does" but no idea is a category.` });
+  }
+  if (S.some((l) => /^Things the top shops have that you have too\.$/.test(l))) out.push({ where: SEC.listing, what: `"Things the top shops have that you have too." stands alone, with nothing to say what it counts.` });
+  return out;
+}
+
+/** "Other shops AI tools mention": a shop is one row (Miracle's "Atomic Auto Spa" twice). */
+function aiRivalRows({ L, aiOn }: Ctx): ConsistencyFinding[] {
+  if (!aiOn) return [];
+  const S = sectionRange(L, /^\d+ · AI search/, [/^\d+ · /, /^Part 2/]);
+  const at = S.indexOf("Other shops AI tools mention");
+  if (at < 0) return [];
+  const out: ConsistencyFinding[] = [];
+  const seen = new Set<string>();
+  for (let i = at + 1; i < S.length; i++) {
+    if (!/^[\d,]+ of [\d,]+ answers$/.test(S[i + 1] ?? "") || /^(?:Shop|Named in)$/.test(S[i])) continue;
+    const k = S[i].toLowerCase().replace(/\b(?:llc|inc|co|the)\b/g, "").replace(/[^a-z0-9]+/g, "");
+    if (seen.has(k)) out.push({ where: SEC.ai, what: `"${S[i]}" is listed twice in the AI table.` });
+    seen.add(k);
+  }
+  return out;
 }
 
 /** "Most of the drop" for a drop of a click or two (Precision 137 to 136): below a real threshold the number held steady. */
@@ -502,10 +569,12 @@ function honestPart({ L, head, r }: Ctx): ConsistencyFinding[] {
   // visits up while the page says fewer people came (and the reverse)
   const visits = r?.analytics?.visits.changePct;
   if (visits != null && visits !== 0) {
-    const fewer = /\bfewer (?:people|visitors|visits)\b|\bvisits (?:fell|dropped|went down)\b|\bless traffic\b/i, more = /\bmore (?:people|visitors|visits) (?:came|visited)\b|\bvisits (?:rose|grew|went up)\b/i;
+    // ("Leads from Google visits fell" is about leads, not about how many people came)
+    const fewer = /\bfewer (?:people|visitors|visits)\b|(?<!leads from google )\bvisits (?:fell|dropped|went down)\b|\bless traffic\b/i, more = /\bmore (?:people|visitors|visits) (?:came|visited)\b|\bvisits (?:rose|grew|went up)\b/i;
     const lines: [string, string][] = [...head.map((l) => [SEC.headline, l] as [string, string]), ...S.map((l) => [SEC.honest, l] as [string, string])];
     for (const [where, l] of lines) {
-      if (visits > 0 && fewer.test(l)) out.push({ where: `${where} and ${SEC.analytics}`, what: `"${clip(l)}" says fewer people came, and Visits from Google is up ${fmt(visits)}%.` });
+      // said once, in the Why: fewer clicks from Google search, and visits from Google up in Analytics, counted differently
+      if (visits > 0 && fewer.test(l) && !S.some((x) => /Visits from Google rose [\d.,]+% in Google Analytics/.test(x))) out.push({ where: `${where} and ${SEC.analytics}`, what: `"${clip(l)}" says fewer people came, and Visits from Google is up ${fmt(visits)}%.` });
       if (visits < 0 && more.test(l)) out.push({ where: `${where} and ${SEC.analytics}`, what: `"${clip(l)}" says more people came, and Visits from Google is down ${fmt(Math.abs(visits))}%.` });
     }
   }
@@ -544,6 +613,67 @@ function priorityCopy({ L, r }: Ctx): ConsistencyFinding[] {
   return out;
 }
 
+const MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December";
+const normName = (s: string) => s.toLowerCase().replace(/['’]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").replace(/\b(?:llc|inc|co|the|and)\b/g, " ").replace(/\s+/g, " ").trim();
+/**
+ * FIX 17 stage 6, the rest of the page: one start month everywhere; a card never says "Not measured" while the page shows first results or a baseline; the press section prints no
+ * placeholder title, no outlet twice and the shop's name as the report spells it; no stale press wording; no label with nothing after it; no reference to a section that is not there;
+ * every card name is in Words used.
+ */
+function pageIntegrity({ L, r }: Ctx): ConsistencyFinding[] {
+  const out: ConsistencyFinding[] = [];
+  // one start month
+  const starts = new Set<string>();
+  for (const l of L) for (const m of l.matchAll(new RegExp(`(${MONTHS}) (\\d{4}) is your starting month`, "g"))) starts.add(`${m[1]} ${m[2]}`);
+  if (starts.size > 1) out.push({ where: "The top of the report", what: `The report names more than one starting month: ${[...starts].join(" and ")}.` });
+  const start = starts.size === 1 ? [...starts][0] : null;
+  if (start) L.forEach((l) => {
+    const t = new RegExp(`^Tracking started ((?:${MONTHS}) \\d{4})`).exec(l);
+    if (t && t[1] !== start) out.push({ where: "At a glance", what: `"${clip(l)}" but the report's starting month is ${start}.` });
+    const p = new RegExp(`^Starting point · ((?:${MONTHS}) \\d{4})$`).exec(l);
+    if (p && p[1] !== start) out.push({ where: SEC.map, what: `A grid is labelled "Starting point" for ${p[1]}, but the report's starting month is ${start}.` });
+  });
+  // "Not measured" beside first results or a baseline
+  const baseline = L.find((l) => /^(?:First look \(|Your \w+ baseline\b|Your first tracked results)/.test(l));
+  if (baseline && L.some((l) => /^Not measured this month$/.test(l))) out.push({ where: SEC.cards, what: `A card says "Not measured this month" while the page shows first results or a baseline ("${clip(baseline, 60)}").` });
+  // the press section
+  const press = sectionRange(L, /^\d+ · Press release and links/, [/^\d+ · /, /^Part 2/]);
+  if (press.length) {
+    if (press.some((l) => /^Press release$/.test(l))) out.push({ where: "Press release and links", what: `The press section's title is the placeholder "Press release", not the release's own title.` });
+    const seen = new Set<string>();
+    const pub = new RegExp(` Published (?:${MONTHS}) \\d{4}`, "g");
+    for (const l of press) {
+      if (!pub.test(l)) { pub.lastIndex = 0; continue; }
+      pub.lastIndex = 0;
+      // one line may hold many outlets ("AP News Published November 2026 StreetInsider Published November 2026 …")
+      for (const o of l.split(pub).map((x) => x.replace(/^Indexing:.*?\.\s*/, "").trim()).filter(Boolean)) {
+        const k = o.toLowerCase().replace(/[^a-z0-9]+/g, "");
+        if (k && seen.has(k)) out.push({ where: "Press release and links", what: `"${o}" is listed twice.` });
+        seen.add(k);
+      }
+    }
+    const nm = normName(r?.client?.name ?? "");
+    const first = nm.split(" ")[0];
+    if (nm && first && first.length >= 3) for (const l of press) {
+      if (/^Your |Published|^Website$|^Points to|^Link words|^Dated evidence/.test(l) || l.length < 25) continue;
+      const h = normName(l);
+      if (h.includes(first) && !h.includes(nm)) out.push({ where: "Press release and links", what: `The release title "${clip(l, 80)}" spells the shop's name differently from the report ("${r?.client?.name}").` });
+    }
+  }
+  // empty labels and references to sections that are not there
+  L.forEach((l, k) => { if (/^[A-Z][A-Za-z' ]{2,30}:$/.test(l)) out.push({ where: sectionOf(L, k), what: `"${l}" is a label with nothing after it.` }); });
+  const has = (re: RegExp) => L.some((l) => re.test(l));
+  const REFS: [RegExp, RegExp, string][] = [[/\bmap section (?:below|above)\b/i, /^\d+ · The map$/, "map"], [/\bpress section (?:below|above)\b/i, /^\d+ · Press release and links$/, "press"], [/\bAI section (?:below|above)\b/i, /^\d+ · AI search$/, "AI"], [/\blisting section (?:below|above)\b/i, /^\d+ · Google Business Profile$/, "listing"]];
+  L.forEach((l, k) => {
+    for (const [say, target, what] of REFS) if (say.test(l) && !has(target)) out.push({ where: sectionOf(L, k), what: `"${clip(l, 90)}" points to the ${what} section, and the report has none.` });
+    if (/\b\w+ baseline near the top\b/i.test(l) && !L.slice(0, Math.max(k, 1)).some((x) => /^Your \w+ baseline\b/.test(x))) out.push({ where: sectionOf(L, k), what: `"${clip(l, 90)}" points to a baseline near the top, and there is none.` });
+  });
+  // every card name is a word the report explains
+  const gloss = L.findIndex((l) => /^Words used in this report$/.test(l));
+  if (L.includes("SERP top 3 map") && gloss >= 0 && !L.slice(gloss).some((l) => /^SERP top 3 map: /.test(l))) out.push({ where: "Words used", what: `The card "SERP top 3 map" is not explained in Words used.` });
+  return out;
+}
+
 /** An AI line in a report whose package has no AI: the headline too, hand-written or not. The opening note (general news about ChatGPT) and the shop's own name are not read. */
 function aiInNoAiReport({ L, rawHead, r, aiOn }: Ctx): ConsistencyFinding[] {
   if (aiOn) return [];
@@ -571,6 +701,7 @@ const WORDING: [string, RegExp][] = [
   ["A drop with no cause", /do not know the reason|reason needs checking/],
   ["An exact day", /(January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, 20\d\d/],
   ["An em dash", /—/],
+  ["Press wording that went stale", /went out today|are publishing it now|We will check where it appears|will show it in your \w+ report/],
 ];
 function wording({ L }: Ctx): ConsistencyFinding[] {
   const out: ConsistencyFinding[] = [];
@@ -603,6 +734,9 @@ const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
   ["AI", ai],
   ["listing", listing],
   ["tiny drop", tinyDrop],
+  ["listing section", listingSection],
+  ["page integrity", pageIntegrity],
+  ["AI rivals", aiRivalRows],
   ["honest part", honestPart],
   ["priority copy", priorityCopy],
   ["AI in a report without AI", aiInNoAiReport],

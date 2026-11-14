@@ -28,7 +28,7 @@ const good = () =>
     sec(6, "Visits and leads", tile("Leads", "31")),
     sec(7, "Google search", tile("Clicks", "412")),
     sec(8, "Google results", tbl(["Search", "Google", "Google map", "Note"], [["window tinting naples", "#4", "#1", "Top shop on the map"]])),
-    sec(9, "Google Business Profile", `<div class="n">12 /14</div><p>Things the top shops have that you have too.</p>`),
+    sec(9, "Google Business Profile", `<div class="n">12 /14</div><p>You have 12 of the 14 things the top shops have on their Google listing.</p>`),
   );
 const HEAD = [
   "412 people clicked through to your site from Google in October 2026, up 1.7% compared with September.",
@@ -212,8 +212,8 @@ ok("a consistent report has no findings");
 {
   const f = consistencyFindings(rep({ headline: [...HEAD.slice(0, 4), "When we asked the AI tools, they named Test Shop in 9 of 24 answers this month."] }), good());
   assert.ok(has(f, /AI answers that named you: The headline says 9 of 24; This month at a glance says 8 of 24/), JSON.stringify(f));
-  const g = gate(good(), { ai: { platforms: [{ named: { hits: 8, of: 24 } }, { named: { hits: 2, of: 2 } }] } });
-  assert.ok(has(g, /The saved AI answers says 10 of 26/), JSON.stringify(g));
+  const g = gate(good(), { ai: { platforms: [{ named: { hits: 8, of: 24 } }, { named: { hits: 3, of: 6 } }, { named: { hits: 2, of: 2 } }] } });
+  assert.ok(has(g, /The saved AI answers says 11 of 30/), JSON.stringify(g)); // (a tool with fewer than 5 answers is not counted anywhere)
   const h = gate(good().replace(card("AI answers", 33, "of answers name you", "up 8 points"), card("AI answers", 60, "of answers name you")));
   assert.ok(has(h, /AI card says 60%/), JSON.stringify(h));
   assert.deepEqual(consistencyFindings(rep(), good(), { aiInReport: false }).filter((x) => /^AI answers that named you: /.test(x.what)), [], "no AI count comparison without AI");
@@ -272,10 +272,10 @@ ok("a consistent report has no findings");
     ["Window tinting — ceramic coating", "An em dash", /An em dash/],
   ];
   for (const [line, name, re] of cases) {
-    const f = gate(good().replace("<p>Things the top shops have that you have too.</p>", `<p>Things the top shops have that you have too.</p><p>${line}</p>`));
+    const f = gate(good().replace("<p>You have 12 of the 14 things the top shops have on their Google listing.</p>", `<p>You have 12 of the 14 things the top shops have on their Google listing.</p><p>${line}</p>`));
     assert.ok(f.some((x) => re.test(x.what) && x.where === "Google Business Profile"), `${name}: ${JSON.stringify(f)}`);
   }
-  assert.deepEqual(gate(good().replace("<p>Things the top shops have that you have too.</p>", "<p>Things the top shops have that you have too.</p><p>October 2026 and October 5 are not exact days.</p>")), []);
+  assert.deepEqual(gate(good().replace("<p>You have 12 of the 14 things the top shops have on their Google listing.</p>", "<p>You have 12 of the 14 things the top shops have on their Google listing.</p><p>October 2026 and October 5 are not exact days.</p>")), []);
   ok("wording: every report_check.py pattern fires on the page, in the section it sits in");
 }
 

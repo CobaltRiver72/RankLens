@@ -116,7 +116,7 @@ const q = (query: string, clicks: number, branded: boolean) => ({ query, clicks,
   const html = renderReportHtml(r);
   const lines = printedLines(html);
   const why = lines.find((l) => /^Why /.test(l))!;
-  assert.match(why, /Clicks from Google fell from 100 to 70\. Searches for your shop's name fell from 50 to 40 clicks\. Searches for your services fell from 50 to 30 clicks\. We do not know the cause yet\. We are checking which pages and searches lost clicks/, why);
+  assert.match(why, /Clicks from Google fell from 100 to 70\. Searches for your shop's name fell from 50 to 40 clicks\. Searches for your services fell from 50 to 30 clicks\. .*We do not know the cause yet\. We are checking which pages and searches lost clicks/, why);
   assert.deepEqual(consistencyFindings(r, html).filter((f) => /honest|Why|promises|dip/i.test(`${f.where} ${f.what}`)), [], "the drawn honest part passes the gate");
   ok("a real drawn honest part has a Why that says it plainly and passes the gate");
 }

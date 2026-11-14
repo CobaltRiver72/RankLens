@@ -182,7 +182,7 @@ const shine = (pkg: unknown, extra: Partial<Parameters<typeof monthlyInput>[0]> 
   const same = card("auto detailing hilo");
   assert.ok(same, "the October-only keyword has a picture");
   assert.doesNotMatch(same, /Before/, "two October scans are not Before/After");
-  assert.match(same, /Starting point/);
+  assert.match(same, /Starting point|First scan/); // (FIX 17 stage 6: "Starting point" only in the client's starting month)
   assert.match(same, /Top 3: 14%/);
   assert.doesNotMatch(same, /Top 3: 53%/, "the earlier same-month reading is not drawn as a before");
   const across = card("ceramic coating hilo");

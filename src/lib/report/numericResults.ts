@@ -157,11 +157,18 @@ export function groupedHonest(r:ClientReport,allDrops:readonly DropCard[],priori
  const action=drops.map(d=>d.whatWeDo).find(x=>x&&new RegExp(`\\b${next}\\b`,'i').test(x));
  // The card prints each figure line above the Why; the Why never says one of them again (a visits line, a leads line).
  // FIX 17 stage 4: a Why names a cause the card or the owner gave, or says plainly that the cause is not known yet and what is being checked (never only the figures again).
- const why=uniqueSentences([stored,...(stored?[]:where.slice(0,3)),search.why,leads?.title,...(stored?[]:[unknownCause(kinds)])],drops.map(d=>d.title));
+ // (a cause the card or the owner gave is not followed by automatic page and segment sentences that could contradict it: Harco "Most of the drop was on your home page" and "your home page lost more than the site")
+ const why=uniqueSentences([stored,...(stored?[]:where.slice(0,3)),...(stored?[]:[search.why]),leads?.title,visitsUp(r,kinds),...(stored?[]:[unknownCause(kinds)])],drops.map(d=>d.title));
  // A promise of work in "What we do" must be in Next priorities: the automatic words keep only the work the priorities name (an owner's own words are never cut).
  const own=!!action,auto=[leads?.whatWeDo,own?null:kinds.some(k=>['clicks','impressions','position'].includes(k))||search.why?search.action:kindAction(kinds)];
  const doing=uniqueSentences([own?action:null,...auto.map(x=>keepPromised(x,priorities))]);
  return {title,why,whatWeDo:doing||CHECK_ONLY};
+}
+/** Fewer clicks from Google search while Analytics counts MORE visits from Google: both are said, so the page never reads as "fewer people came" (and the visits are not blamed on the clicks). */
+export function visitsUp(r:ClientReport,kinds:readonly DropKind[]):string {
+ const up=r.analytics?.visits.changePct;
+ if(up==null||up<=0||!kinds.some(k=>['clicks','impressions','position','ctr','rankings'].includes(k)))return '';
+ return `Visits from Google rose ${number(up,1)}% in Google Analytics, so this is fewer clicks from Google search, not fewer visits overall. The two are counted differently.`;
 }
 /** "We do not know the cause yet. We are checking …": what is being checked, by what dropped. */
 export function unknownCause(kinds:readonly DropKind[]):string {

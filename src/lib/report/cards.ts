@@ -66,8 +66,9 @@ export function autoCards(r: ClientReport): Required<ReportCards> {
 export function resolvedCards(r: ClientReport): Required<ReportCards> {
   const auto = autoCards(r);
   const drops=(r.custom?.drops ?? auto.drops).filter(d=>{
-    const unchanged=/^Shown and clicked:\s*([\d,.]+)%, from ([\d,.]+)%\s*$/.exec(d.title);
-    return !unchanged || Number(unchanged[1].replaceAll(',',''))!==Number(unchanged[2].replaceAll(',',''));
+    // a card that says a percent moved by a point or less (or not at all) is not a dip, whoever wrote it (FIX 17 stage 4/6)
+    const small=/^(.+?):\s*([\d,.]+)%, from ([\d,.]+)%\s*$/.exec(d.title);
+    return !small || Math.abs(Number(small[2].replaceAll(',',''))-Number(small[3].replaceAll(',','')))>1;
   }).map(d=>{
     // Owner card source stays intact. Format only the numeric part of known result comparisons.
     const comparison=/^((?:Clicks from Google|Times shown in Google|Visits from Google|Leads from Google|Page 1 on Google|Top 3 on Google|Top 3 on the Google map):\s*)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(.*)$/.exec(d.title);

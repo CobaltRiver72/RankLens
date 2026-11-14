@@ -57,7 +57,7 @@ const lp = (id: string, o: Record<string, unknown> = {}) => ({ id, projectId: "c
   assert.equal(r.puts.length, 2, "a draft with verified live copies also completes PR work");
   assert.equal(r.puts[0].doneOn, "2026-10-02");
   assert.equal(r.puts[0].proof?.source, "press");
-  assert.match(r.puts[0].clientLine ?? "", /^Wrote and sent your press release about your business\. It went live on local TV news sites\.$/, "the press line has no count");
+  assert.match(r.puts[0].clientLine ?? "", /^Wrote and sent your press release about your business\. It went live on news websites\.$/, "the press line has no count");
   assert.equal(r.puts[0].prReleaseId, "r1");
   assert.equal(r.puts[0].reportMonth, "2026-10");
   assert.equal(reconcileEvidence(base({ prReleases: [rel], syndication: [live("s1", "r1")], work: apply([], r.puts) })).puts.length, 0);

@@ -47,7 +47,7 @@ import { bullet, esc as brandEsc, honestBlock, indexedBars, kpi, statRow } from 
 import { renderRankingsHtml, rankingsHeadline } from "./rankingsHtml.ts";
 import { explainRankingCoverage } from "./headlineNumbers.ts";
 import { renderGbpHtml, gbpHeadline, gbpDeclines, type GbpReportPart } from "./gbpPart.ts";
-import { renderAiSearchHtml, renderAiKeywordsHtml, aiHeadline, aiDeclines, type AiKeywordsPart } from "./aiSearch.ts";
+import { renderAiSearchHtml, renderAiKeywordsHtml, aiHeadline, aiDeclines, aiTotalOf, type AiKeywordsPart } from "./aiSearch.ts";
 import { TO_CONFIRM, figure, pageName, plainText as P, prettyLocation } from "./brand/plain.ts";
 import { buildDidItWork, buildWorkGroups, defaultLine, groupPhrase, internalSetupLine, TRACKING_KINDS, type DidItWork, type WorkGroup } from "./workGroups.ts";
 import { safeLine } from "./evidence.ts";
@@ -908,7 +908,8 @@ export function reportStats(input: ClientReport) {
   if (r.rankings && !off("rankings")) stats.push({ value: `${r.rankings.summary.googlePage1Now} of ${r.rankings.summary.tracked}`, id: "page1", label: "tracked searches on page 1 of Google" });
   const me = r.gbp?.businesses.find((b) => b.isYou);
   if (!suppressNewReviews(r.month) && me?.newReviews != null && !off("gbp")) stats.push({ value: String(me.newReviews), id: "reviews", label: "new Google reviews" });
-  if (r.ai?.platforms.some(p=>p.named.of>0) && !off("ai")) stats.push({ value: `${r.ai.platforms.reduce((n, p) => n + p.named.hits, 0)} of ${r.ai.platforms.reduce((n, p) => n + p.named.of, 0)}`, id: "ai", label: "AI answers that named you" });
+  const aiCounted = aiTotalOf(r.ai?.platforms);
+  if (aiCounted && !off("ai")) stats.push({ value: `${aiCounted.hits} of ${aiCounted.of}`, id: "ai", label: "AI answers that named you" });
   if (r.analytics?.leads && !off("analytics")) stats.push({ value: figure(r.analytics.leads.now), id: "leads", label: "leads from Google" });
   if (s && !off("search")) stats.push({ value: figure(s.totals.impressions), id: "impressions", label: "times you appeared in Google" });
   return stats;
