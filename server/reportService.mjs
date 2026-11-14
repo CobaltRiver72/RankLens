@@ -45,6 +45,8 @@ import { projectDomain } from "../src/lib/projectDomain.ts";
 import { SP_BRAND, brandKey, brandLabel, choiceOf, resolveBrand } from "../src/lib/report/brand/brands.ts";
 import { readJsonBody } from "./v1Api.mjs";
 import { MONTH_RE, Locked } from "./reportStore.mjs";
+import { createJobs, jobSummary } from "./jobs.mjs";
+import { registerPdfJob } from "./jobKinds.mjs";
 import { startedDay } from "../src/lib/report/startDate.ts";
 import { hasReading, monthBefore, snapshotOf, unavailableSnapshot, viewOf, withoutPlaces } from "../src/lib/market/share.ts";
 
@@ -81,7 +83,7 @@ function guardedHtml(report, preparedBy, brand = SP_BRAND) {
  *   sendJson: Function, now?: () => number, log?: Console,
  * }} o
  */
-export function createReportService({ store, vault, buildFor, available = null, evidence = null, snapshotFor, patterns = async () => null, costs = null, overviewAt = null, sendJson, now = Date.now, log = console, liveTtlMs = 30_000, packages = null, workPlan = null, workPlanGate = null, performance = null, readScope = null, ownerSession = () => false, zone = () => "America/Los_Angeles" }) {
+export function createReportService({ store, vault, buildFor, available = null, evidence = null, snapshotFor, patterns = async () => null, costs = null, overviewAt = null, sendJson, now = Date.now, log = console, liveTtlMs = 30_000, packages = null, workPlan = null, workPlanGate = null, performance = null, readScope = null, ownerSession = () => false, zone = () => "America/Los_Angeles", jobs: jobsIn = null }) {
   let timer = null;
   let baselineTimer = null;
   let summaryTimer = null;
@@ -100,13 +102,23 @@ export function createReportService({ store, vault, buildFor, available = null, 
     }
   })();
   const building = new Map();
-  // Ephemeral progress for the existing builder; no second scheduler or persistent job system.
-  const buildJobs = new Map();
-  const jobView = job => ({ id:job.id, client:job.client, month:job.month, state:job.state, startedAt:job.startedAt, finishedAt:job.finishedAt??null, ...(job.error?{error:job.error}:{}), ...(job.builtAt?{builtAt:job.builtAt,builds:job.builds}:{}) });
+  // Jobs v1 (docs/JOBS.md): the one job list. Report builds, build-all and report PDFs run through it (one runner, in this process); this replaces the
+  // in-memory progress map this file used to keep. Without a database (a bare test store) the old direct calls are used.
+  const jobs = jobsIn ?? (store.db ? createJobs({ db: store.db, now, log }) : null);
+  const failureOf = (job) => {
+    if (job.state === "failed") return Object.assign(new Error(job.error?.message || "The job failed."), { status: job.error?.status ?? 500, code: job.error?.code ?? "job-failed", ...(job.error?.diagnostic ? { diagnostic: job.error.diagnostic } : {}) });
+    if (job.state === "timed_out") return bad(504, "timed-out", "That took too long and was stopped. What was saved before is unchanged.");
+    return bad(409, "cancelled", "That was stopped before it finished. What was saved before is unchanged.");
+  };
+  // The shape the app's poll has always read (running / complete / failed), from the job row.
+  const jobView = job => ({ id:job.id, client:job.client, month:job.month, state:job.state==='done'?'complete':job.state==='queued'||job.state==='running'?'running':'failed', startedAt:job.startedAt??job.createdAt, finishedAt:job.finishedAt??null, ...(job.state==='failed'||job.state==='timed_out'||job.state==='cancelled'?{error:{code:job.error?.code??'report-build',message:job.error?.status?String(job.error.message):'The report update could not finish. The previous saved draft is unchanged.'}}:{}), ...(job.state==='done'&&job.result?.builtAt?{builtAt:job.result.builtAt,builds:job.result.builds}:{}) });
   function buildJobStatus(clientId, month, expectedId=null) {
-    const job=buildJobs.get(`${clientId}|${month}`);
-    if(expectedId && job?.id!==expectedId)return {state:'interrupted',id:expectedId,client:clientId,month,message:'This update is no longer tracked after a server restart or a newer request. Check the stored draft before starting another update.'};
-    if(job)return jobView(job);
+    const gone={state:'interrupted',id:expectedId,client:clientId,month,message:'This update is no longer tracked after a server restart or a newer request. Check the stored draft before starting another update.'};
+    if(!jobs)return {state:building.has(`${clientId}|${month}`)?'running':'idle',id:null,client:clientId,month};
+    const job=expectedId?jobs.get(expectedId):jobs.latestFor('report_build',clientId,month);
+    if(expectedId&&(!job||job.kind!=='report_build'||job.client!==clientId||job.month!==month||(job.state==='running'&&!job.mine)))return gone;
+    // Asked without a job id: only a job still open counts (a finished one is read by its id).
+    if(job&&(expectedId||job.state==='queued'||job.state==='running'))return jobView(job);
     return {state:building.has(`${clientId}|${month}`)?'running':'idle',id:null,client:clientId,month};
   }
   async function startBackgroundBuild({clientId,month,preparedBy}) {
@@ -115,15 +127,17 @@ export function createReportService({ store, vault, buildFor, available = null, 
     await requireEligible(await project(clientId), month);
     // A cheap metadata read refuses an approved report before any work is queued.
     if(store.get(clientId,month)?.status==='approved')throw new Locked();
-    const key=`${clientId}|${month}`,current=buildJobs.get(key);
-    if(current?.state==='running')return jobView(current);
-    const job={id:randomUUID(),client:clientId,month,state:'running',startedAt:now()};
-    buildJobs.set(key,job);
-    // Completed entries may be dropped; running promises always retain their progress entry.
-    if(buildJobs.size>200)for(const [oldKey,old]of buildJobs){if(oldKey!==key&&old.state!=='running'){buildJobs.delete(oldKey);if(buildJobs.size<=200)break;}}
-    const promise=building.get(key)??build({clientId,month,preparedBy});
-    void promise.then(report=>{job.state='complete';job.finishedAt=now();job.builtAt=report.builtAt;job.builds=report.builds;},error=>{job.state='failed';job.finishedAt=now();job.error={code:error?.code??'report-build',message:error?.status?String(error.message):'The report update could not finish. The previous saved draft is unchanged.'};log.warn?.(`[reports] background update: ${error?.message??error}`);});
-    return jobView(job);
+    return jobView((await askBuild({clientId,month,preparedBy})).job);
+  }
+  const clientNameOf = async (id) => { try { return (await project(id))?.name ?? null; } catch { return null; } };
+  /** Asks for a report build: the same client and month already queued or running is joined, never started twice. */
+  const askBuild = async ({clientId,month,preparedBy}) => jobs.enqueue({kind:'report_build',client:clientId,month,who:{name:'the app'},where:{type:'app'},params:{...(typeof preparedBy==='string'?{preparedBy}:{}),clientName:await clientNameOf(clientId),label:`the ${month} report build`}});
+  /** A build for the app's own routes: through the job list, waiting for it to end. Returns the stored draft. */
+  async function buildViaJobs({clientId,month,preparedBy}) {
+    if(!jobs)return build({clientId,month,preparedBy});
+    const done=await jobs.wait((await askBuild({clientId,month,preparedBy})).job.id);
+    if(done.job?.state!=='done')throw failureOf(done.job);
+    return store.get(clientId,month,{body:true});
   }
   const policy=store.db ? createReportPolicy({store,now}) : null;
   workPlan ??= vault.patch ? createReportWorkPlan({vault,now,zone,contextFor:async(p,targetMonth)=>{
@@ -1187,7 +1201,12 @@ export function createReportService({ store, vault, buildFor, available = null, 
     });
     return autoRun;
   }
-  async function autoBuildOnce({ force = false } = {}) {
+  /** Asks for the all-clients build: a person's ask (the app, the MCP) goes ahead of the schedule's, and one open job is joined, never doubled. */
+  async function askBuildAll({ origin = "person", force = false, where = { type: "app" } }) {
+    const month = prevMonth((await ownerDate()).slice(0, 7));
+    return jobs.enqueue({ kind: "build_all", client: "*", month, who: origin === "person" ? { name: "the app" } : null, where, origin, params: { force, label: "building every report" } });
+  }
+  async function autoBuildOnce({ force = false, checkpoint = null } = {}) {
     const t = now();
     const localDay=await ownerDate(t);
     const day = Number(localDay.slice(-2));
@@ -1201,6 +1220,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if (!(await eligibility(p,month)).included) continue;
       const months=[month,...(store.get(p.id,localDay.slice(0,7))?.status==="draft"?[localDay.slice(0,7)]:[])];
       for(const targetMonth of months){
+      checkpoint?.();
       // Approved reports stay frozen. Drafts are reconciled again for late source data. A draft built while the month was still running (the "so far" preview on
       // the Reports screen) is rebuilt with the whole month.
       const had = store.get(p.id, targetMonth);
@@ -1296,6 +1316,17 @@ export function createReportService({ store, vault, buildFor, available = null, 
     }
   }
 
+  /** The app's PDF route through the job list: one PDF at a time, a busy maker waited for, the same ask joined. Returns { bytes, stored } like pdfFor. */
+  async function pdfViaJobs({ client, month }) {
+    if (!jobs) return pdfFor({ client, month });
+    if (!client || !MONTH_RE.test(month)) throw bad(400,"bad-request","client and month=yyyy-mm are required.");
+    await project(client);
+    const done = await jobs.wait(jobs.enqueue({ kind: "pdf", client, month, who: { name: "the app" }, where: { type: "app" }, params: { clientName: await clientNameOf(client), label: `the ${month} PDF` } }).job.id);
+    if (done.job?.state !== "done") throw failureOf(done.job);
+    if (!done.payload) throw bad(503, "pdf-interrupted", "The server restarted while the PDF was being made. Try again.");
+    return done.payload;
+  }
+
   async function handle(req, res, url) {
     const p = url.pathname;
     if (!p.startsWith("/api/reports")) return false;
@@ -1365,7 +1396,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if (req.method === "GET" && p === "/api/reports/pdf") {
         let made;
         try {
-          made = await pdfFor({ client, month });
+          made = await pdfViaJobs({ client, month });
         } catch(error) {
           if(error?.code==="pdf-unavailable")return sendJson(res,424,{ok:false,code:"pdf-unavailable",message:error.message,diagnostic:error.diagnostic}),true;
           throw error;
@@ -1384,7 +1415,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
         const b = await readJsonBody(req, 10_000);
         if(b.dryRun===true){if(!MONTH_RE.test(month))throw bad(400,'bad-request','month=yyyy-mm is required');await requireEligible(await project(client),month);const current=store.get(client,month,{body:true});if(current?.status==='approved')throw new Locked();return sendJson(res,200,{ok:true,dryRun:true,client,month,wouldDo:current?'rebuild draft; keep owner edits':'build draft',paidChecks:0,approvals:0,sends:0}),true;}
         if(b.background===true)return sendJson(res,202,{ok:true,job:await startBackgroundBuild({clientId:client,month,preparedBy:b.preparedBy})}),true;
-        return sendJson(res, 200, { ok: true, report: monthlyOut(await present("monthly", await build({ clientId: client, month, preparedBy: b.preparedBy }), "just-built")) }), true;
+        return sendJson(res, 200, { ok: true, report: monthlyOut(await present("monthly", await buildViaJobs({ clientId: client, month, preparedBy: b.preparedBy }), "just-built")) }), true;
       }
       if (req.method === "POST" && p === "/api/reports/section") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
@@ -1525,7 +1556,18 @@ export function createReportService({ store, vault, buildFor, available = null, 
         return sendJson(res, 404, { ok: false, code: "not-found" }), true;
       }
       if (req.method === "POST" && p === "/api/reports/build-all") {
-        return sendJson(res, 200, { ok: true, run: await autoBuild({ force: true }) }), true;
+        if (!jobs) return sendJson(res, 200, { ok: true, run: await autoBuild({ force: true }) }), true;
+        const done = await jobs.wait((await askBuildAll({ force: true })).job.id);
+        if (done.job?.state !== "done") throw failureOf(done.job);
+        return sendJson(res, 200, { ok: true, run: done.job.result }), true;
+      }
+      // The job list, read-only: open jobs and the most recent ended ones (the MCP's `jobs` tool reads this).
+      if (req.method === "GET" && p === "/api/reports/jobs") {
+        if (!jobs) return sendJson(res, 200, { ok: true, open: [], recent: [], note: "The job list is not available on this server." }), true;
+        const recent = Number(url.searchParams.get("recent") ?? 20);
+        const kind = url.searchParams.get("kind") || undefined;
+        const listed = jobs.list({ recent: Number.isFinite(recent) ? recent : 20, kind });
+        return sendJson(res, 200, { ok: true, now: now(), open: listed.open.map((j) => jobSummary(j, now())), recent: listed.recent.map((j) => jobSummary(j, now())) }), true;
       }
       return sendJson(res, 404, { ok: false, code: "not-found" }), true;
     } catch (e) {
@@ -1555,6 +1597,18 @@ export function createReportService({ store, vault, buildFor, available = null, 
     return store.approve({client,month,by:"owner",now:now()});
   }
 
+
+  // What each kind of job does (the runner is jobs.mjs). Free work only: a build, every build, a PDF.
+  if (jobs) {
+    jobs.register("report_build", async (job, ctx) => {
+      ctx.checkpoint();
+      const report = await build({ clientId: job.client, month: job.month, preparedBy: job.params?.preparedBy });
+      return { result: { builtAt: report?.builtAt ?? null, builds: report?.builds ?? null } };
+    }, { limit: 1, free: true, maxMs: 10 * 60_000, label: "report build" });
+    jobs.register("build_all", async (job, ctx) => ({ result: await autoBuild({ force: !!job.params?.force, checkpoint: ctx.checkpoint }) }), { limit: 1, free: true, maxMs: 45 * 60_000, label: "report build for every client" });
+    registerPdfJob(jobs, { makePdf: (client, month) => pdfFor({ client, month }) });
+  }
+
   return {
     approveMonthly,
     build,
@@ -1576,6 +1630,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     setGoals,
     shared,
     pdfFor,
+    jobs,
     list,
     autoBuild,
     writeBaseline,
@@ -1587,7 +1642,9 @@ export function createReportService({ store, vault, buildFor, available = null, 
     handle,
     status: () => ({ on: !!timer, ...state }),
     start({ firstAfterMs = 5 * 60_000, everyMs = 3 * HOUR } = {}) {
-      const go = () => void autoBuild().catch((e) => log.warn?.(`[reports] ${e?.message || e}`));
+      // The scheduled pass is a job of the schedule's own (a person's ask goes ahead of it). The wait after a restart below (report_runtime) is unchanged.
+      const go = () => void (jobs ? askBuildAll({ origin: "schedule", where: { type: "schedule" } }) : autoBuild()).catch((e) => log.warn?.(`[reports] ${e?.message || e}`));
+      jobs?.start();
       // After a restart, wait out the rest of the usual gap instead of rebuilding everything again 5 minutes in.
       const waitFor = (key) => { const last = runtime.get(key); const since = now() - last; return last && since >= 0 && since < everyMs ? Math.max(firstAfterMs, everyMs - since) : firstAfterMs; };
       setTimeout(go, waitFor("autoBuildAt")).unref?.();
@@ -1607,6 +1664,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       summaryTimer.unref?.();
     },
     stop() {
+      jobs?.stop();
       for (const t of [timer, baselineTimer, summaryTimer]) if (t) clearInterval(t);
       timer = baselineTimer = summaryTimer = null;
     },

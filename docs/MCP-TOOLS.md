@@ -1988,6 +1988,15 @@ Google's ranking updates (core, spam, Discover…) with their rollout start and 
 | `start` | string |  | yyyy-mm-dd |
 | `end` | string |  | yyyy-mm-dd |
 
+### `jobs`
+
+Read-only. RankLens's one job list for long-running work: report PDFs, report builds (one client and month) and build-all. Returns the OPEN jobs (queued or running, with how many are ahead of a queued one, who asked, where from: a Slack thread, the app or the schedule, and how long it has been going) and the most recent ended ones (done, failed, cancelled or timed_out, with the one-line reason). Use it to answer 'is the report still being made?', 'why did that PDF not arrive?' or 'what is RankLens busy with?'. Other work (scans, syncs, LinkMap, paid provider tasks) is not in this list. It changes nothing and cannot stop a job.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `recent` | integer |  | How many recently ended jobs to include (default 20). |
+| `kind` | `pdf` \| `report_build` \| `build_all` |  | Only this kind of job. |
+
 ### `backup_status`
 
 Read-only. How RankLens's off-server backup stands: the last set made (when, size, which stores were in it, whether it was read back and matched), the sets kept in R2 (7 daily, 5 weekly, 13 monthly, plus every January 1st and each client's start day for good, with why), the last monthly restore test (a set brought back into a scratch folder, every database opened and its row counts matched), the space used against the cap, the monthly size check, archives made before a client was deleted, and any ALERT (a failed backup, a failed restore test, a size warning). Use it before saying data is safe, and when the user asks. It changes nothing.

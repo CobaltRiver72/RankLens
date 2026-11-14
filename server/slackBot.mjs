@@ -24,7 +24,7 @@ import {beforeAbort,deadline} from "./slackDeadline.mjs";
 import {settingsFor} from "./slackScheduler.mjs";
 import {safeText} from "./slackWorkflow.mjs";
 import crypto from "node:crypto";
-import { monthContext } from "./slackTools.mjs";
+import { monthContext, REPORT_HOLD } from "./slackTools.mjs";
 import { sweetReply, sweetEmoji } from "./slackLove.mjs";
 
 export const DEFAULT_MODEL = "gpt-6-luna";
@@ -104,7 +104,7 @@ export function extractReaction(text) {
 const GENERAL_HOLDS = ["⏳ On it…", "🔎 Digging in…", "👀 Looking now…"];
 export function holdLine(text, rand = Math.random) {
   const t = String(text ?? "").toLowerCase();
-  if (/\b(reports?|pdfs?)\b/.test(t)) return "📄 Pulling the report…";
+  if (/\b(reports?|pdfs?)\b/.test(t)) return REPORT_HOLD;
   if (/\b(spend|spent|spending|costs?|costing|bill|billed|budget|money|dollars?|cheap|expensive)\b|\$/.test(t)) return "💸 Adding up the spend…";
   if (/\b(maps?|grids?|geo-?grid|scans?|map pack|3-?pack)\b/.test(t)) return "🗺️ Reading the map scans…";
   if (/\b(tasks?|work|work ?plan|overdue|to-?do|plate|backlog|issues?)\b/.test(t)) return "📋 Looking at the tasks…";
@@ -177,6 +177,12 @@ export function wantsReportPdf(text) {
   // "give me a short message to send the client with the report": they want words written, not the file.
   if (/\b(message|text|email|e-mail|write|draft|caption|note|blurb|wording|reply|whatsapp|sms)\b/.test(t)) return false;
   return /\bpdf\b/.test(t) || /\b(send|pull|get|give|share|attach|download|drop|post|need|want|grab)\b/.test(t);
+}
+
+/** Is this "stop that" / "cancel it" / "stop the report": a plain ask to stop what the bot is making, with nothing else in it? */
+export function wantsStop(text) {
+  const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/<@\w+>/g, " ").replace(/\s+/g, " ").trim().replace(/[\s.!?,]+$/, "");
+  return /^(?:(?:ok(?:ay)?|please|pls|hey|actually|no|wait|sorry)[ ,]+)*(?:stop|cancel|abort)(?:[ ,]+(?:that|it|this|please|pls|now|all|everything|all of (?:that|it|them)|them|those|the (?:report|pdf|reports|pdfs|build|builds|job|jobs)(?: please)?))*$/.test(t);
 }
 
 /** The team as the AI sees it: name, role and what each person does (never a Slack id). */
@@ -253,7 +259,7 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
  * @param {typeof fetch} [o.fetchImpl]
  * @param {(res, code, body) => unknown} o.sendJson
  */
-export function createSlackBot({ store, spend, tools, env = process.env, fetchImpl = globalThis.fetch, sendJson, now = Date.now, log = console, publicUrl = "", workflow = null, scheduler = null, cycle = null, holdAfterMs = HOLD_AFTER_MS, answerTimeoutMs = 90_000, documentAnswerTimeoutMs = 300_000, networkTimeoutMs = 60_000 }) {
+export function createSlackBot({ store, spend, tools, env = process.env, fetchImpl = globalThis.fetch, sendJson, now = Date.now, log = console, publicUrl = "", workflow = null, scheduler = null, cycle = null, jobs: jobsOpt = null, holdAfterMs = HOLD_AFTER_MS, answerTimeoutMs = 90_000, documentAnswerTimeoutMs = 300_000, networkTimeoutMs = 60_000 }) {
   const state = { lastEventAt: null, lastReplyAt: null, lastError: null, handled: 0, botUserId: null };
   const inFlight = new Set();
   let activeAnswers=0;
@@ -463,6 +469,63 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     return { text: "That took more steps than I can do in one go. Could you ask a narrower question (one client, one keyword)?", logged };
   }
 
+  // ---- the job list (jobs.mjs, docs/JOBS.md): Slack only READS job state ---------------------------------------------------------
+  // A report PDF is a job. The bot gives the runner the one thing it cannot do itself (post a file into a thread) and listens for the ends: a plain
+  // line for a failure, a time-out or a stop, and a note when a restart put the job back in the queue. All of it comes from the job row.
+  const noteError = (m) => {
+    state.lastError = safeText(m).slice(0, 200);
+    log.warn?.(`[slack] ${state.lastError}`);
+  };
+  const jobsRef = () => (typeof jobsOpt === "function" ? jobsOpt() : jobsOpt) ?? tools.jobs?.() ?? null;
+  let attachedJobs = null;
+  function attachJobs() {
+    const jobs = jobsRef();
+    if (!jobs || attachedJobs === jobs) return jobs;
+    attachedJobs = jobs;
+    // Outside the answer being worked on: its deadline ended with the answer, the job goes on.
+    jobs.setDelivery("slack", (job, ask, made) => answerScope.exit(() => tools.deliverToSlack(job, ask, made, { uploadFile: (f) => uploadFile({ ...f, channel: ask.channel, threadTs: ask.threadTs }), noteError })));
+    jobs.subscribe((ev) => answerScope.exit(() => onJobEvent(jobs, ev)));
+    // A message being answered is the job list's too (this replaces slack_pending): a restart re-queues it when it is recent, else the person is told
+    // to ask again. Limit high: the bot's own admission (MAX_IN_FLIGHT) is what says "busy", not the queue.
+    jobs.register("slack_answer", (job) => work(processEvent(job.params.payload)).then(() => ({})), { limit: 100, free: true, internal: true, maxMs: 15 * 60_000, resumeWithinMs: RESUME_WITHIN_MS, tooOldLine: "Sorry, I restarted while I was working on this. Please ask me again.", label: "a Slack answer" });
+    return jobs;
+  }
+  async function onJobEvent(jobs, ev) {
+    if (ev.type === "finished") {
+      if (ev.job.error?.note) noteError(ev.job.error.note);
+      return;
+    }
+    if (!token()) return;
+    if (ev.type === "requeued" && ev.job.kind !== "slack_answer") {
+      for (const ask of ev.job.asks) {
+        if (ask.type !== "slack" || ask.delivered || !store.claimDelivery(`job-requeued:${ev.job.id}:${ev.job.attempts}:${ask.channel}:${ask.threadTs}`)) continue;
+        await post(ask.channel, ask.threadTs, `I restarted while making ${ev.job.params?.label ?? "that"}. It's back in the queue and will arrive in this thread.`).catch((e) => noteError(e?.message || e));
+      }
+      return;
+    }
+    if (ev.type === "notice") {
+      if (store.claimDelivery(`job-notice:${ev.job.id}:${ev.index}`)) await post(ev.ask.channel, ev.ask.threadTs, ev.line).catch((e) => noteError(e?.message || e));
+      jobs.markTold(ev.job.id, ev.index);
+    }
+  }
+  /** "stop that": cancels the open jobs of the person asking (or any, for an owner) in this thread. Returns the reply, or null when there is no job list. */
+  function stopJobs({ channel, threadTs, asker, owner }) {
+    const jobs = attachJobs();
+    if (!jobs) return null;
+    // "that" is what is in this thread; when nothing is, it is the person's own open jobs elsewhere.
+    const inThread = jobs.openForSlack({ channel, threadTs });
+    const open = inThread.length ? inThread : jobs.openForSlack({ slackId: asker.id });
+    if (!open.length) return "I'm not making anything for you right now.";
+    const lines = [];
+    for (const j of open) {
+      const what = j.params?.label ?? "that";
+      const r = jobs.cancel(j.id, { slackId: asker.id, name: asker.name, isOwner: owner });
+      if (r.ok) lines.push(r.effect === "stopping" ? `Stopping ${what} at its next step; it won't be sent.` : r.effect === "cancelled" ? `Stopped ${what}.` : `Okay, ${what} won't come to this thread.`);
+      else if (r.reason === "not-yours") lines.push(`${what} was asked by ${r.askedBy ?? "someone else"}: only they or ${store.ownerName()} can stop it.`);
+    }
+    return lines.join("\n") || "I'm not making anything for you right now.";
+  }
+
   // ---- one Slack event ---------------------------------------------------------------------------------------------------------
   /** Works on one app_mention or direct message. Never throws: a failure becomes a plain reply. */
   async function processEvent(payload) {
@@ -571,6 +634,11 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       const sweet = sweetReply(text, ownerLike ? { ...asker, role: "owner" } : asker);
       // Greetings and fun replies are instant: no 👀, but still a ✅ so every message shows it was handled.
       if (sweet) return void (await post(channel, threadTs, sweet), await react("white_check_mark"), sweetEmoji(text) && await react(sweetEmoji(text)));
+      // "stop that": cancels this person's open report jobs without the AI (it still works with the AI allowance used up).
+      if (wantsStop(text)) {
+        const said = stopJobs({ channel, threadTs, asker, owner: ownerLike });
+        if (said) return void (await post(channel, threadTs, said), await react("white_check_mark"));
+      }
       if (!env.OPENAI_API_KEY) return void (await post(channel, threadTs, POLITE_NOT_READY));
       if (!text) return void (await post(channel, threadTs, "Hi! Ask me about a client's keywords, rankings, map grid, reports, costs or tracking. If you want something done, I'll log it for Kalraj."));
       seen = await react("eyes");
@@ -596,11 +664,9 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
         },
         // What report_pdf needs from the bot: attach a file in this thread, and keep a problem for Settings (never a key).
         uploadFile: (f) => uploadFile({ ...f, channel, threadTs }),
-        noteError: (m) => {
-          state.lastError = safeText(m).slice(0, 200);
-          log.warn?.(`[slack] ${state.lastError}`);
-        },
+        noteError,
       };
+      attachJobs();
       const { text: reply, emoji } = await answer({ asker: ownerLike ? { ...asker, role: "owner" } : asker, ctx, history: hist.length ? hist : [{ role: "user", content: `${asker.name}: ${text}` }] });
       const replyText = ownerLike ? reply : reply.replace(/https?:\/\/[^\s<>|)]+/g, url => publicUrl && url.startsWith(publicUrl) ? "[ask Kalraj for this item]" : url);
       await sendReply(replyText);
@@ -667,8 +733,18 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     seenMessages.set(key, now());
     for (const [k, at] of seenMessages) if (now() - at > 600_000) seenMessages.delete(k);
     state.handled++;
-    store.savePending?.(key, payload);
-    void work(processEvent(payload));
+    const jobs = attachJobs();
+    if (jobs) {
+      // The message is a job: the same one again (Slack re-sending during a deploy) joins it and is ignored; a restart re-queues it while it is recent.
+      const e = payload.event;
+      const last = jobs.latestFor("slack_answer", key, "*");
+      if (last && last.state !== "queued" && last.state !== "running" && now() - (last.finishedAt ?? 0) < 600_000) return true; // answered a moment ago, before a restart forgot it
+      const r = jobs.enqueue({ kind: "slack_answer", client: key, month: "*", who: { slackId: e.user }, where: { type: "slack", channel: e.channel, threadTs: e.thread_ts || e.ts }, params: { payload } });
+      if (r.joined) return true;
+    } else {
+      store.savePending?.(key, payload);
+      void work(processEvent(payload));
+    }
     return true;
   }
 
@@ -715,6 +791,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     }
   }
   async function sweep() {
+    attachJobs();
     for (const r of store.pendingNotices()) await notify(r);
     if (token()) {
       const dm = async(user,text)=>{const opened=await slack("conversations.open",{users:user});await post(opened.channel.id,undefined,text);};
@@ -771,6 +848,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     sweep,
     /** Checks every minute for notices that could not be posted yet (Slack was down, or the server restarted first). */
     start() {
+      attachJobs();
       // Messages a restart cut off: recent ones are answered now; older ones get a short note to ask again. Never twice.
       const cutOff = store.pending?.() ?? [];
       if (cutOff.length && token()) void (async () => {

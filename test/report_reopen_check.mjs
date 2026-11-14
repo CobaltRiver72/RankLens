@@ -197,10 +197,12 @@ try {
     const pdf = JSON.parse((await tools.run('report_pdf', { project: client, month }, { text:'Send the October report PDF',fromName:'Kalraj',fromSlackId:'U_OWNER',isOwner:true,uploadFile: async value => { file = value; } })).text);
     // 2026-11-13 (Kalraj): an owner gets the DRAFT PDF wherever they ask, channel or DM; the team never does (checked below).
     assert.equal(pdf.status, 'draft', JSON.stringify(pdf)); assert.equal(pdf.approvedVersions.length, 1);
+    await tools.jobs().idle(); // jobs v1: the PDF is a job; the reply is at once and the file follows
     assert.match(file?.filename ?? '', /^DRAFT-/, 'owner in a channel gets the DRAFT-named PDF');
     file = undefined;
     const dm = JSON.parse((await tools.run('report_pdf', { project: client, month }, { text:'Send the October report PDF',fromName:'Kalraj',fromSlackId:'U_OWNER',isOwner:true,isDm:true,uploadFile: async value => { file = value; } })).text);
-    assert.equal(dm.sent, true, JSON.stringify(dm)); assert.equal(dm.status, 'draft'); assert.equal(dm.approvedVersions.length, 1);
+    assert.equal(dm.queued, true, JSON.stringify(dm)); assert.equal(dm.status, 'draft'); assert.equal(dm.approvedVersions.length, 1);
+    await tools.jobs().idle();
     assert.ok(file, 'the owner gets the draft PDF in a direct message');
     assert.match(file.filename, /^DRAFT-.*\.pdf$/, 'the file name says DRAFT'); assert.equal(dm.filename, file.filename);
     assert.match(file.comment, /DRAFT, not approved/, 'the Slack comment says it is a draft');

@@ -266,6 +266,7 @@ and the line at the bottom of the sidebar that says whether your data is backed 
 | Change Log (everything done on the client, with who, when, cost, result) | `change_log` | Read |
 | Claude's own changes, one client or all | `list_activity` | Read |
 | Is the data backed up | `backup_status`, `offsite_backup_status`, `storage_usage` | Read |
+| What long-running work is queued or running (report PDFs, report builds, build-all), and what ended lately | `jobs` | Read |
 | Reload the MCP's copy of the vault | `refresh_data` | Read |
 
 **Not in the MCP yet.**
@@ -530,6 +531,7 @@ sends a report.
 | The figures behind the report's Authority and traffic section (and to read or switch on the monthly read) | `authority_history` | Read (pull and switch spend, with confirm) |
 | Build or rebuild a draft | `build_client_report` (refused once approved) | Write |
 | Build every missing draft (the 4th's pass) | `build_all_reports` | Write |
+| See what is being built or printed, and what is queued behind it | `jobs` | Read |
 | Edit the headline | `set_report_headline`; back to the built one: `revert_report_headline` | Write |
 | Edit a work line | `update_work_item` (clientLine), then `build_client_report` | Write |
 | Starting point | `client_baseline` | Read |
@@ -3385,6 +3387,12 @@ window into RankLens; they do not need app access. See `docs/SLACK-BOT.md` and
   are team. Keys stay in Keys and tokens. OpenAI usage stays under the existing daily guard
   and is recorded in `slack_ai_usage`. No paid tool, Google connection or arbitrary write is
   reachable. Owners may receive app links; the team receives files.
+- **Jobs v1 (2026-11-13, `docs/JOBS.md`):** a report PDF, a report build and build-all are jobs in one list
+  (`jobs` table in `reports.sqlite`): one PDF and one report build at a time, people before the schedule, the same
+  ask joins the open job, a restart re-queues free work once (and tells the thread), nothing that spends is ever
+  re-run by itself. `report_pdf` answers at once with the hold line and "N ahead"; the file follows in the thread;
+  **"stop that"** (the asker, or an owner) cancels at the next step boundary. This replaced `slack_pending` and
+  `serialPdf`. The app's PDF route, Build and Build all use the same list. No Jobs screen yet; read it with MCP `jobs`.
 
 ---
 

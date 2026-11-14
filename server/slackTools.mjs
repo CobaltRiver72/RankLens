@@ -21,6 +21,11 @@ import { reportFileName } from "../src/lib/reports/fileName.ts";
 import { readinessCount } from "../src/lib/report/readinessWords.ts";
 import { effectiveDue } from "../src/lib/work/board.ts";
 import { inScopeRow, leftOutLine, reportableRow, statusOfRow } from "./clientStatus.mjs";
+import { createJobs } from "./jobs.mjs";
+import { registerPdfJob } from "./jobKinds.mjs";
+
+/** The "working on it" line for a report ask. The bot's own hold line (slackBot.mjs holdLine) is this too, so the two never drift apart. */
+export const REPORT_HOLD = "📄 Pulling the report…";
 
 /** How much of one tool's answer the AI is shown. */
 const MAX_RESULT_CHARS = 14000;
@@ -331,27 +336,18 @@ const lastMonthOf = (now) => {
  * @param {(client: string, month: string) => Promise<{ bytes: Uint8Array, stored: { status: string, report?: { client?: { name?: string } } } }>} [o.reportPdf]  prints a stored monthly report (reportService.pdfFor); throws with a status (404 no report, 429 busy, 424 Chrome failed)
  * @param {string} [o.baseUrl]
  */
-/** One PDF at a time, and a short wait (not an error) when the PDF maker is busy with another job. */
-export function serialPdf(make, { tries = 6, waitMs = 5000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
-  let chain = Promise.resolve();
-  return (...args) => {
-    const run = chain.then(async () => {
-      for (let i = 0; ; i++) {
-        try {
-          return await make(...args);
-        } catch (e) {
-          if (e?.status !== 429 || i >= tries - 1) throw e;
-          await sleep(waitMs);
-        }
-      }
-    });
-    chain = run.catch(() => {});
-    return run;
-  };
-}
-
-export function createSlackTools({ listReports = null,  handlers, store, listClients, readReport, reportPdf = null, baseUrl = "", now = Date.now, workflow = null, closeWork = null }) {
-  if (reportPdf) reportPdf = serialPdf(reportPdf);
+export function createSlackTools({ listReports = null,  handlers, store, listClients, readReport, reportPdf = null, jobs: jobsIn = null, pdfRetry = {}, baseUrl = "", now = Date.now, workflow = null, closeWork = null }) {
+  // The job list (jobs.mjs). In the server it is the report service's (a function: the reports start after the bot). Without one, a PDF maker given
+  // here gets a list of its own (tests, and any caller that has only a PDF maker): the same runner, the same one-PDF-at-a-time limit.
+  let localJobs = null;
+  if (!jobsIn && reportPdf && store?.db) {
+    localJobs = createJobs({ db: store.db, now, log: { warn() {} } });
+    registerPdfJob(localJobs, { makePdf: reportPdf, ...pdfRetry });
+  }
+  const jobsOf = () => (typeof jobsIn === "function" ? jobsIn() : jobsIn) ?? localJobs;
+  // The Slack message each open ask came from, kept in memory only: its own uploader and error note. After a restart the bot's own delivery is used.
+  const liveCtx = new Map();
+  const liveKey = (a) => `${a.channel}|${a.threadTs}`;
   let loaded = null;
   // The client list, kept half a minute: a question can name a client several times.
   let clientsAt = 0;
@@ -522,6 +518,58 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
     return { request, created };
   }
 
+
+  /**
+   * Queues ONE report's PDF as a job for this Slack ask (jobs.mjs): an open job for the same client and month is joined, so asking twice, or Slack
+   * sending the event again during a deploy, makes one PDF. Returns { ok, job, ahead, line } (line: the hold line and the queue position), or
+   * { ok: false, line }. Nothing is made here: the runner makes it and delivers it into this thread.
+   */
+  function queuePdf(c, month, ctx, asOwner) {
+    const label = `${c.name}, ${monthName(month)}`;
+    const ask = { type: "slack", channel: ctx.channel, threadTs: ctx.threadTs, isOwner: !!asOwner };
+    liveCtx.set(liveKey(ask), ctx);
+    if (liveCtx.size > 200) liveCtx.delete(liveCtx.keys().next().value);
+    const r = jobsOf().enqueue({ kind: "pdf", client: c.id, month, who: { name: ctx.fromName, slackId: ctx.fromSlackId }, where: ask, origin: "person", params: { label, clientName: c.name, monthName: monthName(month), ownerName: store.ownerName() } });
+    if (r.stopping) return { ok: false, line: `I'm still stopping the last ${label} PDF. Ask again in a minute.` };
+    const line = r.joined
+      ? r.alreadyAsked
+        ? `${REPORT_HOLD} ${label} is already on its way to this thread.`
+        : `${REPORT_HOLD} ${label} is already being made for someone else; it will come to this thread too.`
+      : `${REPORT_HOLD} ${label}.${r.ahead ? ` ${r.ahead} ahead of it.` : ""}`;
+    return { ok: true, job: r.job, ahead: r.ahead, line };
+  }
+
+  /**
+   * Gives a made PDF to ONE Slack ask, with the owner/draft rules exactly as they were: an approved report goes to anyone; an unapproved one only to
+   * an owner, named DRAFT-… with "DRAFT, not approved yet. Do not send to the client.". A file is posted once per job attempt (claimDelivery).
+   * Throws an error with { plain } (the one line the asker is told) and { note } (what Settings keeps, never a key).
+   */
+  async function deliverToSlack(job, ask, made, fallback = {}) {
+    const live = liveCtx.get(liveKey(ask));
+    const uploadFile = fallback.uploadFile ?? live?.uploadFile;
+    const noteError = fallback.noteError ?? live?.noteError;
+    const owner = job.params?.ownerName || store.ownerName();
+    const approved = made.stored?.status === "approved";
+    const clientName = made.stored?.report?.client?.name || job.params?.clientName || job.client;
+    const fail = (plain, note) => {
+      if (note) noteError?.(note);
+      throw Object.assign(new Error(note || plain), { plain, note });
+    };
+    if (!approved && !ask.isOwner) fail(`The ${job.params?.monthName ?? job.month} report for ${job.params?.clientName ?? clientName} isn't approved yet, so I can't send it.`);
+    if (!uploadFile) fail("I made it but Slack was not ready to take it. Please ask again in a minute.");
+    if (!store.claimDelivery(`pdf:${job.id}:${job.attempts}:${ask.channel}:${ask.threadTs}`)) return; // already posted by an earlier run of this job
+    const base = reportFileName({ kind: "monthly", client: clientName, month: job.month });
+    const filename = `${approved ? "" : "DRAFT-"}${base}.pdf`;
+    const comment = approved ? `${job.params?.label ?? `${clientName}, ${monthName(job.month)}`} report (approved).` : "DRAFT, not approved yet. Do not send to the client.";
+    try {
+      await uploadFile({ filename, bytes: made.bytes, title: filename, comment });
+    } catch (e) {
+      if (e?.slackError === "missing_scope") fail(`I need the files:write permission. ${owner}: add it in the Slack app settings and reinstall.`, "Slack refused the PDF upload: the app is missing the files:write permission.");
+      fail(`I made the PDF but couldn't attach it in Slack. Please try again in a minute; if it keeps happening, tag ${owner}.`, `The report PDF could not be uploaded to Slack: ${redact(e?.message || e)}`);
+    }
+  }
+  localJobs?.setDelivery("slack", (job, ask, made) => deliverToSlack(job, ask, made));
+
   /**
    * "Any N reports" (2026-11-13: "pull any 5 clients' reports" answered with two refusals). Active clients only, approved reports first. The owner gets
    * drafts (marked DRAFT) to fill the rest; the team gets the approved ones and is told how many are still drafts. Never a list of refusals, never a request.
@@ -554,17 +602,18 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
     const sentApproved = [];
     const sentDrafts = [];
     let problem = null;
+    let ahead = 0;
     for (const x of picks) {
-      const r = await run("report_pdf", { project: x.c.id, month }, { ...ctx, quiet: true });
-      let j = null;
-      try { j = JSON.parse(r.text); } catch { /* handled below */ }
-      if (j?.sent) (x.kind === "approved" ? sentApproved : sentDrafts).push(x.c.name);
-      else { problem = j?.exactReply ?? "I couldn't make that PDF just now."; break; }
+      const r = queuePdf(x.c, month, ctx, asOwner);
+      if (!r.ok) { problem = r.line; break; }
+      ahead = Math.max(ahead, r.ahead);
+      (x.kind === "approved" ? sentApproved : sentDrafts).push(x.c.name);
     }
     const names = (l) => l.join(", ");
     const parts = [];
-    if (sentApproved.length) parts.push(`Sent ${sentApproved.length} approved ${month_} report${sentApproved.length === 1 ? "" : "s"}: ${names(sentApproved)}.`);
-    if (sentDrafts.length) parts.push(`Also sent ${sentDrafts.length} DRAFT${sentDrafts.length === 1 ? "" : "S"} (not approved yet, do not send to a client): ${names(sentDrafts)}.`);
+    if (sentApproved.length || sentDrafts.length) parts.push(`${REPORT_HOLD} ${sentApproved.length + sentDrafts.length === 1 ? "1 report" : `${sentApproved.length + sentDrafts.length} reports`}, one at a time, each into this thread.${ahead ? ` ${ahead} job${ahead === 1 ? "" : "s"} ahead of them.` : ""}`);
+    if (sentApproved.length) parts.push(`${sentApproved.length} approved ${month_} report${sentApproved.length === 1 ? "" : "s"}: ${names(sentApproved)}.`);
+    if (sentDrafts.length) parts.push(`Also ${sentDrafts.length} DRAFT${sentDrafts.length === 1 ? "" : "S"} (not approved yet, do not send to a client): ${names(sentDrafts)}.`);
     const sent = sentApproved.length + sentDrafts.length;
     const draftsLeft = drafts.length - sentDrafts.length;
     if (!problem) {
@@ -576,7 +625,7 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
     if (asked > MAX_BATCH) parts.push(`I send at most ${MAX_BATCH} at a time; ask again for more.`);
     if (leftOut) parts.push(`${leftOut} client${leftOut === 1 ? " was" : "s were"} left out (off-boarded, website only, paused or a sample).`);
     const text = parts.join(" ");
-    return say(text, `Same ask as above, so same result: ${sent ? `those ${sent} are already in this thread` : "nothing new is ready"}. ${sent < n ? `What's missing: ${asOwner ? "approve the drafts in RankLens → Reports" : `${owner} has to approve the drafts`}, then ask again.` : "Ask for a different number, or name a client."}`, { sent: sent > 0, sentCount: sent });
+    return say(text, `Same ask as above, so same result: ${sent ? `those ${sent} are already on their way to this thread` : "nothing new is ready"}. ${sent < n ? `What's missing: ${asOwner ? "approve the drafts in RankLens → Reports" : `${owner} has to approve the drafts`}, then ask again.` : "Ask for a different number, or name a client."}`, { sent: sent > 0, sentCount: sent });
   }
 
   /**
@@ -672,7 +721,7 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         const owner = store.ownerName();
         // The owner approves, so the owner gets the PDF wherever they ask (channel or DM), a draft marked DRAFT; an owner's ask is never logged as a request.
         const asOwner = !!ctx?.isOwner;
-        if (!reportPdf || !ctx?.uploadFile) return { text: JSON.stringify({ error: "Sending a PDF is not available here." }), isError: true, wrote: false };
+        if (!jobsOf() || !ctx?.uploadFile) return { text: JSON.stringify({ error: "Sending a PDF is not available here." }), isError: true, wrote: false };
         if (!args.project) return await reportBatch(args, ctx, month, owner, asOwner);
         const c = (await clients()).find((x) => x.id === args.project);
         const label = `${c.name}, ${monthName(month)}`;
@@ -704,35 +753,13 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         if (!row) return noReport();
         if (row.status !== "approved" && !asOwner) return draftHeld(row);
 
-        let made;
-        try {
-          made = await reportPdf(c.id, month);
-        } catch (e) {
-          if (e?.status === 404) return noReport();
-          ctx.noteError?.(e?.status === 429 ? "The PDF maker was busy when a report PDF was asked for." : `The report PDF could not be made: ${redact(e?.message || e)}`);
-          return reply(e?.status === 429 ? "The PDF maker is busy, try again in a minute." : "I couldn't make the PDF just now. Please try again in a minute; if it keeps happening, tag " + owner + ".", {}, e?.status === 429 ? "The PDF maker is still busy with another job. Give it a couple of minutes, then ask again." : `Still couldn't make the PDF. ${owner} has been told; ask me again later.`);
-        }
-        const approved = made.stored?.status === "approved";
-        if (!approved && !asOwner) return draftHeld(made.stored);
-
-        const base = reportFileName({ kind: "monthly", client: made.stored?.report?.client?.name || c.name, month });
-        const filename = `${approved ? "" : "DRAFT-"}${base}.pdf`;
-        const comment = approved ? `${label} report (approved).` : "DRAFT, not approved yet. Do not send to the client.";
-        try {
-          await ctx.uploadFile({ filename, bytes: made.bytes, title: filename, comment });
-        } catch (e) {
-          if (e?.slackError === "missing_scope") {
-            ctx.noteError?.("Slack refused the PDF upload: the app is missing the files:write permission.");
-            return reply(`I need the files:write permission. ${owner}: add it in the Slack app settings and reinstall.`, {}, `Still missing the files:write permission. ${owner}: add it in the Slack app settings, reinstall, then ask me again.`);
-          }
-          ctx.noteError?.(`The report PDF could not be uploaded to Slack: ${redact(e?.message || e)}`);
-          return reply(`I made the PDF but couldn't attach it in Slack. Please try again in a minute; if it keeps happening, tag ${owner}.`, {}, `Still couldn't attach the PDF in Slack. ${owner} has been told; ask me again later.`);
-        }
-        return {
-          text: JSON.stringify({ sent: true, filename, status: approved ? "approved" : "draft", approvedVersions: made.stored?.approvedVersions ?? [], note: "The PDF is attached in this thread with its comment. Reply with ONE short line (for example: it's attached above). Do not repeat the comment and do not give any link." }),
-          isError: false,
-          wrote: false,
-        };
+        // Everything a person is told is checked now; the PDF itself is a job (jobs.mjs): the reply is at once, the file follows in this thread.
+        // An owner's ask for a draft is the DRAFT PDF; a draft held back from the team never becomes a job.
+        const queued = queuePdf(c, month, ctx, asOwner);
+        if (!queued.ok) return reply(queued.line, {}, queued.again ?? `Still the same: ${queued.line}`);
+        const approvedNow = row.status === "approved";
+        const filename = `${approvedNow ? "" : "DRAFT-"}${reportFileName({ kind: "monthly", client: row.report?.client?.name || c.name, month })}.pdf`;
+        return reply(queued.line, { queued: true, jobId: queued.job.id, ahead: queued.ahead, status: approvedNow ? "approved" : "draft", approvedVersions: row.approvedVersions ?? [], filename }, `Same ask as above: ${label} is already on its way to this thread.`);
       }
       if (name === "reports_status") {
         if (!listReports) return { text: JSON.stringify({ error: "Reports are starting up. Try again in a minute." }), isError: true, wrote: false };
@@ -814,7 +841,7 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
     }
   }
 
-  return { run, definitions: openaiToolList() };
+  return { run, definitions: openaiToolList(), jobs: jobsOf, deliverToSlack };
 }
 
 /** An error message safe to keep and show: Slack and OpenAI keys and tokens, and anything after "Bearer", are blanked; short. */

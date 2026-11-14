@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import {openSlackStore} from '../server/slackStore.mjs';
 import {createSlackBot} from '../server/slackBot.mjs';
-import {serialPdf} from '../server/slackTools.mjs';
 import {beforeAbort,deadline} from '../server/slackDeadline.mjs';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+// A plain one-at-a-time queue: the bot's document deadline is what this file tests, not the PDF job list (test/slack_serial_pdf_check.mjs).
+const serialPdf=make=>{let chain=Promise.resolve();return(...a)=>{const run=chain.then(()=>make(...a));chain=run.catch(()=>{});return run;};};
 const response=body=>({ok:true,status:200,json:async()=>body});
 const documentTools=['report_pdf','refresh_report','client_document'];
 const results=[];

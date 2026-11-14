@@ -97,6 +97,12 @@ due dates. Missing dates, instructions and source data are stated; new ones are 
 PDFs use the existing one-at-a-time Chrome path in `server/reportPdf.mjs`. A busy maker gets
 “The PDF maker is busy, try again in a minute.” The documents do not load remote resources.
 
+**Report PDFs are jobs (2026-11-13, `docs/JOBS.md`).** `report_pdf` answers at once with the hold line (`📄 Pulling the report…`), the report
+and month, and `N ahead` when other PDFs are queued; the file is posted in the same thread when its job ends, even after a restart. The same ask
+twice (or Slack re-sending an event) joins one job, and each thread that asked gets the file once. A failure or a time-out is one plain line from the
+job row. **"stop that"** (or "cancel it") cancels the open jobs in the thread for the person who asked, or any for an owner, at the next step boundary;
+it needs no AI. A restart re-queues a PDF job once and the thread is told. A message being answered is a job too (this replaced `slack_pending`).
+
 `report_pdf` attaches an existing monthly report. No month means the last full month; “this
 month” is always labelled as the month still running. Loose client names use one match
 without asking, and list choices if several fit. Draft filenames begin `DRAFT-`, with a

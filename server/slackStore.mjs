@@ -145,6 +145,8 @@ function create(db, now) {
   const get = (id) => rowOut(q("SELECT * FROM slack_request WHERE id = ?").get(Number(id)));
 
   return {
+    /** The database handle: the job list (jobs.mjs) shares this file in tests that have no report store. */
+    db,
     // ---- requests -------------------------------------------------------------------------------------------------------------
     /**
      * A new request, status "new". The same message asking for the same thing again (Slack sending the event twice) gives back the one already

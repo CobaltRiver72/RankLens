@@ -1447,10 +1447,8 @@ async function startSlack() {
       const names=new Set((await listClients()).map(c=>c.id));
       return (await reportsApi.list(month)).filter(r=>names.has(r.client));
     },closeWork,handlers:async()=>reads ??= await captureMcpReads(),store:slackStore,workflow,baseUrl:PUBLIC_BASE_URL,listClients,readReport,
-    reportPdf:async(client,month)=>{
-      if (!reportsApi) throw new Error("Reports are starting up");
-      return reportsApi.pdfFor({client,month});
-    }
+    // Report PDFs are jobs (jobs.mjs): the report service owns the job list, and starts after the bot, so it is handed over as a function.
+    jobs:()=>reportsApi?.jobs ?? null
   });
   const {createSlackScheduler} = await import("./slackScheduler.mjs");
   const scheduler = createSlackScheduler({store:slackStore,listClients,workflow,spend:companion.spend});
