@@ -844,6 +844,8 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     handle,
     handleInteraction,
     processEvent,
+    /** Attaches the bot to the job list (delivery, notices, the answer kind): the server calls it as soon as the list exists, before the runner starts. */
+    attachJobs,
     notify,
     sweep,
     /** Checks every minute for notices that could not be posted yet (Slack was down, or the server restarted first). */

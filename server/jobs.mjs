@@ -144,8 +144,8 @@ export function createJobs({ db, now = Date.now, log = console, heartbeatMs = 12
   }
 
   // ---- events ---------------------------------------------------------------------------------------------------------------
-  function emit(type, data) {
-    for (const sub of subscribers) {
+  function emit(type, data, to = subscribers) {
+    for (const sub of to) {
       const p = Promise.resolve()
         .then(() => sub({ type, ...data }))
         .catch((e) => log.warn?.(`[jobs] a subscriber failed: ${redact(e?.message || e)}`));
@@ -162,12 +162,12 @@ export function createJobs({ db, now = Date.now, log = console, heartbeatMs = 12
     return job.error?.plain || "I couldn't finish that. Please try again in a minute; if it keeps happening, tag the owner.";
   }
   /** After a job ends: every Slack ask that got no file (and was not told) gets one plain line. */
-  function notices(job) {
+  function notices(job, to = subscribers) {
     if (job.state === "done" && !job.asks.some((a) => a.error)) return;
     job.asks.forEach((ask, index) => {
       if (ask.type !== "slack" || ask.delivered || ask.told) return;
       if (job.state === "cancelled" && job.cancelledBy?.slackId && ask.who?.slackId === job.cancelledBy.slackId) return; // already answered when they asked to stop
-      emit("notice", { job, ask, index, line: ask.error || lineOf(job) });
+      emit("notice", { job, ask, index, line: ask.error || lineOf(job) }, to);
     });
   }
   function finished(id) {
@@ -324,6 +324,8 @@ export function createJobs({ db, now = Date.now, log = console, heartbeatMs = 12
     const rows = q("SELECT * FROM jobs WHERE state = 'running' AND (owner IS NULL OR owner <> ?) AND (heartbeat IS NULL OR heartbeat < ?)").all(instanceId, now() - staleMs);
     for (const r of rows) {
       const def = kinds.get(r.kind);
+      // A kind nobody has registered yet (the bot registers its own after the server starts) is left alone: whoever registers it recovers it then.
+      if (!def) continue;
       const asks = parse(r.asks, []);
       const waiting = asks.some((a) => a.type === "slack" || a.type === "app") && (r.kind !== "pdf" || asks.some((a) => a.type === "slack"));
       const tooOld = def?.resumeWithinMs != null && now() - r.created_at > def.resumeWithinMs;
@@ -356,6 +358,7 @@ export function createJobs({ db, now = Date.now, log = console, heartbeatMs = 12
      */
     register(kind, run, { limit = 1, free = true, maxMs = 10 * 60_000, label = kind, internal = false, resumeWithinMs = null, tooOldLine = null } = {}) {
       kinds.set(kind, { run, limit, free, maxMs, label, internal, resumeWithinMs, tooOldLine });
+      recoverStale();
       pump();
     },
     /** What to do with a finished payload for one kind of ask (the bot registers "slack"): async (job, ask, payload), throws with { plain, note }. */
@@ -365,6 +368,10 @@ export function createJobs({ db, now = Date.now, log = console, heartbeatMs = 12
     /** async ({ type, job, ... }) for 'finished' (any end), 'notice' (a plain line for one ask: post it, then markTold) and 'requeued'. */
     subscribe(fn) {
       subscribers.push(fn);
+      // What happened while nobody was listening is not lost (the server starts the runner before the bot attaches): a job put back in the queue, and
+      // a plain line for an ask that was never told (a failure, a time-out, a stop in the last day). The subscriber de-duplicates (claimDelivery).
+      for (const r of q("SELECT * FROM jobs WHERE state IN ('queued','running') AND attempts > 0").all()) emit("requeued", { job: rowOut(r) }, [fn]);
+      for (const r of q("SELECT * FROM jobs WHERE state NOT IN ('queued','running') AND finished_at > ?").all(now() - 86_400_000)) notices(rowOut(r), [fn]);
       return () => subscribers.splice(subscribers.indexOf(fn), 1);
     },
     markTold(id, index) {

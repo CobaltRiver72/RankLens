@@ -44,6 +44,18 @@ open job per key). Rows are never deleted.
 - **Failure and time-out:** one plain line per asker, from the job row (`error.plain`, or "X took longer than N minutes, so I stopped it").
 - **Slack and the app only read job state.** The bot replies at once with its hold line (`📄 Pulling the report…`) and `N ahead` when there is a queue.
 
+## Start-up order
+
+`index.mjs` hands the bot the job list (`slackBot.attachJobs()`) as soon as the report service exists and BEFORE `svc.start()` starts the runner. The runner
+leaves a row whose kind is not registered yet alone, `register()` recovers that kind's stale rows when it is registered, and a notice or a "put back in the
+queue" note emitted with nobody listening is replayed when a subscriber attaches (the bot de-duplicates with `claimDelivery`), so a deploy that cuts off an
+answer or a PDF never loses it, whichever side comes up first.
+
+## Known, accepted in v1
+
+A job that times out frees its slot while its handler keeps running until its next checkpoint, so two PDFs can overlap briefly after a time-out. The late
+result is dropped and never overwrites the time-out.
+
 ## Reading it
 
 MCP `jobs` (read-only; `recent`, `kind`): open and recent jobs with state, kind, client, who asked, where, age. Server route: `GET /api/reports/jobs`.

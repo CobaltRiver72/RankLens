@@ -273,6 +273,59 @@ const ask = async (w, text, { user = "UCARLOS01", channel = "C1", thread, dm = f
   ok("a message being answered is a job (replacing slack_pending): a restart re-queues a recent one once and it is answered once; an old one gets the 'ask me again' line; it is never listed");
 }
 
+// ---- the server's real start-up order: the runner starts BEFORE the bot attaches ----------------------------------------------------------------------
+// (index.mjs: the job list exists, the runner looks at what a restart left behind, and only then does the bot register its answer kind and listen.)
+{
+  reset();
+  const file = path.join(dir, "order.sqlite");
+  const SECRET = "s";
+  const signed = (w, payload) => {
+    const raw = JSON.stringify(payload);
+    const ts = String(Math.floor(NOW / 1000));
+    return w.bot.handle({ [Symbol.asyncIterator]: async function* () { yield Buffer.from(raw); }, method: "POST", headers: { "x-slack-request-timestamp": ts, "x-slack-signature": `v0=${crypto.createHmac("sha256", SECRET).update(`v0:${ts}:${raw}`).digest("hex")}` } }, {});
+  };
+  const event = (ts, id, text) => ({ type: "event_callback", event_id: id, authorizations: [{ user_id: "UBOT00001" }], event: { type: "app_mention", user: "UCARLOS01", channel: "C8", ts, text: `<@UBOT00001> ${text}` } });
+  // the old process: a recent answer, an old answer (16 minutes before the restart) and a PDF are all cut off
+  const old = await world({ db: new DatabaseSync(file), instanceId: "process-old", at: NOW - 16 * 60_000 });
+  openaiHang = true; hung = 0;
+  await signed(old, event("1700020.000100", "EvOld", "can you explain what a citation is?"));
+  await untilHung(1);
+  const recent = await world({ db: new DatabaseSync(file), instanceId: "process-recent", staleMs: 10 * 3600_000 }); // (a long stale limit: this world is the process that dies, it must not recover the old one)
+  hung = 0;
+  await signed(recent, event("1700021.000100", "EvRecent", "can you explain what a backlink is?"));
+  await untilHung(1);
+  held = new Set(["p-suds"]);
+  openaiHang = false;
+  openaiScript = [callTool("report_pdf", { project: "soflo" }), say("x")];
+  const pdfThread = await ask(recent, "pull the soflo report pdf", { channel: "C8" });
+  assert.equal(new DatabaseSync(file).prepare("SELECT COUNT(*) AS n FROM jobs WHERE state = 'running'").get().n, 3, "three jobs were running when the process died");
+  // the new process: the runner starts first (the bot is NOT attached yet)…
+  held = new Set();
+  const fresh = await world({ db: new DatabaseSync(file), instanceId: "process-fresh", staleMs: -1 });
+  fresh.jobs.start();
+  const rows = () => new DatabaseSync(file).prepare("SELECT kind, state, attempts FROM jobs ORDER BY created_at, rowid").all().map((r) => `${r.kind}:${r.state}:${r.attempts}`);
+  assert.ok(!rows().some((r) => r.startsWith("slack_answer:failed")), "an answer whose kind nobody has registered yet is not failed as 'may have cost money'");
+  assert.deepEqual(rows().filter((r) => r.startsWith("slack_answer")), ["slack_answer:running:0", "slack_answer:running:0"], "…it waits for its owner");
+  // …then the bot attaches (index.mjs calls attachJobs before svc.start(); in this order it is after)
+  openaiScript = [say("A backlink is a link from another site.")];
+  fresh.bot.attachJobs();
+  await fresh.bot.idle(); await fresh.jobs.idle();
+  const said = (thread) => posts().filter((p) => p.thread === thread && !/^(⏳|📄|🔎|👀)/.test(p.text)).map((p) => p.text);
+  assert.deepEqual(said("1700021.000100"), ["A backlink is a link from another site."], "the recent answer was re-queued and answered once");
+  assert.deepEqual(said("1700020.000100"), ["Sorry, I restarted while I was working on this. Please ask me again."], "the old one is told to ask again");
+  assert.ok(posts().some((p) => p.thread === pdfThread && /I restarted while making SoFlo Suds, October 2026\. It's back in the queue/.test(p.text)), "the PDF's thread is told (the note was waiting for the bot)");
+  assert.deepEqual(files().map((x) => `${x.channel}:${x.thread}`), [`C8:${pdfThread}`], "and gets the file once");
+  assert.equal(openaiScript.length, 0, "the old answer was not answered by the AI");
+  const final = rows();
+  assert.deepEqual(final.filter((r) => r.startsWith("pdf")), ["pdf:done:1"]);
+  // attaching again (the first sweep, the next event) changes nothing and says nothing twice
+  const before = posts().length;
+  fresh.bot.attachJobs(); await fresh.jobs.idle();
+  assert.equal(posts().length, before);
+  fresh.bot.stop();
+  ok("real start-up order (runner first, bot after): a recent answer is re-queued and answered once, an old one gets 'ask me again', the PDF's thread is told and gets the file once");
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log("slack_jobs_check: all passed");
 process.exit(0);
