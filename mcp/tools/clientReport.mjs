@@ -285,7 +285,7 @@ export function registerClientReportTools(server) {
     "client_report",
     {
       title: "A client's stored monthly report",
-      description: "Read-only. Read a client's stored monthly draft or approved report, real data and optional HTML. Drafts use approved monthly layout v2: cover, CEO note, Part 1 overview/work/wins/honest cards/priorities, Part 2 details, final-text glossary, closing. Phone ranks and Google map badges share one table. Missing sections retain honest empty states; check-origin locations and new-review counts are not printed. Sent/published releases and live/verified links only, never sample rows. report_layout discovers all copy IDs and auto/effective wins, drops and priorities. Existing data, edits, settings, selections and owner headline are preserved. PDF downloads use headless Chrome on Letter paper. Never approve or send; only Kalraj can do that.",
+      description: "Read-only. Read a client's stored monthly draft or approved report, real data and optional HTML. Drafts use approved monthly layout v2: cover, CEO note, Part 1 overview/work/wins/honest cards/priorities, Part 2 details, final-text glossary, closing. Phone ranks and Google map badges share one table. Missing sections retain honest empty states; check-origin locations and new-review counts are not printed. Sent/published releases and live/verified links only, never sample rows. report_layout discovers all copy IDs and auto/effective wins, drops and priorities. Existing data, edits, settings, selections and owner headline are preserved. PDF downloads use headless Chrome on Letter paper. Also returns `consistency` ({version, findings:[{where, what}]}): where the draft's sections disagree (a number that differs between sections, a wrong rank, AI wording in a package without AI, banned wording). Approve is refused while it lists anything. Never approve or send; only Kalraj can do that.",
       inputSchema: {
         project: PROJECT,
         month: MONTH.optional().describe("The report month (default: last month)."),
@@ -305,7 +305,7 @@ export function registerClientReportTools(server) {
     "client_reports",
     {
       title: "Every client's stored report for a month",
-      description: "Read-only apart from requested local exports. List active clients' monthly report states and headlines. With outDir, export self-contained stored pages as HTML by default. Optional formats:[html,pdf] exports both; pdf uses headless Chrome, Letter size, embedded fonts and approved print rules. Output rows retain file for HTML and add pdf for PDF. Draft exports use approved layout v2 with honest empty states and real sent/live publication data. No paid checks, approval, sending or email.",
+      description: "Read-only apart from requested local exports. List active clients' monthly report states and headlines. With outDir, export self-contained stored pages as HTML by default. Optional formats:[html,pdf] exports both; pdf uses headless Chrome, Letter size, embedded fonts and approved print rules. Output rows retain file for HTML and add pdf for PDF. Draft exports use approved layout v2 with honest empty states and real sent/live publication data. Each row also has `consistency` (where the draft's sections disagree). No paid checks, approval, sending or email.",
       inputSchema: {
         month: MONTH.optional().describe("The report month (default: last month)."),
         projects: z.array(PROJECT).optional().describe("Only these clients (default: every client)."),
