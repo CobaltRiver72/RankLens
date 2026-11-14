@@ -1,4 +1,5 @@
 import { safeLine } from './evidence.ts';
+import { kindNextLine } from '../work/kindLines.ts';
 import type { PriorityCard } from './custom.ts';
 export interface PriorityGroupWork {
   id:string;projectId?:string;kind:string;title:string;clientLine?:string;status:string;plannedFor?:string;dueOn?:string;owner?:string;planStatus?:string;cadence?:string;dueRule?:string;
@@ -22,7 +23,7 @@ export function nativePriorityGroups(clientId:string,throughMonth:string,work:re
   const links=eligible.filter(w=>w.kind==='cloud-links'||citations.has(w.kind));
   // Requiring both saved subthemes preserves older/sparse plans and avoids inventing missing work.
   if(!profile.some(w=>listing.has(w.kind))||!profile.some(w=>w.kind==='gmb-post')||!site.length||!links.some(w=>w.kind==='cloud-links'||combinedCloud(w))||!links.some(w=>citations.has(w.kind)))return;
-  const child=(w:PriorityGroupWork):PriorityGroupChild=>({id:w.id,kind:w.kind,title:w.title,...(w.clientLine!==undefined?{clientLine:w.clientLine}:{}),displayTitle:safeLine(w.clientLine||w.title,'Work recorded in the plan.'),status:w.status as 'planned'|'doing',plannedFor:w.plannedFor!,...(w.dueOn!==undefined?{dueOn:w.dueOn}:{}),...(w.owner!==undefined?{owner:w.owner}:{}),...(w.planStatus!==undefined?{planStatus:w.planStatus}:{}),...(w.cadence!==undefined?{cadence:w.cadence}:{}),...(w.dueRule!==undefined?{dueRule:w.dueRule}:{})});
+  const child=(w:PriorityGroupWork):PriorityGroupChild=>({id:w.id,kind:w.kind,title:w.title,...(w.clientLine!==undefined?{clientLine:w.clientLine}:{}),displayTitle:safeLine(w.clientLine||kindNextLine(w.kind)||'Work recorded in the plan.','Work recorded in the plan.'),status:w.status as 'planned'|'doing',plannedFor:w.plannedFor!,...(w.dueOn!==undefined?{dueOn:w.dueOn}:{}),...(w.owner!==undefined?{owner:w.owner}:{}),...(w.planStatus!==undefined?{planStatus:w.planStatus}:{}),...(w.cadence!==undefined?{cadence:w.cadence}:{}),...(w.dueRule!==undefined?{dueRule:w.dueRule}:{})});
   return [
     {id:'google-profile',title:'Google listing and posts',items:profile.map(child)},
     {id:'website-technical',title:'Website technical work',items:site.map(child)},

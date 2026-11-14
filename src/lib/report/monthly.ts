@@ -46,6 +46,8 @@ import { mergePageRows } from "./pageUrl.ts";
 import { bullet, esc as brandEsc, honestBlock, indexedBars, kpi, statRow } from "./brand/parts.ts";
 import { renderRankingsHtml, rankingsHeadline } from "./rankingsHtml.ts";
 import { explainRankingCoverage } from "./headlineNumbers.ts";
+import { INTERNAL_KINDS, kindNextLine } from "../work/kindLines.ts";
+import { internalWording } from "./clientCopy.ts";
 import { renderGbpHtml, gbpHeadline, gbpDeclines, type GbpReportPart } from "./gbpPart.ts";
 import { renderAiSearchHtml, renderAiKeywordsHtml, aiHeadline, aiDeclines, aiTotalOf, type AiKeywordsPart } from "./aiSearch.ts";
 import { TO_CONFIRM, figure, pageName, plainText as P, prettyLocation } from "./brand/plain.ts";
@@ -613,10 +615,12 @@ export function buildReport(i: ReportInput): ClientReport {
   const primary=[listing,posts,specific].filter((w):w is ReportWork=>!!w);
   const planned=[...primary,...plannedNext.filter(w=>!primary.some(p=>p.id===w.id))];
   // Keep each priority linked to its real record. Overdue items retain their original status and due date.
-  const planLines = planned.map(w=>{const why=w.reason&&!ruleBrokenBy(w.reason)?w.reason:whyOf(w);return {id:w.id,kind:w.kind,title:safeLine(w.clientLine || defaultLine(w),defaultLine(w)),...(why?{why}:{}),status:w.status,owner:w.owner || "Unassigned agency role",dueOn:w.dueOn,planStatus:w.planStatus || "recorded",target:w.subjectValue || w.targetService,cadence:w.cadence,dueRule:w.dueRule,plannedFor:w.plannedFor};});
+  // FIX 17 stage 5 follow-up: an item with no client line of its own says what its KIND says (future tense); an internal title is never printed; housekeeping kinds are not priorities.
+  const nextWords=(w:ReportWork)=>kindNextLine(w.kind)??defaultLine(w);
+  const planLines = planned.filter(w=>!INTERNAL_KINDS.has(w.kind)).map(w=>{const why=w.reason&&!ruleBrokenBy(w.reason)&&!internalWording(w.reason)?w.reason:whyOf(w);return {id:w.id,kind:w.kind,title:safeLine(w.clientLine || nextWords(w),nextWords(w)),...(why?{why}:{}),status:w.status,owner:w.owner || "Unassigned agency role",dueOn:w.dueOn,planStatus:w.planStatus || "recorded",target:w.subjectValue || w.targetService,cadence:w.cadence,dueRule:w.dueRule,plannedFor:w.plannedFor};});
   const groups=nativePriorityGroups(i.client.id,next,i.work);
   if(groups?.some(group=>group.items.some(item=>item.planStatus!=='approved'||!item.owner||item.owner.startsWith('Unassigned'))))notes.push('Work preparation needs review: Confirm ownership and plan approval for the grouped Work Plan records. Saved work dates and statuses are unchanged.');
-  const nextPlan:ClientReport['next'] = { month: next, monthLabel: monthLabel(next), ...(groups?{groups}:{}), items: planLines.slice(0, 8), more: Math.max(0, planLines.length - 8), backlog:plannedNext.filter(w=>w.plannedFor!<next && !primary.some(p=>p.id===w.id)).map(w=>({id:w.id,kind:w.kind,title:safeLine(w.clientLine || defaultLine(w),defaultLine(w)),status:w.status,plannedFor:w.plannedFor,dueOn:w.dueOn})) };
+  const nextPlan:ClientReport['next'] = { month: next, monthLabel: monthLabel(next), ...(groups?{groups}:{}), items: planLines.slice(0, 8), more: Math.max(0, planLines.length - 8), backlog:plannedNext.filter(w=>w.plannedFor!<next && !primary.some(p=>p.id===w.id) && !INTERNAL_KINDS.has(w.kind)).map(w=>({id:w.id,kind:w.kind,title:safeLine(w.clientLine || nextWords(w),nextWords(w)),status:w.status,plannedFor:w.plannedFor,dueOn:w.dueOn})) };
   nextPlan.backlog=groupedPriorityBacklog(nextPlan);
 
   // The biggest first (ties keep the order they were found in), at most five.

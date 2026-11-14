@@ -32,7 +32,7 @@ import { cardScored } from "../src/lib/report/layoutV2.ts";
 import { CONSISTENCY_VERSION, consistencyOf, disagreementWhere } from "../src/lib/report/consistency.ts";
 import { renderReportHtml, renderReportCatalogHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections, reportLeftOut, reportStats } from "../src/lib/report/monthly.ts";
 import { hasAiTrace } from "../src/lib/report/aiOff.ts";
-import { progressLine } from "../src/lib/report/progressLines.ts";
+import { INTERNAL_KINDS, knownKind } from "../src/lib/work/kindLines.ts";
 import { groupMarkets } from "../src/lib/market/markets.ts";
 import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
 import { PINNED, SECTION_IDS, applyPatch, editsOf, headingOf, layOut, normalisePrefs, prefsOf, resolveCustom } from "../src/lib/report/custom.ts";
@@ -743,7 +743,11 @@ export function createReportService({ store, vault, buildFor, available = null, 
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  /** A finished or planned work item the page prints with no client line of its own is refused (the plain kind label would stand in for what the owner never wrote). */
+  /**
+   * FIX 17 stage 5 follow-up: a work item says what it is in its own client line; one without (a standard plan item, a package item) says what its KIND says (src/lib/work/kindLines.ts,
+   * future tense for a priority), and its internal title is never printed. Only a CUSTOM item (a kind this tool does not know) with no client line has nothing to say: it is refused.
+   */
+  const lacksLine = (w) => !String(w.clientLine ?? "").trim() && !knownKind(w.kind) && !INTERNAL_KINDS.has(w.kind);
   async function requireClientLines(p, built) {
     const items = [
       ...(built.workGroups ?? []).flatMap((g) => g.items.map((i) => ({ id: i.id, where: "Progress We Made For You" }))),
@@ -753,12 +757,30 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const table = (await vault.read(["workItem"]))?.tables?.workItem ?? [];
     const byId = new Map(table.filter((w) => w.projectId === p.id).map((w) => [w.id, w]));
     const seen = new Set();
-    // Finished work of a kind that has its own plain line (Fix 10: a blog, a location page, schema, redirects, listing posts …) may go without one; every other finished item, and every next priority, needs its own.
-    const plainLine = (w) => { try { return progressLine({ kind: w.kind, title: w.title, subjectKind: w.subjectKind, subjectValue: w.subjectValue, targetService: w.targetService }) !== null; } catch { return false; } };
-    const lacking = items.filter((x) => { const w = byId.get(x.id); return !!w && !String(w.clientLine ?? "").trim() && !(x.where === "Progress We Made For You" && plainLine(w)) && !seen.has(x.id) && seen.add(x.id); });
+    const lacking = items.filter((x) => { const w = byId.get(x.id); return !!w && lacksLine(w) && !seen.has(x.id) && seen.add(x.id); });
     if (!lacking.length) return;
     const names = lacking.slice(0, 6).map((x) => `"${String(byId.get(x.id).title ?? x.id).slice(0, 80)}" (${x.where})`).join("; ");
-    throw bad(422, "missing-client-line", `This report was not built: ${lacking.length} work item${lacking.length === 1 ? "" : "s"} for ${p.name} ${lacking.length === 1 ? "has" : "have"} no client line, and the client would read it: ${names}${lacking.length > 6 ? `; and ${lacking.length - 6} more` : ""}. Write the line in the Work Log (the item's client line), then rebuild.`);
+    throw bad(422, "missing-client-line", `This report was not built: ${lacking.length} custom work item${lacking.length === 1 ? "" : "s"} for ${p.name} ${lacking.length === 1 ? "has" : "have"} no client line and no known kind to say it for them, and the client would read ${lacking.length === 1 ? "it" : "them"}: ${names}${lacking.length > 6 ? `; and ${lacking.length - 6} more` : ""}. Write the line in the Work Log (the item's client line), then rebuild.`);
+  }
+  /** Read only: the custom work items a month's report would stop on, per client (finished in the month, or planned up to the next month), from the saved Work Log. Builds, writes and spends nothing. */
+  async function missingClientLines(month) {
+    if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
+    const snap = await vault.read(["project", "workItem"]);
+    const next = nextMonthOf(month);
+    const items = snap?.tables?.workItem ?? [];
+    const rows = await list(month);
+    const out = [];
+    for (const row of rows.filter((r) => r.eligibility?.included)) {
+      const mine = items.filter((w) => w && w.projectId === row.client && !w.deletedAt && !w.archivedAt && w.reportEligible !== false && lacksLine(w));
+      const found = [];
+      for (const w of mine) {
+        const doneIn = w.status === "done" ? String(w.reportMonth || w.doneMonth || w.doneOn || "").slice(0, 7) : "";
+        if (doneIn === month) found.push({ id: w.id, title: w.title, kind: w.kind, where: "Progress We Made For You" });
+        else if ((w.status === "planned" || w.status === "doing") && w.plannedFor && w.plannedFor <= next) found.push({ id: w.id, title: w.title, kind: w.kind, where: "Next priorities" });
+      }
+      if (found.length) out.push({ client: row.client, name: row.name, items: found });
+    }
+    return { month, clients: out, total: out.reduce((n, c) => n + c.items.length, 0) };
   }
   /** Build (or rebuild) a client's draft for a month. An approved report is refused. */
   async function build({ clientId, month, preparedBy, hidden: hide }) {
@@ -1360,6 +1382,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if (p === '/api/reports/classification' && req.method === 'GET' && client) return sendJson(res,200,{ok:true,...await clientStatusOf(client)}),true;
       if (p === '/api/reports/classification' && req.method === 'GET') return sendJson(res,200,{ok:true,...await classificationMigration()}),true;
       if (p === '/api/reports/classification' && req.method === 'POST') { const body=await readJsonBody(req,4000); const result=client ? await setClassification({clientId:client,status:body.status,kind:body.kind,reason:body.reason,dryRun:body.dryRun!==false,reviewToken:body.reviewToken}) : await classificationMigration({dryRun:body.dryRun!==false,reviewToken:body.reviewToken}); return sendJson(res,200,{ok:true,...result}),true; }
+      if (req.method === "GET" && p === "/api/reports/missing-lines") return sendJson(res, 200, { ok: true, ...(await missingClientLines(month)) }), true;
       if (req.method === "GET" && p === "/api/reports") { const rows=await list(month); return sendJson(res, 200, { ok:true, featureVersion:"2026-11-11-roster-r2", month, reports:rows.filter(r=>r.eligibility.included), excluded:rows.filter(r=>!r.eligibility.included), months:store.months(), auto:{...state} }),true; }
       if (req.method === 'POST' && p === '/api/reports/send-ready-policy') {
         const b=await readJsonBody(req);return sendJson(res,200,{ok:true,...await sendReadyMigration(b)}),true;
@@ -1605,6 +1628,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
 
   return {
     approveMonthly,
+    missingClientLines,
     build,
     fleetMigration,
     classificationMigration,

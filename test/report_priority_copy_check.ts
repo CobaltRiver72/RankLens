@@ -8,6 +8,7 @@ import { buildReport, renderReportHtml, reportLeftOut, type ClientReport } from 
 import { monthlyInput } from "./lib/brandFixture.ts";
 import { cleanPriorities, clientCopyProblem, internalWording, isFinishedWork, sameTask, thirdPerson } from "../src/lib/report/clientCopy.ts";
 import { safeLine } from "../src/lib/report/evidence.ts";
+import { kindNextLine, knownKind } from "../src/lib/work/kindLines.ts";
 import { consistencyFindings, printedLines } from "../src/lib/report/consistency.ts";
 
 const ok = (m: string) => console.log(`  ✓ ${m}`);
@@ -110,27 +111,84 @@ const withNext = (priorities: { text: string; date: string }[], o: { owner?: boo
   ok("gate: a duplicate of the work list, finished work, the third person and internal wording are findings");
 }
 
-// --- the build refuses a work item with no client line ---
+// --- an item with no client line says what its KIND says; internal titles are never printed ---
+{
+  const w = (id: string, kind: string, title: string, o: object = {}) => ({ id, projectId: "c-gct", kind, title, status: "planned", plannedFor: "2026-11", ...o });
+  const r = buildReport(monthlyInput({ work: [
+    w("p1", "citations-campaign", "Citations campaign"),
+    w("p2", "schema-sameas", "Advanced schema (sameAs / socials)"),
+    w("p3", "schema", "Replace the agency email as author in Person schema on all 41 posts"),
+    w("p4", "monthly-report", "Monthly SEO report"),
+    w("p5", "pr", "PR / press release"),
+  ] as never }));
+  const titles = r.next.items.map((i) => i.title);
+  assert.ok(titles.includes("List your business on more trusted local directories."), JSON.stringify(titles));
+  assert.ok(titles.includes("Connect your website to your social profiles so Google links them to your business."));
+  assert.ok(titles.includes("Add behind-the-scenes business details to your pages so Google reads them correctly."), "Buffalo's schema item says what its kind says");
+  assert.ok(titles.includes("Send out a press release about your shop."));
+  assert.ok(!titles.some((t) => /agency|Person schema|Monthly SEO report|41 posts/.test(t)), "no internal title is printed, even as a fallback: " + JSON.stringify(titles));
+  assert.ok(!r.next.items.some((i) => i.kind === "monthly-report"), "the agency's own report is not a client priority");
+  const html = renderReportHtml(r);
+  assert.ok(!/agency email|Person schema|Monthly SEO report/.test(html.replace(/<style[\s\S]*?<\/style>/g, "")), "and none reaches the page");
+  assert.equal(kindNextLine("citations-campaign"), "List your business on more trusted local directories.");
+  assert.equal(kindNextLine("a-custom-kind"), null);
+  assert.ok(knownKind("gmb-hours") && knownKind("redirect") && !knownKind("a-custom-kind") && !knownKind(undefined));
+  for (const k of ["technical", "entity", "socials", "homepage-fixes", "nap", "gmb-reviews", "gmb-hours", "audit", "sitemap"]) assert.ok(kindNextLine(k) && !/agency|\bthe client\b|\bwe replied\b/i.test(kindNextLine(k)!), k);
+  assert.equal(internalWording(Object.values({ x: kindNextLine("technical") })[0]!), null, "no kind line has internal wording");
+  ok("an item with no client line says what its kind says, in the future tense; an internal title never prints; the agency's housekeeping is not a priority");
+}
+
+// --- the build refuses only a custom item with no client line and no known kind ---
 {
   const { store } = await openReportStore(":memory:");
   const p = { id: "line-shop", name: "Line Shop", domain: "line-shop.invalid", reportingClassification: { status: "seo" } };
   let table: object[] = [];
   const svc = createReportService({ store, vault: { read: async (names: string[]) => ({ tables: { project: [p], workItem: names.includes("workItem") ? table : [] } }) }, available: async () => ({ rankings: [], grid: [] }), sendJson() {}, now: () => Date.parse("2026-11-04"), buildFor: async (_p: object, month: string) => buildReport(monthlyInput({ client: p as never, month })), log: { warn() {} } } as never);
   const id = { clientId: p.id, month: "2026-10" };
-  table = [{ id: "w1", projectId: p.id, title: "Redirect old Estero page", clientLine: "" }, { id: "w2", projectId: p.id, title: "Title and meta", clientLine: "Page titles and search descriptions on your ceramic coating page." }, { id: "w6", projectId: p.id, title: "GBP posts", clientLine: "  " }, { id: "other", projectId: "someone-else", title: "x", clientLine: "" }];
+  // a standard item of a known kind with no line does not stop the build; neither does the agency's own housekeeping
+  table = [{ id: "w1", projectId: p.id, kind: "redirect", title: "Redirect old Estero page", clientLine: "" }, { id: "w6", projectId: p.id, kind: "gmb-post", title: "GBP posts", clientLine: "  " }];
+  assert.equal((await svc.build(id)).status, "draft");
+  // a custom kind with no line stops it, and says which
+  table = [{ id: "w1", projectId: p.id, kind: "custom-thing", title: "Redirect old Estero page", clientLine: "" }, { id: "w2", projectId: p.id, kind: "title-meta", title: "Title and meta", clientLine: "Page titles and search descriptions on your ceramic coating page." }, { id: "w6", projectId: p.id, kind: "another-custom", title: "GBP posts", clientLine: "  " }, { id: "other", projectId: "someone-else", kind: "custom-thing", title: "x", clientLine: "" }];
   await assert.rejects(() => svc.build(id), (e: Error & { status?: number; code?: string }) => {
     assert.equal(e.status, 422);
     assert.equal(e.code, "missing-client-line");
-    assert.match(e.message, /^This report was not built: 2 work items for Line Shop have no client line, and the client would read it: "Redirect old Estero page" \(Progress We Made For You\); "GBP posts" \(Next priorities\)\. Write the line in the Work Log/);
+    assert.match(e.message, /^This report was not built: 2 custom work items for Line Shop have no client line and no known kind to say it for them, and the client would read them: "Redirect old Estero page" \(Progress We Made For You\); "GBP posts" \(Next priorities\)\. Write the line in the Work Log/);
     return true;
   });
-  assert.equal(store.get(p.id, id.month), null, "nothing was saved");
-  table = table.map((w: { id?: string; clientLine?: string }) => (w.clientLine?.trim() === "" ? { ...w, clientLine: `A plain line for ${w.id}.` } : w));
-  const built = await svc.build(id);
-  assert.equal(built.status, "draft");
-  table = [];
-  await svc.build(id);
+  table = table.map((w: { clientLine?: string }) => (w.clientLine?.trim() === "" ? { ...w, clientLine: "A plain line." } : w));
+  assert.equal((await svc.build(id)).status, "draft");
   store.close();
-  ok("the build refuses, naming the items, when one the client would read has no client line; written lines build");
+  ok("the build refuses only a custom item with no client line and no known kind, naming it; any other builds");
+}
+
+// --- the read-only listing of what still blocks ---
+{
+  const { store } = await openReportStore(":memory:");
+  const projects = [{ id: "a", name: "Alpha Shop", reportingClassification: { status: "seo" } }, { id: "b", name: "Beta Shop", reportingClassification: { status: "seo" } }];
+  const items = [
+    { id: "a1", projectId: "a", kind: "citations-campaign", title: "Citations campaign", status: "planned", plannedFor: "2026-11" },
+    { id: "a2", projectId: "a", kind: "custom-thing", title: "Weekend hours and restore the tint pages", status: "planned", plannedFor: "2026-11", clientLine: "" },
+    { id: "a3", projectId: "a", kind: "custom-thing", title: "Done in October", status: "done", doneOn: "2026-10-08" },
+    { id: "a4", projectId: "a", kind: "custom-thing", title: "Done in September", status: "done", doneOn: "2026-09-08" },
+    { id: "a5", projectId: "a", kind: "custom-thing", title: "Planned for January", status: "planned", plannedFor: "2027-01" },
+    { id: "a6", projectId: "a", kind: "custom-thing", title: "Hidden from the report", status: "done", doneOn: "2026-10-09", reportEligible: false },
+    { id: "a7", projectId: "a", kind: "custom-thing", title: "Has its line", status: "done", doneOn: "2026-10-09", clientLine: "Did a thing." },
+    { id: "b1", projectId: "b", kind: "monthly-report", title: "Monthly SEO report", status: "planned", plannedFor: "2026-11" },
+  ];
+  const svc = createReportService({ store, vault: { read: async () => ({ tables: { project: projects, workItem: items } }) }, available: async () => ({ rankings: [], grid: [] }), sendJson() {}, now: () => Date.parse("2026-11-04"), buildFor: async () => ({}), log: { warn() {} } } as never);
+  const r = await svc.missingClientLines("2026-10");
+  assert.equal(r.total, 2);
+  assert.deepEqual(r.clients.map((c: { name: string; items: { id: string; where: string }[] }) => [c.name, c.items.map((i) => `${i.id}:${i.where}`)]), [["Alpha Shop", ["a2:Next priorities", "a3:Progress We Made For You"]]]);
+  assert.ok(!r.clients.some((c: { name: string }) => c.name === "Beta Shop"), "a known kind and the agency's own housekeeping never stop a build");
+  const { formatMissing, listMissing } = await import("../scripts/missing-client-lines.mjs");
+  const text = formatMissing(r);
+  assert.match(text, /^2026-10: 2 custom work items with no client line, in 1 client\./);
+  assert.match(text, /Alpha Shop \(2\)\n {3}a2 {3}\[custom-thing\] {3}Next priorities {3}"Weekend hours and restore the tint pages"/);
+  assert.match(formatMissing({ month: "2026-10", total: 0, clients: [] }), /Nothing stops a build/);
+  assert.deepEqual(await listMissing({ read: async (u: string) => ({ asked: u }), month: "2026-10" }), { asked: "/api/reports/missing-lines?month=2026-10" });
+  await assert.rejects(() => svc.missingClientLines("nope"));
+  store.close();
+  ok("the read-only listing names, per client, the custom items still missing a client line (id, kind, where, title)");
 }
 console.log("report priority copy: new work only, no finished work or internal wording, owner lines kept, build refuses a missing client line");
