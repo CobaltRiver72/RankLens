@@ -198,6 +198,7 @@ export const WORK_KINDS: WorkKind[] = [
   { key: "pr", label: "PR / press release", area: "offpage", subject: "site" },
   { key: "cloud-links", label: "Cloud links", area: "offpage", subject: "site" },
   { key: "citations-campaign", label: "Citations campaign", area: "offpage", subject: "site" },
+  { key: "gbp-links", label: "Google listing links", area: "offpage", subject: "site" },
 
   // --- GMB ---
   { key: "gmb-categories", label: "GBP categories", area: "gmb", subject: "site" },

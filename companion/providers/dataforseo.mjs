@@ -362,9 +362,39 @@ async function runBatched(items, auth, mode, payloadFn, resultBuilder, onErrorRe
 
 // --- index-check (site: query → indexed/not_found) --------------------------
 
-function taskPayload(item, location, language) {
+/** A Blogger blog answers on blogspot.com and on a country twin (blogspot.ca, .co.uk …): one blog, one host key. */
+function hostKey(host) {
+  return String(host || "").toLowerCase().replace(/^www\./, "").replace(/\.blogspot\.[a-z.]+$/, ".blogspot.com");
+}
+
+/** The parts of an address a site: query cares about, or null when it is not a web address. */
+function urlParts(raw) {
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(String(raw).trim()) ? String(raw).trim() : "https://" + String(raw).trim());
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    const root = (u.pathname === "/" || u.pathname === "") && !u.search;
+    return { host: u.hostname.replace(/\.$/, "").toLowerCase(), root };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The Google query that asks whether a URL is indexed. A page: `site:<the address>` as written (the form that has always
+ * worked for pages). A site's ROOT address (`https://blog.blogspot.com/`) is asked as `site:<host>`: Google's site: operator
+ * does not reliably answer `site:https://host/` (scheme plus trailing slash), and that read an indexed blog as "not indexed"
+ * (Precision Auto Styling's Blogger blog, 2026-11-13).
+ */
+export function indexQuery(pageUrl) {
+  const raw = String(pageUrl).trim();
+  const p = urlParts(raw);
+  // www is dropped: site:host covers the www and non-www spellings, site:www.host only the first.
+  return "site:" + (p && p.root ? p.host.replace(/^www\./, "") : raw);
+}
+
+export function taskPayload(item, location, language) {
   return {
-    keyword: "site:" + String(item.pageUrl),
+    keyword: indexQuery(item.pageUrl),
     location_name: location,
     language_code: language,
     // depth 10 (one SERP page) — a site:<exact-url> query returns 0–1 results,
@@ -374,8 +404,9 @@ function taskPayload(item, location, language) {
   };
 }
 
-function matchResult(item, items) {
+export function matchResult(item, items) {
   const key = normalizeUrl(item.pageUrl);
+  const asked = urlParts(item.pageUrl);
   let matched;
   for (const r of items) {
     const url = r?.url || r?.link;
@@ -383,6 +414,17 @@ function matchResult(item, items) {
     if (key && normalizeUrl(url) === key) {
       matched = url;
       break;
+    }
+  }
+  // A site's root asked as site:<host>: any page of that host in the answer shows the site is in Google.
+  if (!matched && asked?.root) {
+    for (const r of items) {
+      const url = r?.url || r?.link;
+      const got = url ? urlParts(url) : null;
+      if (got && hostKey(got.host) === hostKey(asked.host)) {
+        matched = url;
+        break;
+      }
     }
   }
   const out = {

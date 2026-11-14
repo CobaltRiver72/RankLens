@@ -117,6 +117,7 @@ export function Sources({ project, goSettings }: { project: Project; goSettings:
       await addLinkPlanItem({
         projectId: project.id,
         month: monthKey(new Date()),
+        pointsTo: "website",
         targetPage: `https://${data.clientDomain}/`,
         anchorType: "branded",
         vendorDomain: domain,

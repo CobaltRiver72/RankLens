@@ -413,7 +413,9 @@ export function buildLiveVersion(i: LiveVersionInput): PlacementVersion {
  */
 export function resultSignature(c: PlacementCheck | undefined | null): string | null {
   if (!c || c.outcome === "unreachable") return null;
-  return [c.outcome, c.found ? 1 : 0, c.rel ?? "", hrefKey(c.resolvedUrl ?? c.linkUrl), normAnchor(c.anchor), c.statusCode != null && c.statusCode >= 400 ? c.statusCode : ""].join("|");
+  // A link planned for the Google listing (or both) also changes when a side comes or goes, or a listing link to another business shows up (FIX 16).
+  const sides = c.pointsTo && c.pointsTo !== "website" ? `|${c.pointsTo}:${c.site?.ok ? 1 : 0}${c.listing?.ok ? 1 : 0}${c.listing?.otherBusiness?.length ?? 0}` : "";
+  return [c.outcome, c.found ? 1 : 0, c.rel ?? "", hrefKey(c.resolvedUrl ?? c.linkUrl), normAnchor(c.anchor), c.statusCode != null && c.statusCode >= 400 ? c.statusCode : ""].join("|") + sides;
 }
 
 export type PlacementAlertKind = "link-lost" | "link-nofollow" | "link-moved" | "anchor-changed" | "link-restored" | "page-unreachable";

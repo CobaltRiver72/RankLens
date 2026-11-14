@@ -12,6 +12,10 @@
 
 import type { Provenance } from "../provenance.ts";
 import type { FileRef } from "../placement/types.ts";
+import { pointsToCounts, type ListingSide, type PointsTo } from "./gbpListing.ts";
+
+export { POINTS_TO, POINTS_TO_LABEL, POINTS_TO_SHORT, pointsToOf, pointsToCounts } from "./gbpListing.ts";
+export type { PointsTo, ListingSide } from "./gbpListing.ts";
 
 /** The anchor types of the Anchors tab, minus the ones nobody plans (empty, other). */
 export const PLAN_ANCHOR_TYPES = ["branded", "partial", "exact", "naked", "generic"] as const;
@@ -62,6 +66,14 @@ export interface PlacementCheck {
   anchor?: string;
   /** Every link to the client found on the page (a page can carry several). */
   matches?: number;
+  /** What the check was asked to find (FIX 16). Absent on checks made before: a website link. */
+  pointsTo?: PointsTo;
+  /** The website side, kept separately on a `both` item: a link to the client's site (and to the planned page) was found. */
+  site?: { found: boolean; ok: boolean; outcome?: "verified" | "wrong-target" | "lost"; linkUrl?: string; rel?: "dofollow" | "nofollow" | "ugc" | "sponsored"; pointsToTarget?: boolean };
+  /** The Google listing side: a link that resolves to the client's own listing, and any listing link to another business. */
+  listing?: ListingSide;
+  /** What the page really links to, whatever was planned: where a link's Points to is tagged from. */
+  detected?: { site: boolean; listing: boolean; suggestedPointsTo?: PointsTo };
   error?: string;
 }
 
@@ -70,6 +82,11 @@ export interface LinkPlanItem extends Provenance {
   projectId: string;
   /** yyyy-mm */
   month: string;
+  /**
+   * What the link points to (FIX 16): a website page, the client's own Google listing, or both. Absent = a website link (every item made before).
+   * For `listing`, `targetPage` holds the client's saved listing address; for `website` and `both` it is the website page.
+   */
+  pointsTo?: PointsTo;
   targetPage: string;
   anchorType: PlanAnchorType;
   anchorText?: string;
@@ -127,6 +144,8 @@ export interface LinkPlanTotals {
   committed: number;
   items: number;
   byStatus: Partial<Record<LinkPlanStatus, number>>;
+  /** Links not cancelled, by what they point to: the client's Google listing, a website page, or both (FIX 16). */
+  byPointsTo: Record<PointsTo, number>;
   /** With a currency asked for: the other currencies items are priced in, left out of the sums (never added together). */
   otherCurrencies?: string[];
 }
@@ -154,5 +173,5 @@ export function linkPlanTotals(items: readonly LinkPlanItem[], currency?: string
     planned += cost;
     if (spent) committed += cost;
   }
-  return { planned, committed, items: items.filter((i) => i.status !== "cancelled").length, byStatus, ...(want ? { otherCurrencies: [...others].sort() } : {}) };
+  return { planned, committed, items: items.filter((i) => i.status !== "cancelled").length, byStatus, byPointsTo: pointsToCounts(items), ...(want ? { otherCurrencies: [...others].sort() } : {}) };
 }

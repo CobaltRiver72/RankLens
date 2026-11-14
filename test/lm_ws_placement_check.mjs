@@ -77,7 +77,7 @@ try {
   const cleared = await call("update_link_plan_item", { id: "lp2", plannedPlacement: null });
   assert.equal(cleared.item.plannedPlacement, null);
   assert.equal((await get("?itemId=lp2")).body.items[0].plannedPlacement, null, "null clears it");
-  const made = await call("create_link_plan_item", { project: P.id, month: "2026-11", targetPage: "https://pp.invalid/tint/", anchorType: "branded", plannedPlacement: "article", dedupeKey: "ws-1" });
+  const made = await call("create_link_plan_item", { pointsTo: "website", project: P.id, month: "2026-11", targetPage: "https://pp.invalid/tint/", anchorType: "branded", plannedPlacement: "article", dedupeKey: "ws-1" });
   assert.equal(made.item.plannedPlacement, "article");
   ok("MCP: update_link_plan_item and create_link_plan_item take plannedPlacement (null clears; a bad word is refused; a dry run writes nothing)");
 } finally {

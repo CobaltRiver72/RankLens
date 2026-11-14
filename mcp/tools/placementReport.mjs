@@ -7,6 +7,7 @@ import path from "node:path";
 import { z } from "zod";
 import { budgetByMonth, formatMoney, looksLikePaymentDetails, prSpend, spendBy, spendSummary } from "../../src/lib/placement/costs.ts";
 import { RESULT_LABEL_TEXT, RESULT_WINDOWS, addDays, isoDay, overlapsFor, resultLabel, windowResult } from "../../src/lib/placement/results.ts";
+import { POINTS_TO, POINTS_TO_LABEL, pointsToOf } from "../../src/lib/linkplan/gbpListing.ts";
 import { allGoogleUpdates } from "../../src/lib/placement/googleUpdates.ts";
 import { monthSyndicationReport } from "../../src/lib/pr/syndicationRows.ts";
 import { pageKey } from "../../src/lib/rank/trackedPositions.ts";
@@ -127,7 +128,8 @@ export function registerPlacementReportTools(server) {
         const client = await gscClientForProject(p.id);
         const today = isoDay(Date.now());
         const updates = allGoogleUpdates(tables.googleUpdate || []);
-        for (const item of items.filter((i) => i.liveAt)) {
+        // A link to the Google listing has no website page to read in Search Console: it is left out of the page results (FIX 16).
+        for (const item of items.filter((i) => i.liveAt && pointsToOf(i) !== "listing")) {
           const widest = Math.max(...RESULT_WINDOWS);
           const start = addDays(item.liveAt, -widest);
           const end = addDays(item.liveAt, widest) < today ? addDays(item.liveAt, widest) : today;
@@ -145,7 +147,7 @@ export function registerPlacementReportTools(server) {
           const windows = RESULT_WINDOWS.map((d) => windowResult(page.rows, item.liveAt, d, today));
           const label = resultLabel(windows, overlaps);
           linkResults.push({
-            item: { id: item.id, targetPage: item.targetPage, liveUrl: item.liveUrl ?? null, vendor: item.vendorDomain ?? null, anchor: item.anchorText ?? null, status: item.status, liveAt: item.liveAt, cost: formatMoney({ [(item.currency || "USD").toUpperCase()]: (item.price ?? 0) + (item.fees ?? 0) }) },
+            item: { id: item.id, pointsTo: pointsToOf(item), targetPage: item.targetPage, liveUrl: item.liveUrl ?? null, vendor: item.vendorDomain ?? null, anchor: item.anchorText ?? null, status: item.status, liveAt: item.liveAt, cost: formatMoney({ [(item.currency || "USD").toUpperCase()]: (item.price ?? 0) + (item.fees ?? 0) }) },
             searchConsole: client ? (page.page ? { page: page.page } : { note: "No stored Search Console rows for this page in the window." }) : { note: "This client isn't connected to Search Console (the user connects it on Imports)." },
             windows,
             keywords,
@@ -168,6 +170,8 @@ export function registerPlacementReportTools(server) {
           lostOrWrongTarget: spend.lostOrWrong,
           costPerVerifiedAllIn: formatMoney(spend.costPerVerifiedAllIn),
           costPerVerifiedOnly: formatMoney(spend.costPerVerifiedOnly),
+          // FIX 16: the same sums split by what the links point to; a `both` link counts under Both only, never twice.
+          byPointsTo: Object.fromEntries(POINTS_TO.map((k) => { const g = items.filter((i) => pointsToOf(i) === k); const sp = spendSummary(g); return [k, { label: POINTS_TO_LABEL[k], links: sp.items, committed: formatMoney(sp.committed), verifiedLinks: sp.verifiedLinks, lostOrWrongTarget: sp.lostOrWrong }]; })),
           byMonth: budgetByMonth(items, budgets),
           byVendor: spendBy(items, "vendor").map((v) => ({ vendor: v.key, committed: formatMoney(v.committed), verifiedLinks: v.verifiedLinks, costPerVerifiedAllIn: formatMoney(v.costPerVerifiedAllIn) })),
         },

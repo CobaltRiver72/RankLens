@@ -215,7 +215,7 @@ async function main() {
   assert.ok(!msg.includes("Search Console"), "it names only what is missing");
   assert.ok(msg.includes("Start date and baseline"));
   await refused("create_pr_release", { project: LOCKED.id, month: "2026-10", headline: "H", body: "B", dryRun: true });
-  await refused("create_link_plan_item", { project: LOCKED.id, month: "2026-10", targetPage: "https://www.locked-detailing.invalid/", anchorType: "branded" });
+  await refused("create_link_plan_item", { pointsTo: "website", project: LOCKED.id, month: "2026-10", targetPage: "https://www.locked-detailing.invalid/", anchorType: "branded" });
   await refused("create_placement_kit", { project: LOCKED.id, linkPlanItemId: "x", title: "T", copyText: "c" });
   await refused("create_work_item", { project: LOCKED.id, kind: "schema", dryRun: true });
   await refused("create_work_item", { project: LOCKED.id, kind: "gmb-post" });

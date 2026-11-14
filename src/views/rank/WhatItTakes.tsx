@@ -482,7 +482,7 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
     try {
       let n = 0;
       for (const [i, p] of result.plan.entries()) {
-        await addLinkPlanItem({ projectId: project.id, month: p.month, targetPage: target, anchorType: p.anchorType, ...(p.vendorDomain ? { vendorDomain: p.vendorDomain } : {}), notes: `What it takes — ${p.why}`, dedupeKey: `wit|${keyword.id}|${i}` });
+        await addLinkPlanItem({ projectId: project.id, month: p.month, pointsTo: "website", targetPage: target, anchorType: p.anchorType, ...(p.vendorDomain ? { vendorDomain: p.vendorDomain } : {}), notes: `What it takes — ${p.why}`, dedupeKey: `wit|${keyword.id}|${i}` });
         n++;
       }
       setAdded(n);

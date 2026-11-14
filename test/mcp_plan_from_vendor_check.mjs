@@ -38,7 +38,7 @@ async function connectMcp() {
   await client.connect(b);
 }
 async function plan(vendorArg, extra = {}) {
-  const res = await client.callTool({ name: "create_link_plan_item", arguments: { project: P1.id, month, targetPage: "https://pfv-test.invalid/service/", anchorType: "partial", vendor: vendorArg, ...extra } });
+  const res = await client.callTool({ name: "create_link_plan_item", arguments: { pointsTo: "website", project: P1.id, month, targetPage: "https://pfv-test.invalid/service/", anchorType: "partial", vendor: vendorArg, ...extra } });
   const text = res.content?.[0]?.text ?? "";
   assert.ok(!res.isError, `create_link_plan_item failed: ${text.slice(0, 600)}`);
   return JSON.parse(text);
