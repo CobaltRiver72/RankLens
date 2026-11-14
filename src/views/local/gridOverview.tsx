@@ -11,11 +11,12 @@ import { PhoneCards } from "@/components/ui/phone-cards";
 import { Note } from "@/components/ui/note";
 import { Section } from "@/components/ui/section";
 import { TableFrame } from "@/components/ui/table-frame";
-import type { GridOverviewRow } from "@/lib/grid/client";
+import { Button } from "@/components/ui/button";
+import type { GridOverviewRow, GridRunning } from "@/lib/grid/client";
 import { BAND_COLOR, rankBand } from "@/lib/grid/metrics";
 import { importLabel } from "@/lib/grid/import";
 import { COL_W, ROW_H, TABLE_MEDIA } from "@/lib/ui/sizes";
-import { fmtDate } from "@/lib/ui/format";
+import { dayInZone, fmtDate, fmtDateTime, fmtTime } from "@/lib/ui/format";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { DOT } from "@/views/local/gridParts";
 
@@ -32,6 +33,38 @@ export function GridThumb({ cells, size, className }: { cells: readonly number[]
         <span key={i} style={{ background: c < 0 ? DOT.unknown : c === 0 ? BAND_COLOR.none : BAND_COLOR[rankBand(c)] }} />
       ))}
     </span>
+  );
+}
+
+/** A row of the table: a keyword's newest scan, plus the scan running for it now (`scanning`), or, for a keyword whose very first scan is still running, a row with no numbers yet (`placeholder`). */
+type Row = GridOverviewRow & { scanning?: GridRunning | null; placeholder?: boolean };
+
+/** "Finished 6:42 PM", or with the day when it was not today. */
+export const finishedText = (at: number | null | undefined, now: number = Date.now()) => (at == null ? "Finished" : `Finished ${dayInZone(at) === dayInZone(now) ? fmtTime(at) : fmtDateTime(at)}`);
+
+/** The green "New" light: a scan finished that the owner has not opened yet. The tooltip says when it finished. */
+export function NewLight({ at }: { at: number | null | undefined }) {
+  const tip = finishedText(at);
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-good" title={tip} aria-label={`New. ${tip}`}>
+      <span aria-hidden className="h-2 w-2 rounded-full bg-good" />
+      New
+    </span>
+  );
+}
+
+/** "Scanning 23/81" and a thin bar: where a running scan of this keyword stands (the same numbers as the bar below the table). */
+export function RowScanning({ s, align = "right" }: { s: GridRunning; align?: "left" | "right" }) {
+  const pct = s.total ? Math.min(100, Math.round((s.answered / s.total) * 100)) : 0;
+  return (
+    <div className="w-full min-w-0" role="progressbar" aria-valuemin={0} aria-valuemax={s.total} aria-valuenow={s.answered} aria-label={`Scanning: ${s.answered} of ${s.total} points answered`} title={`Scanning: ${s.answered} of ${s.total} points answered${s.failed ? `, ${s.failed} couldn't be answered` : ""}`}>
+      <div className={`whitespace-nowrap text-xs font-medium tabular-nums text-primary ${align === "right" ? "text-right" : ""}`}>
+        Scanning {s.answered}/{s.total}
+      </div>
+      <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-muted">
+        <div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${pct}%` }} />
+      </div>
+    </div>
   );
 }
 
@@ -52,14 +85,42 @@ function Mark({ gain, unit }: { gain: number | null | undefined; unit: "rank" | 
 }
 
 /** The overview of every keyword. `selected` is the keyword on the map; `onPick` loads another. */
-export function GridOverview({ rows, loading, error, selected, onPick, noResults = [] }: { rows: readonly GridOverviewRow[] | null; loading: boolean; error?: string; selected: string; onPick: (keyword: string) => void; noResults?: readonly { keyword: string; text: string; at: number; until: number; retryDue: boolean }[] }) {
+export function GridOverview({ rows, loading, error, selected, onPick, noResults = [], running = [], onMarkAllSeen, markBusy = false }: { rows: readonly GridOverviewRow[] | null; loading: boolean; error?: string; selected: string; onPick: (keyword: string) => void; noResults?: readonly { keyword: string; text: string; at: number; until: number; retryDue: boolean }[]; running?: readonly GridRunning[]; onMarkAllSeen?: () => void; markBusy?: boolean }) {
   const wide = useMediaQuery(TABLE_MEDIA);
-  const order = React.useRef<GridOverviewRow[]>([]);
-  const data = React.useMemo(() => [...(rows ?? [])], [rows]);
+  const order = React.useRef<Row[]>([]);
+  // "New first" sorts the keywords whose scan nobody has opened to the top (the order inside each group is kept). Remembered in this browser only.
+  const [newFirst, setNewFirst] = React.useState(() => {
+    try {
+      return localStorage.getItem("rl-grid-new-first") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleNewFirst = () =>
+    setNewFirst((v) => {
+      try {
+        localStorage.setItem("rl-grid-new-first", v ? "0" : "1");
+      } catch {
+        /* the sort still works for this visit */
+      }
+      return !v;
+    });
+  const data = React.useMemo<Row[]>(() => {
+    const by = new Map(running.map((r) => [r.keyword, r]));
+    const real: Row[] = (rows ?? []).map((r) => ({ ...r, scanning: by.get(r.keyword) ?? null }));
+    const have = new Set(real.map((r) => r.keyword));
+    // A keyword whose first scan is still running has no row yet: give it one, so its bar shows where the others' do.
+    const first: Row[] = running
+      .filter((r) => !have.has(r.keyword))
+      .map((r) => ({ keyword: r.keyword, scanId: r.scanId, startedAt: r.startedAt, imported: false, source: "manual", size: r.size, spacingMiles: r.spacingMiles, zoom: r.zoom, scans: 0, running: true, metrics: { points: 0, avgRank: null, avgTotalRank: null, shareTop3: null, foundAt: null }, cells: [], owner: null, scanning: r, placeholder: true }));
+    const all = [...real, ...first];
+    return newFirst ? [...all.filter((r) => r.isNew), ...all.filter((r) => !r.isNew)] : all;
+  }, [rows, running, newFirst]);
+  const newCount = data.filter((r) => r.isNew).length;
   if (!order.current.length) order.current = [...data];
 
-  const columns = React.useMemo<ColumnDef<GridOverviewRow, unknown>[]>(() => {
-    const num = (id: string, header: string, label: string, get: (r: GridOverviewRow) => number | null | undefined, show: (r: GridOverviewRow) => React.ReactNode, size: number = COL_W.number): ColumnDef<GridOverviewRow, unknown> => ({
+  const columns = React.useMemo<ColumnDef<Row, unknown>[]>(() => {
+    const num = (id: string, header: string, label: string, get: (r: Row) => number | null | undefined, show: (r: Row) => React.ReactNode, size: number = COL_W.number): ColumnDef<Row, unknown> => ({
       id,
       header,
       size,
@@ -77,11 +138,14 @@ export function GridOverview({ rows, loading, error, selected, onPick, noResults
           const r = row.original;
           return (
             <div className="min-w-0">
-              <div className="truncate font-medium" title={r.keyword}>
-                {r.keyword}
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="truncate font-medium" title={r.keyword}>
+                  {r.keyword}
+                </span>
+                {r.isNew && <NewLight at={r.finishedAt} />}
               </div>
               <div className="truncate text-xs text-muted-foreground">
-                {r.imported ? importLabel(r) : `${r.size}×${r.size} · ${r.spacingMiles} mi`} · {r.scans} scan{r.scans === 1 ? "" : "s"}
+                {r.placeholder ? `${r.size}×${r.size} · ${r.spacingMiles} mi · first scan running` : `${r.imported ? importLabel(r) : `${r.size}×${r.size} · ${r.spacingMiles} mi`} · ${r.scans} scan${r.scans === 1 ? "" : "s"}`}
               </div>
             </div>
           );
@@ -93,7 +157,8 @@ export function GridOverview({ rows, loading, error, selected, onPick, noResults
         header: "Latest scan",
         size: COL_W.status,
         accessorFn: (r) => r.startedAt,
-        cell: ({ row }) => <span className="tabular-nums">{fmtDate(row.original.startedAt)}</span>,
+        // While a scan of this keyword runs, the date gives way to its bar (the row keeps its two lines: nothing moves).
+        cell: ({ row }) => (row.original.scanning ? <RowScanning s={row.original.scanning} /> : <span className="tabular-nums">{fmtDate(row.original.startedAt)}</span>),
         meta: { label: "Latest scan", align: "right" } satisfies ColumnMetaRL,
       },
       num("avg", "Avg rank", "Average rank (where found)", (r) => r.metrics.avgRank, (r) => (
@@ -120,7 +185,7 @@ export function GridOverview({ rows, loading, error, selected, onPick, noResults
         size: COL_W.narrow,
         enableSorting: false,
         accessorFn: () => 0,
-        cell: ({ row }) => <GridThumb cells={row.original.cells} size={row.original.size} />,
+        cell: ({ row }) => (row.original.cells.length ? <GridThumb cells={row.original.cells} size={row.original.size} /> : <span aria-hidden className="inline-block h-12 w-12 rounded-md border border-dashed" />),
         meta: { label: "The grid at a glance" } satisfies ColumnMetaRL,
       },
       {
@@ -159,14 +224,31 @@ export function GridOverview({ rows, loading, error, selected, onPick, noResults
   };
 
   return (
-    <Section title="All keywords" description="Every keyword with a scan, newest scan of each. Click a row (or use ↑ and ↓) to see its map below.">
+    <Section
+      title="All keywords"
+      description="Every keyword with a scan, newest scan of each. Click a row (or use ↑ and ↓) to see its map below."
+      actions={
+        newCount > 0 && (
+          <>
+            <Button type="button" variant="link" size="xs" className="h-auto px-0" onClick={toggleNewFirst} aria-pressed={newFirst}>
+              {newFirst ? "Original order" : "New first"}
+            </Button>
+            {onMarkAllSeen && (
+              <Button type="button" variant="link" size="xs" className="h-auto px-0" disabled={markBusy} onClick={onMarkAllSeen}>
+                Mark all seen
+              </Button>
+            )}
+          </>
+        )
+      }
+    >
       {error ? (
         <TableFrame rows={0} error={error}>{null}</TableFrame>
       ) : (
         <div onKeyDown={onKeyDown} className="min-w-0 outline-none">
           {wide ? (
             <TableFrame rows={data.length} density="twoLine" loading={loading && !rows} empty={{ icon: MapPin, title: "No scans yet", description: "A keyword shows here once it has a scan or an imported BrightLocal grid." }}>
-              <DataTable<GridOverviewRow>
+              <DataTable<Row>
                 data={data}
                 columns={columns}
                 getRowId={(r) => r.keyword}
@@ -188,12 +270,19 @@ export function GridOverview({ rows, loading, error, selected, onPick, noResults
               getId={(r) => r.keyword}
               title={(r) => (
                 <div className="flex items-center gap-3">
-                  <GridThumb cells={r.cells} size={r.size} />
-                  <div className="min-w-0">
-                    <span className={`block truncate font-medium ${r.keyword === selected ? "text-primary" : ""}`}>{r.keyword}</span>
-                    <span className="block truncate text-xs text-muted-foreground">
-                      {fmtDate(r.startedAt)} · {r.owner ? `owns it: ${r.owner.name}` : "no owner"}
+                  {r.cells.length ? <GridThumb cells={r.cells} size={r.size} /> : <span aria-hidden className="inline-block h-12 w-12 shrink-0 rounded-md border border-dashed" />}
+                  <div className="min-w-0 flex-1">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className={`truncate font-medium ${r.keyword === selected ? "text-primary" : ""}`}>{r.keyword}</span>
+                      {r.isNew && <NewLight at={r.finishedAt} />}
                     </span>
+                    {r.scanning ? (
+                      <RowScanning s={r.scanning} align="left" />
+                    ) : (
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {fmtDate(r.startedAt)} · {r.owner ? `owns it: ${r.owner.name}` : "no owner"}
+                      </span>
+                    )}
                   </div>
                 </div>
               )}

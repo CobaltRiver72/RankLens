@@ -126,7 +126,27 @@ export interface GridOverviewRow {
   change?: { shareTop3: number | null; avgTotalRank: number | null; avgRank: number | null; foundAt: number | null } | null;
   cells: number[];
   owner: { name: string; you?: boolean; shareTop3?: number | null; avgRank?: number | null } | null;
+  /** When the newest scan finished, when the owner last opened the keyword here, and the "New" light: finished after he opened it, within 7 days (lib/grid/seen.ts). */
+  finishedAt?: number | null;
+  seenAt?: number | null;
+  isNew?: boolean;
 }
+/** A scan running now, from the one read of all the client's running scans: its points answered of the grid's points. */
+export interface GridRunning {
+  keyword: string;
+  scanId: string;
+  startedAt: number;
+  answered: number;
+  failed: number;
+  total: number;
+  size: number;
+  spacingMiles: number;
+  zoom: number;
+}
+/** Every scan running for the client with its progress: ONE light request (the table's per-row "Scanning 23/81" bars). */
+export const gridRunning = (projectId: string) => call<{ ok: true; running: GridRunning[] }>("GET", `running?client=${c(projectId)}`);
+/** The owner opened these keywords (or, with no list, all of them): their "New" light goes out. Free. */
+export const gridSeen = (projectId: string, keywords?: string[]) => call<{ ok: true; marked: number }>("POST", `seen?client=${c(projectId)}&${keywords ? `keywords=${c(keywords.join("|"))}` : "all=1"}`);
 export const gridOverview = (projectId: string) => call<{ ok: true; keywords: GridOverviewRow[]; setAsideCount: number; noResults?: { keyword: string; at: number; until: number; retryDue: boolean; text: string }[] }>("GET", `overview?client=${c(projectId)}`);
 
 /** A business on a scan's map: its pin (when known), its share of the top 3, and the points where it was #1. */

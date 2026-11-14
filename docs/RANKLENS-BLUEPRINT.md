@@ -1091,6 +1091,15 @@ Business Profile and Maps". The old **Demand** tab (which cities search for whic
     with the best average rank it printed). Sortable by every column but the thumbnail, searchable, exportable. A click on a row, or ↑ / ↓ with the table
     in focus (they follow the sort and the search), loads that keyword's map below; the page never jumps. Under 1100 px: cards with the thumbnail,
     ending "Show its map". Server: `GET /api/market/grid/overview`. Code: `src/views/local/gridOverview.tsx`.
+    **New light** (2026-11-13): a small green dot and "New" beside the keyword when its newest RankLens scan finished after Kalraj last opened that keyword
+    here (a click on its row, the keyword picker, a scan in the Scan list or trend, or a link that names it) and within the last 7 days; the tooltip says
+    "Finished 6:42 PM". The seen time is one small row per client and keyword on the server (`grid_seen` in market.sqlite), so it holds across devices.
+    An imported (BrightLocal) scan is never New. "Mark all seen" (above the table, only while a row is New) puts every light out; "New first" sorts the
+    lit rows to the top (remembered in the browser). **Scanning bar**: while a scan of a keyword runs, its row shows "Scanning 23/81" and a thin bar in the
+    Latest scan cell, for every keyword scanning, not just the open one; a keyword whose first scan is running gets a row with no numbers yet. One light
+    read of all the client's running scans (`GET /api/market/grid/running`, every 5 s while any runs, every 30 s otherwise); when a scan ends the table is
+    read again and the bar gives way to the New light. Seen is written by `POST /api/market/grid/seen` (app only); MCP `grid_results` says `isNew`,
+    `finishedAt` and `scanning` but never marks anything seen. Rule: `src/lib/grid/seen.ts`.
   - **Toolbar**: Keyword (search box), Scan, Compare with; on the right Show set aside (N), Set aside, "…" and Scan now. The Keyword page link is
     on the map's section. **Compare with** is always there: it lists the earlier scans of the SAME grid (newest first) and, greyed under "Different
     grid: compare the trend only", the earlier ones that are not; with none it says "No earlier scan of this grid" and is disabled. Choosing one
