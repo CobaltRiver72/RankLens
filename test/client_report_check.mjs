@@ -138,7 +138,7 @@ function pageKeyOf(u) { return new URL(u).pathname; }
   assert.equal(r.links.items.length, 1, "only links that are up are listed");
   assert.equal(r.pr, null);
   assert.deepEqual(r.issues, { open: 2, openHighOrCritical: 1 }, "issues carry no fixed-on date, so only what is open is reported");
-  assert.deepEqual(r.next.items.map((n) => n.title), ["Page wording.", "Asking other websites for links.", "Monthly report."], "next month's planned items, not dropped ones: the client line or the standard wording, never the internal title");
+  assert.deepEqual(r.next.items.map((n) => n.title), ["Improve the content on your page.", "Get new links to your website from other trusted sites."], "next month's planned items, not dropped ones: the client line or the kind's plain future-tense line (FIX 17 stage 5), never the internal title; agency housekeeping (the monthly report) is never a client priority");
   assert.match(r.next.items[0].why, /Clicks down 78%/, "a drafted item's reason is shown");
   assert.ok(!r.next.items[1].why, "an operator's own notes are internal: never printed in a client's report");
   assert.doesNotMatch(renderReportHtml(r), /slow to approve/);
