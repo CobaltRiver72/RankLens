@@ -196,6 +196,14 @@ export const marketShareRun = (client: string, months = 12) => call<MarketShareR
 /** Decide whether a client gets monthly SEO reports. Two steps: a preview (no `reviewToken`), then the same request again with the token the preview gave. */
 export const reportClassifyPreview = (client: string) => call<{ reviewToken: string }>("POST", `/classification?client=${q(client)}`, { status: "seo", dryRun: true });
 export const reportClassifyApply = (client: string, reviewToken: string) => call<{ dryRun: boolean }>("POST", `/classification?client=${q(client)}`, { status: "seo", dryRun: false, reviewToken });
+/** A client's status (Client page → Client status): one of five. Active SEO gets monthly reports; the others are left out, with the owner's reason. Nothing is deleted. */
+export type ClientKind = "active" | "website-only" | "offboarded" | "paused" | "sample";
+export const CLIENT_KIND_LABELS: Record<ClientKind, string> = { active: "Active SEO", "website-only": "Website only", offboarded: "Off-boarded", paused: "Paused", sample: "Sample" };
+export interface ClientStatusRead { clientId: string; included: boolean; kind: ClientKind | null; label: string | null; reason: string | null; decided: boolean; undecided: boolean }
+export const clientStatusRead = (client: string) => call<ClientStatusRead>("GET", `/classification?client=${q(client)}`);
+/** Step 1: what would change. Step 2: the same request with the review token it gave. */
+export const clientStatusPreview = (client: string, kind: ClientKind, reason: string) => call<{ reviewToken: string; before: { status: string; kind?: string; reason?: string } | null; after: { status: string; kind?: string; reason?: string } }>("POST", `/classification?client=${q(client)}`, { kind, reason, dryRun: true });
+export const clientStatusApply = (client: string, kind: ClientKind, reason: string, reviewToken: string) => call<{ dryRun: boolean }>("POST", `/classification?client=${q(client)}`, { kind, reason, dryRun: false, reviewToken });
 export const reportBuildAll = () => call<{ run: { month: string; built: number; failed: number; skipped: number } }>("POST", "/build-all");
 
 // --- the baseline, the monthly summaries and "Since we started" (docs/DATA-PLAN.md §5.2, §6) ---

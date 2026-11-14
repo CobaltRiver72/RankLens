@@ -103,6 +103,24 @@ without asking, and list choices if several fit. Draft filenames begin `DRAFT-`,
 warning not to send them to the client. **Send draft report PDFs to the team** can hold them
 back and log an approval Request. Approved reports are attached as approved files.
 
+**Owners and drafts (2026-11-13).** An owner (Kalraj, and Carlos when his Team role is owner) gets the
+PDF wherever they ask, in a channel or a DM; an unapproved one is named `DRAFT-…` and its comment
+says "DRAFT, not approved yet. Do not send to the client." No Request is logged when an owner asks.
+The team gets one short line and one Request, never a duplicate.
+
+**Client status is the source of truth.** `project.reportingClassification` (Client → Business →
+Client status: Active SEO, Website only, Off-boarded, Paused, Sample) read through
+`reportEligibility()` (`server/clientStatus.mjs`). The bot never picks a client that is not active
+by itself: `report_pdf`, `reports_status`, watch alerts, digests, all-client `work_items` (a new
+client nobody has decided about yet is still watched). It says how many were left out. A client
+named on purpose that is left out gets one line ("407 Sunset Customs is off-boarded, so it has no
+monthly report") and no Request. `list_clients` keeps every client, marked with its status.
+
+**"Any N reports."** `report_pdf` with `count` and no client: active clients only, approved first
+(at most 8). The owner gets drafts, marked DRAFT, to fill the rest; the team gets the approved ones
+and is told how many are still drafts. Never a list of refusals. The same reply is never sent twice
+in one thread: the second says what changed or what to do next.
+
 “Refresh the SoFlo report” calls `refresh_report`: the app's free rebuild path, from stored
 data, followed by its DRAFT PDF. A named month is used, otherwise the last full month.
 Approved reports are refused both before the rebuild and by the app's locked-store path.

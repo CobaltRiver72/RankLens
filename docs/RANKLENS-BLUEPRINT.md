@@ -277,6 +277,8 @@ and the line at the bottom of the sidebar that says whether your data is backed 
 
 **Related pages.** Imports (connect Search Console, upload files), Client (business facts and start date), Activity (Claude's changes).
 
+Client → Business also has **Client status** (Active SEO / Website only / Off-boarded / Paused / Sample): pick one, give a reason, press **Preview change**, then **Yes, change it** (the /api/reports/classification preview-then-apply route). It decides who gets monthly reports and who the Slack bot picks by itself. Nothing is deleted; every change is kept in the client's history.
+
 ## Portfolio (`portfolio`)
 
 **What it's for.** Every client on one screen: Search Console clicks and impressions for the last 28 settled days against the 28 before,

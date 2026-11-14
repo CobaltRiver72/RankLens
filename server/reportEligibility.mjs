@@ -65,6 +65,26 @@ export const LEGACY_REPORT_PROJECT_IDS = new Set([
 // Parked clients retain their package, but a report must not generate new plan work.
 export const PARKED_REPORT_CLIENTS = new Set(['21523a55-969d-4926-baaf-a531127b9334','b86b28ed-7140-41cb-b3a5-a6a4d01025c5']);
 
+// The client statuses the owner can pick (Client page → Client status). 'active' is the one that gets monthly SEO reports; every other
+// one is a reason a client is left out, kept on the project row with the owner's words. Nothing is deleted.
+export const CLIENT_KINDS = Object.freeze({
+  active: 'Active SEO',
+  'website-only': 'Website only',
+  offboarded: 'Off-boarded',
+  paused: 'Paused',
+  sample: 'Sample',
+});
+
+/** The status a stored reason belongs to, so the hard-coded roster list (and older rows with only a reason) read as one of the five. */
+export function kindFromReason(reason) {
+  const r = String(reason ?? '');
+  if (/off-?board/i.test(r)) return 'offboarded';
+  if (/website only/i.test(r)) return 'website-only';
+  if (/sample/i.test(r)) return 'sample';
+  if (/paused|pre-launch/i.test(r)) return 'paused';
+  return null;
+}
+
 export function reportEligibility(p, packageResult = null) {
   if (!p) return { included: false, reason: 'Project not found' };
   const classification = p.reportingClassification;
@@ -83,7 +103,8 @@ export function reportEligibility(p, packageResult = null) {
 export function classificationPlan(projects) {
   return Object.entries(REPORT_CLASSIFICATIONS).map(([id, reason]) => {
     const p = projects.find(x => x.id === id);
-    const after = { status: 'excluded', reason, source: '2026-11-11 owner brief' };
+    const kind = kindFromReason(reason);
+    const after = { status: 'excluded', ...(kind ? { kind } : {}), reason, source: '2026-11-11 owner brief' };
     return { id, name: p?.name ?? null, missing: !p, before: p?.reportingClassification ?? null, after, change: !!p && !p.reportingClassification };
   });
 }

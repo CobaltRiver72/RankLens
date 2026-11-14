@@ -1401,7 +1401,9 @@ async function startSlack() {
   const { projectDomain } = await import("../src/lib/projectDomain.ts");
   const {createSlackWorkflow,documentHtml} = await import("./slackWorkflow.mjs");
   const {createSlackData,quoteSlackFresh} = await import("./slackData.mjs");
-  const listClients = async () => (await live()).map(p => ({id:p.id,name:p.name,domain:projectDomain(p) ?? null}));
+  // Every client, each with its status (project.reportingClassification through reportEligibility): the bot picks only active ones by itself.
+  const {clientStatus} = await import("./clientStatus.mjs");
+  const listClients = async () => (await live()).map(p => ({id:p.id,name:p.name,domain:projectDomain(p) ?? null,status:clientStatus(p)}));
   const get = async path => {
     const r = await authedFetch(path);
     const b = await r.json().catch(() => null);

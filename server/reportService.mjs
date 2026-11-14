@@ -1,5 +1,5 @@
 import {createSendReadyMigration} from './reportSendReady.mjs';
-import { reportEligibility, classificationPlan, PARKED_REPORT_CLIENTS } from "./reportEligibility.mjs";
+import { reportEligibility, classificationPlan, PARKED_REPORT_CLIENTS, CLIENT_KINDS, kindFromReason } from "./reportEligibility.mjs";
 import { normalizeSyndicationUrl } from "../src/lib/pr/syndication.ts";
 import { OUTLET_LOGOS } from "../src/lib/pr/outletLogos.ts";
 import { outletDisplayName } from "../src/lib/pr/outletNames.ts";
@@ -167,14 +167,30 @@ export function createReportService({ store, vault, buildFor, available = null, 
     classificationPreviews.delete(token);
     return {dryRun, plan, applied:changes.length};
   }
-  async function setClassification({clientId, status, reason, dryRun = true, reviewToken}) {
+  /** One client's status as the Client page shows it: the five choices, the stored words, and what the report rules decide today. */
+  async function clientStatusOf(clientId) {
+    const snap = await vault.read(['project']);
+    const p = snap?.tables.project?.find(x => x.id === clientId && !x.trashedAt && !x.deletedAt);
+    if (!p) throw bad(404, 'not-found', 'No such client.');
+    const e = reportEligibility(p);
+    const c = p.reportingClassification ?? null;
+    const kind = e.included ? 'active' : (CLIENT_KINDS[c?.kind] && c.kind !== 'active' ? c.kind : kindFromReason(e.reason));
+    return {clientId, included:e.included, kind:kind ?? null, label:kind ? CLIENT_KINDS[kind] : (e.included ? CLIENT_KINDS.active : null), reason:c?.reason ?? (e.included ? null : e.reason), decided:!!c, undecided:/classification required/i.test(e.reason ?? ''), history:(p.reportingClassificationHistory ?? []).slice(-5)};
+  }
+  async function setClassification({clientId, status, kind, reason, dryRun = true, reviewToken}) {
+    // The Client page sends one of the five statuses (kind); the older callers send status seo / excluded. Both end up as the same stored row.
+    if (kind !== undefined && kind !== null) {
+      if (!Object.hasOwn(CLIENT_KINDS, kind)) throw bad(400, 'bad-classification', `kind must be one of ${Object.keys(CLIENT_KINDS).join(', ')}.`);
+      status = kind === 'active' ? 'seo' : 'excluded';
+    }
     if (!['seo','excluded'].includes(status)) throw bad(400, 'bad-classification', 'status must be seo or excluded.');
     if (status === 'excluded' && (typeof reason !== 'string' || !reason.trim())) throw bad(400, 'bad-classification', 'An exclusion reason is required.');
     const snap = await vault.read(['project']);
     const p = snap?.tables.project?.find(x => x.id === clientId && !x.trashedAt && !x.deletedAt);
     if (!p) throw bad(404, 'not-found', 'No such client.');
     const before = p.reportingClassification ?? null;
-    const after = {status, ...(status === 'excluded' ? {reason:reason.trim().slice(0,300)} : {}), source:'owner'};
+    const why = typeof reason === 'string' ? reason.trim().slice(0,300) : '';
+    const after = {status, ...(kind ? {kind} : {}), ...(status === 'excluded' || (kind && why) ? {reason:why} : {}), source:'owner'};
     const token = classificationReview(snap,{kind:'client',clientId,before,after},reviewToken,dryRun);
     if (dryRun) return {dryRun,clientId,before,after,reviewToken:token};
     if (!vault.patch) throw bad(503, 'unavailable', 'Classification storage is unavailable.');
@@ -1306,8 +1322,9 @@ export function createReportService({ store, vault, buildFor, available = null, 
 
       const month = url.searchParams.get("month") ?? "";
       if (p === '/api/reports/publication-library' && req.method === 'GET') return sendJson(res,200,{ok:true,outlets:await publicationLibrary(),logoLibrary:Object.keys(OUTLET_LOGOS)}),true;
+      if (p === '/api/reports/classification' && req.method === 'GET' && client) return sendJson(res,200,{ok:true,...await clientStatusOf(client)}),true;
       if (p === '/api/reports/classification' && req.method === 'GET') return sendJson(res,200,{ok:true,...await classificationMigration()}),true;
-      if (p === '/api/reports/classification' && req.method === 'POST') { const body=await readJsonBody(req,4000); const result=client ? await setClassification({clientId:client,status:body.status,reason:body.reason,dryRun:body.dryRun!==false,reviewToken:body.reviewToken}) : await classificationMigration({dryRun:body.dryRun!==false,reviewToken:body.reviewToken}); return sendJson(res,200,{ok:true,...result}),true; }
+      if (p === '/api/reports/classification' && req.method === 'POST') { const body=await readJsonBody(req,4000); const result=client ? await setClassification({clientId:client,status:body.status,kind:body.kind,reason:body.reason,dryRun:body.dryRun!==false,reviewToken:body.reviewToken}) : await classificationMigration({dryRun:body.dryRun!==false,reviewToken:body.reviewToken}); return sendJson(res,200,{ok:true,...result}),true; }
       if (req.method === "GET" && p === "/api/reports") { const rows=await list(month); return sendJson(res, 200, { ok:true, featureVersion:"2026-11-11-roster-r2", month, reports:rows.filter(r=>r.eligibility.included), excluded:rows.filter(r=>!r.eligibility.included), months:store.months(), auto:{...state} }),true; }
       if (req.method === 'POST' && p === '/api/reports/send-ready-policy') {
         const b=await readJsonBody(req);return sendJson(res,200,{ok:true,...await sendReadyMigration(b)}),true;

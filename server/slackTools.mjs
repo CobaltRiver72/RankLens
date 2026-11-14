@@ -20,6 +20,7 @@
 import { reportFileName } from "../src/lib/reports/fileName.ts";
 import { readinessCount } from "../src/lib/report/readinessWords.ts";
 import { effectiveDue } from "../src/lib/work/board.ts";
+import { inScopeRow, leftOutLine, reportableRow, statusOfRow } from "./clientStatus.mjs";
 
 /** How much of one tool's answer the AI is shown. */
 const MAX_RESULT_CHARS = 14000;
@@ -92,7 +93,7 @@ export const BOT_TOOLS = [
   {name: "waiting_for_me", mcp: null, description: "My own open requests and tasks: use for what is waiting for me.", parameters: {type:"object",properties:{},additionalProperties:false},pick:[]},
   {name: "client_document", mcp: null, description: "Make and attach a document from stored client data. Types: client snapshot, audit summary, action plan, web task sheet, content brief, client update, free-form. Dates and facts come only from stored data. PDF by default; md when asked.", parameters:{type:"object",properties:{project:PROJECT_PROP,type:{type:"string"},topic:{type:"string"},format:{type:"string",enum:["pdf","md"]}},required:["project"],additionalProperties:false},pick:["project","type","topic","format"]},
   {name: "refresh_report", mcp: null, description: "Refresh a monthly DRAFT from stored data using the free app build; attach its DRAFT PDF. Never touches approved reports.", parameters:{type:"object",properties:{project:PROJECT_PROP,month:MONTH_PROP},required:["project"],additionalProperties:false},pick:["project","month"]},
-  { name: "list_clients", mcp: null, description: "Every client RankLens tracks: name, domain, id. Start here when someone names a client loosely.", parameters: { type: "object", properties: {}, additionalProperties: false }, pick: [] },
+  { name: "list_clients", mcp: null, description: "Every client RankLens tracks: name, domain, id and status (Active SEO, Website only, Off-boarded, Paused, Sample). Start here when someone names a client loosely.", parameters: { type: "object", properties: {}, additionalProperties: false }, pick: [] },
   {
     name: "all_clients_snapshot",
     mcp: "fleet_overview",
@@ -171,9 +172,9 @@ export const BOT_TOOLS = [
     name: "report_pdf",
     mcp: null,
     description:
-      "Sends a client's monthly report as a PDF FILE in this Slack thread. Use it whenever someone asks for the report, the PDF or the file (the team cannot open RankLens, so the PDF is how they get a report). With no month it is the last FULL month. An approved report is sent as it is. An unapproved report is held back with its readiness blockers; draft PDFs are never sent. If no report is built for that month, or a draft is held back, it logs a Request for Kalraj and says so. It never builds, approves or sends a report to a client. When it says exactReply, post exactly that.",
-    parameters: { type: "object", properties: { project: PROJECT_PROP, month: MONTH_PROP }, required: ["project"], additionalProperties: false },
-    pick: ["project", "month"],
+      "Sends a client's monthly report as a PDF FILE in this Slack thread. Use it whenever someone asks for the report, the PDF or the file (the team cannot open RankLens, so the PDF is how they get a report). With no month it is the last FULL month. An approved report is sent as it is. For the OWNER an unapproved report is sent too, named DRAFT-… and marked not approved (in a channel or a DM); for the team it is held back with one short line and one request for Kalraj. A client who is off-boarded, website only, paused or a sample has no monthly report: the answer says so in one line and logs nothing. \"ANY N REPORTS\" (\"pull any 5 clients' reports\"): leave project out and give count; it picks active clients only, approved reports first (the owner gets drafts to fill the rest), and says how many were left out. Never answer with a list of refusals. If no report is built for that month it says so. It never builds, approves or sends a report to a client. When it says exactReply, post exactly that.",
+    parameters: { type: "object", properties: { project: { ...PROJECT_PROP, description: "One client, however the person named it. Leave out only for \"any N reports\" (then give count)." }, month: MONTH_PROP, count: { type: "integer", description: "How many clients' reports, 1 to 8, when no client was named (\"any 5 reports\" = 5)." } }, additionalProperties: false },
+    pick: ["project", "month", "count"],
   },
   {
     name: "costs_this_month",
@@ -304,6 +305,17 @@ function textOf(res) {
   return { text: t, isError: !!res?.isError };
 }
 
+/** A reply the bot must say as it is (a refusal, a one-line answer): the AI is told to post exactReply. */
+const exactResult = (exactReply, extra = {}) => ({
+  text: JSON.stringify({ sent: false, exactReply, instruction: "Post exactReply as your answer, in your own words only if you must shorten it.", ...extra }),
+  isError: false,
+  wrote: !!extra.requestId,
+  exactReply,
+  ...(extra.requestId ? { requestId: extra.requestId } : {}),
+});
+/** The most reports one "any N reports" ask sends: each is a PDF made one at a time. */
+const MAX_BATCH = 8;
+
 const lastMonthOf = (now) => {
   const d = new Date(now());
   const m = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1));
@@ -378,7 +390,9 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
     const finishedIn = /^\d{4}-(0[1-9]|1[0-2])$/.test(args.finished_in ?? "") ? args.finished_in : null;
     const limit = Math.min(Math.max(Number(args.limit) || 25, 1), 40);
     const all = await clients();
-    const targets = args.project ? all.filter((c) => c.id === args.project) : all;
+    // Every client: only the ones the status keeps in (active, or new and undecided). A named client is read whatever its status.
+    const targets = args.project ? all.filter((c) => c.id === args.project) : all.filter(inScopeRow);
+    const leftOut = args.project ? 0 : all.length - targets.length;
     const status = show === "open" || show === "overdue" ? ["planned", "doing"] : show === "done" ? ["done"] : ["planned", "doing", "done"];
     const rows = [];
     const unread = [];
@@ -457,7 +471,8 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
       text: cap(
         JSON.stringify({
           today,
-          read: args.project ? targets[0]?.name : `all ${targets.length} clients`,
+          read: args.project ? targets[0]?.name : `all ${targets.length} ${leftOut ? "active " : ""}clients`,
+          ...(leftOut ? { leftOut, leftOutNote: `${leftOut} client${leftOut === 1 ? " is" : "s are"} left out (off-boarded, website only, paused or a sample). Say how many.` } : {}),
           show,
           ...(finishedIn ? { finishedIn: monthName(finishedIn) } : {}),
           total: kept.length,
@@ -475,6 +490,19 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
       isError: false,
       wrote: false,
     };
+  }
+
+  // A thread never gets the same exact reply twice (2026-11-13: the same two refusals, word for word). The second time says what to do next instead.
+  const said = new Map();
+  function noRepeat(ctx, text, next) {
+    const key = `${ctx?.channel ?? ""}:${ctx?.threadTs ?? ""}`;
+    if (!ctx?.channel || !ctx?.threadTs) return text;
+    const seen = said.get(key) ?? new Set();
+    const again = seen.has(text);
+    seen.add(text);
+    said.set(key, seen);
+    if (said.size > 500) said.delete(said.keys().next().value);
+    return again ? next : text;
   }
 
   /** Adds a Request for the owner (the one write there is). Returns the tool result; `client` is a client row or null. */
@@ -495,6 +523,63 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
   }
 
   /**
+   * "Any N reports" (2026-11-13: "pull any 5 clients' reports" answered with two refusals). Active clients only, approved reports first. The owner gets
+   * drafts (marked DRAFT) to fill the rest; the team gets the approved ones and is told how many are still drafts. Never a list of refusals, never a request.
+   */
+  async function reportBatch(args, ctx, month, owner, asOwner) {
+    const asked = Math.round(Number(args.count));
+    const say = (text, again, extra = {}) => exactResult(noRepeat(ctx, text, again), extra);
+    if (!Number.isFinite(asked) || asked < 1) return say('Which client? Name one, or ask for "any 5 reports" and I\'ll pick active clients.', "Still need a client name, or a number: \"any 5 reports\".");
+    const n = Math.min(asked, MAX_BATCH);
+    const all = await clients();
+    const active = all.filter(reportableRow);
+    const leftOut = all.length - active.length;
+    const byId = new Map(active.map((c) => [c.id, c]));
+    // One state per active client: the report list when there is one (a single read), else each client's stored row.
+    let states;
+    if (listReports) {
+      const have = new Map((await listReports(month)).filter((r) => byId.has(r.client) && r.eligibility?.included !== false).map((r) => [r.client, r]));
+      states = active.map((c) => ({ c, status: have.get(c.id)?.status ?? "none", at: have.get(c.id)?.approvedAt ?? have.get(c.id)?.builtAt ?? 0 }));
+    } else {
+      states = [];
+      for (let i = 0; i < active.length; i += 6) states.push(...(await Promise.all(active.slice(i, i + 6).map(async (c) => { const r = await readReport(c.id, month); return { c, status: r?.status ?? "none", at: r?.approvedAt ?? r?.builtAt ?? 0 }; }))));
+    }
+    const order = (a, b) => (b.at || 0) - (a.at || 0) || a.c.name.localeCompare(b.c.name);
+    const approved = states.filter((x) => x.status === "approved").sort(order);
+    const drafts = states.filter((x) => x.status === "draft").sort(order);
+    const notBuilt = states.filter((x) => x.status !== "approved" && x.status !== "draft").length;
+    const picks = approved.slice(0, n).map((x) => ({ ...x, kind: "approved" }));
+    if (asOwner) picks.push(...drafts.slice(0, n - picks.length).map((x) => ({ ...x, kind: "draft" })));
+    const month_ = monthName(month);
+    const sentApproved = [];
+    const sentDrafts = [];
+    let problem = null;
+    for (const x of picks) {
+      const r = await run("report_pdf", { project: x.c.id, month }, { ...ctx, quiet: true });
+      let j = null;
+      try { j = JSON.parse(r.text); } catch { /* handled below */ }
+      if (j?.sent) (x.kind === "approved" ? sentApproved : sentDrafts).push(x.c.name);
+      else { problem = j?.exactReply ?? "I couldn't make that PDF just now."; break; }
+    }
+    const names = (l) => l.join(", ");
+    const parts = [];
+    if (sentApproved.length) parts.push(`Sent ${sentApproved.length} approved ${month_} report${sentApproved.length === 1 ? "" : "s"}: ${names(sentApproved)}.`);
+    if (sentDrafts.length) parts.push(`Also sent ${sentDrafts.length} DRAFT${sentDrafts.length === 1 ? "" : "S"} (not approved yet, do not send to a client): ${names(sentDrafts)}.`);
+    const sent = sentApproved.length + sentDrafts.length;
+    const draftsLeft = drafts.length - sentDrafts.length;
+    if (!problem) {
+      if (!sent) parts.push(`There are no approved ${month_} reports to send yet.`);
+      if (draftsLeft > 0) parts.push(asOwner ? `${draftsLeft} more ${draftsLeft === 1 ? "is a draft" : "are drafts"} you haven't approved.` : `${draftsLeft} ${draftsLeft === 1 ? "is" : "are"} still ${draftsLeft === 1 ? "a draft" : "drafts"} waiting for ${owner}'s approval.`);
+      if (notBuilt) parts.push(`${notBuilt} ${notBuilt === 1 ? "has" : "have"} no ${month_} report built yet.`);
+      if (sent && sent < n && !draftsLeft && !notBuilt) parts.push(`That's every active client's report for ${month_}.`);
+    } else parts.push(problem);
+    if (asked > MAX_BATCH) parts.push(`I send at most ${MAX_BATCH} at a time; ask again for more.`);
+    if (leftOut) parts.push(`${leftOut} client${leftOut === 1 ? " was" : "s were"} left out (off-boarded, website only, paused or a sample).`);
+    const text = parts.join(" ");
+    return say(text, `Same ask as above, so same result: ${sent ? `those ${sent} are already in this thread` : "nothing new is ready"}. ${sent < n ? `What's missing: ${asOwner ? "approve the drafts in RankLens → Reports" : `${owner} has to approve the drafts`}, then ask again.` : "Ask for a different number, or name a client."}`, { sent: sent > 0, sentCount: sent });
+  }
+
+  /**
    * @param {{ fromName: string, fromSlackId: string, channel?: string, threadTs?: string, messageTs?: string, text: string,
    *           isOwner?: boolean,
    *           uploadFile?: (f: { filename: string, bytes: Uint8Array, title: string, comment: string }) => Promise<void>,
@@ -511,6 +596,16 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         if (r.answer) return r.answer;
         args.project = r.client.id;
       }
+      // A named client the report rules leave out (off-boarded, website only, paused, sample): ONE line, no request, nothing built.
+      if ((name === "report_pdf" || name === "refresh_report") && args.project) {
+        const named = (await clients()).find((x) => x.id === args.project);
+        const line = named && leftOutLine(named);
+        if (line) return exactResult(noRepeat(ctx, line, `Still the same: ${named.name} stays out of the monthly reports until its Client status is changed (Client page). Ask for another client, or for "any 5 reports" (active clients only).`));
+      }
+      // An owner asking to approve a report is the one who approves: no request from them to themselves (2026-11-13: #7 to #13).
+      if (name === "log_request" && ctx?.isOwner && /\bapprov/i.test(args.summary ?? "") && (!args.for_person || args.for_person.trim().toLowerCase() === String(ctx.fromName ?? "").trim().toLowerCase() || args.for_person.trim().toLowerCase() === store.ownerName().toLowerCase())) {
+        return exactResult(noRepeat(ctx, "You're the one who approves reports, so I haven't logged a request. Approve it in RankLens → Reports.", "Nothing logged: approving is yours. Open RankLens → Reports and press Approve on that client's month."));
+      }
       if (name === "close_work" && closeWork) return await closeWork(args,ctx);
       if (workflow && ["request_info", "log_request", "waiting_for_me", "client_document", "refresh_report"].includes(name)) {
         const result = await workflow.run(name,args,ctx);
@@ -526,7 +621,7 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         return { text: cap(r.text), isError: r.isError, wrote: false };
       }
       if (name === "work_items") return await workItems(args);
-      if (name === "list_clients") return { text: cap(JSON.stringify({ clients: await listClients() })), isError: false, wrote: false };
+      if (name === "list_clients") return { text: cap(JSON.stringify({ clients: (await listClients()).map((c) => ({ id: c.id, name: c.name, domain: c.domain ?? null, status: statusOfRow(c).label, ...(reportableRow(c) ? {} : { noMonthlyReport: true }) })) })), isError: false, wrote: false };
       if (name === "monthly_report") {
         // args.project is already the exact client (resolved above).
         const c = (await clients()).find((x) => x.id === args.project);
@@ -572,37 +667,42 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         };
       }
       if (name === "report_pdf") {
-        const c = (await clients()).find((x) => x.id === args.project);
         const mc = monthContext(now());
         const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(args.month ?? "") ? args.month : mc.lastMonth;
-        const label = `${c.name}, ${monthName(month)}`;
         const owner = store.ownerName();
-        const reply = (exactReply, extra = {}) => ({ text: JSON.stringify({ sent: false, exactReply, instruction: "Post exactReply as your answer, in your own words only if you must shorten it.", ...extra }), isError: false, wrote: !!extra.requestId, exactReply, ...(extra.requestId ? { requestId: extra.requestId } : {}) });
+        // The owner approves, so the owner gets the PDF wherever they ask (channel or DM), a draft marked DRAFT; an owner's ask is never logged as a request.
+        const asOwner = !!ctx?.isOwner;
+        if (!reportPdf || !ctx?.uploadFile) return { text: JSON.stringify({ error: "Sending a PDF is not available here." }), isError: true, wrote: false };
+        if (!args.project) return await reportBatch(args, ctx, month, owner, asOwner);
+        const c = (await clients()).find((x) => x.id === args.project);
+        const label = `${c.name}, ${monthName(month)}`;
+        // Said once per thread: a repeat gets `again` (what is different or what to do next).
+        const reply = (exactReply, extra = {}, again = null) => exactResult(noRepeat(ctx, exactReply, again ?? `Same answer as above, nothing has changed. If it keeps happening, tag ${owner}.`), extra);
         // The same ask (approve / build this client's month) is logged once: a second ask points at the open request instead of adding #7, #8…
         const logIt = (summary) => {
           const open = store.listRequests({ status: ["new", "accepted"], limit: 500 }).requests.find((r) => r.summary === summary && (r.client?.id ?? null) === c.id);
           return open ? open.id : addRequestFor(ctx, { summary, client: c }).request.id;
         };
         const noReport = () => {
+          const what = `There is no ${monthName(month)} report for ${c.name} yet, so there is no PDF to send.`;
+          if (asOwner || ctx?.quiet) return reply(`${what}${asOwner ? " Build it in RankLens → Reports." : ""}`, {}, `Still no ${monthName(month)} report for ${c.name}: ${asOwner ? "build it in RankLens → Reports, then ask me again." : `${owner}'s request is open.`}`);
           const id = logIt(`Build the ${monthName(month)} report for ${c.name}: the team asked for its PDF and none is built yet.`);
-          return reply(`There is no ${monthName(month)} report for ${c.name} yet, so there is no PDF to send. I've logged a request for ${owner} to build it (#${id}).`, { requestId: id });
+          return reply(`${what} I've logged a request for ${owner} to build it (#${id}).`, { requestId: id }, `Still no ${monthName(month)} report for ${c.name}. ${owner}'s request is open (#${id}); ask me again once it's built.`);
         };
-        // A draft is held back from the team in ONE short line (2026-11-13: the whole readiness list was pasted into Slack). The owner, who
-        // approves, gets the DRAFT PDF itself (below).
+        // A draft is held back from the team in ONE short line (2026-11-13: the whole readiness list was pasted into Slack), with one request, never a
+        // duplicate. The owner gets the DRAFT PDF itself (below), and no request.
         const draftHeld = (row) => {
           const readiness = row?.report?.readiness ?? row?.readiness;
           // The same count the Reports screen shows ("3 things to review"): one wording for the screen and the bot.
           const n = readinessCount(readiness);
+          if (ctx?.quiet) return reply(`The ${monthName(month)} report for ${c.name} isn't approved yet, so I can't send it.`, { status: "draft" });
           const id = logIt(`Approve the ${monthName(month)} report for ${c.name}: the team asked for its PDF but it is still a draft.`);
-          return reply(`The ${monthName(month)} report for ${c.name} isn't approved yet${n ? ` (${n}, for ${owner})` : ""}, so I can't send it. I've asked ${owner} to approve it (#${id}).`, { requestId: id, status: "draft", approvedVersions: row?.approvedVersions ?? [] });
+          return reply(`The ${monthName(month)} report for ${c.name} isn't approved yet${n ? ` (${n}, for ${owner})` : ""}, so I can't send it. I've asked ${owner} to approve it (#${id}).`, { requestId: id, status: "draft", approvedVersions: row?.approvedVersions ?? [] }, `Still a draft: nothing has changed since I last checked. ${owner} has the request open (#${id}); once it's approved, ask me again and I'll send the PDF.`);
         };
-        // Only in Kalraj's direct messages with the bot: a draft PDF never lands in a channel the team (and so a client) could see.
-        const ownerGetsDraft = !!ctx?.isOwner && !!ctx?.isDm;
-        if (!reportPdf || !ctx?.uploadFile) return { text: JSON.stringify({ error: "Sending a PDF is not available here." }), isError: true, wrote: false };
-        // Cheap look first: no report, or a draft the setting holds back, needs no PDF at all.
+        // Cheap look first: no report, or a draft held back from the team, needs no PDF at all.
         const row = await readReport(c.id, month);
         if (!row) return noReport();
-        if (row.status !== "approved" && !ownerGetsDraft) return draftHeld(row);
+        if (row.status !== "approved" && !asOwner) return draftHeld(row);
 
         let made;
         try {
@@ -610,23 +710,23 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         } catch (e) {
           if (e?.status === 404) return noReport();
           ctx.noteError?.(e?.status === 429 ? "The PDF maker was busy when a report PDF was asked for." : `The report PDF could not be made: ${redact(e?.message || e)}`);
-          return reply(e?.status === 429 ? "The PDF maker is busy, try again in a minute." : "I couldn't make the PDF just now. Please try again in a minute; if it keeps happening, tag " + owner + ".");
+          return reply(e?.status === 429 ? "The PDF maker is busy, try again in a minute." : "I couldn't make the PDF just now. Please try again in a minute; if it keeps happening, tag " + owner + ".", {}, e?.status === 429 ? "The PDF maker is still busy with another job. Give it a couple of minutes, then ask again." : `Still couldn't make the PDF. ${owner} has been told; ask me again later.`);
         }
         const approved = made.stored?.status === "approved";
-        if (!approved && !ownerGetsDraft) return draftHeld(made.stored);
+        if (!approved && !asOwner) return draftHeld(made.stored);
 
         const base = reportFileName({ kind: "monthly", client: made.stored?.report?.client?.name || c.name, month });
         const filename = `${approved ? "" : "DRAFT-"}${base}.pdf`;
-        const comment = approved ? `${label} report (approved).` : `${label} report (DRAFT).\nThis is a DRAFT, not approved by ${owner} yet. Don't send it to the client.`;
+        const comment = approved ? `${label} report (approved).` : "DRAFT, not approved yet. Do not send to the client.";
         try {
           await ctx.uploadFile({ filename, bytes: made.bytes, title: filename, comment });
         } catch (e) {
           if (e?.slackError === "missing_scope") {
             ctx.noteError?.("Slack refused the PDF upload: the app is missing the files:write permission.");
-            return reply(`I need the files:write permission. ${owner}: add it in the Slack app settings and reinstall.`);
+            return reply(`I need the files:write permission. ${owner}: add it in the Slack app settings and reinstall.`, {}, `Still missing the files:write permission. ${owner}: add it in the Slack app settings, reinstall, then ask me again.`);
           }
           ctx.noteError?.(`The report PDF could not be uploaded to Slack: ${redact(e?.message || e)}`);
-          return reply(`I made the PDF but couldn't attach it in Slack. Please try again in a minute; if it keeps happening, tag ${owner}.`);
+          return reply(`I made the PDF but couldn't attach it in Slack. Please try again in a minute; if it keeps happening, tag ${owner}.`, {}, `Still couldn't attach the PDF in Slack. ${owner} has been told; ask me again later.`);
         }
         return {
           text: JSON.stringify({ sent: true, filename, status: approved ? "approved" : "draft", approvedVersions: made.stored?.approvedVersions ?? [], note: "The PDF is attached in this thread with its comment. Reply with ONE short line (for example: it's attached above). Do not repeat the comment and do not give any link." }),
@@ -638,7 +738,9 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         if (!listReports) return { text: JSON.stringify({ error: "Reports are starting up. Try again in a minute." }), isError: true, wrote: false };
         const mc = monthContext(now());
         const month = /^\d{4}-\d{2}$/.test(String(args.month ?? "")) ? String(args.month) : mc.lastMonth;
-        const rows = await listReports(month);
+        const byId = new Map((await clients()).map((c) => [c.id, c]));
+        // Client status is the source of truth: a client the status leaves out is counted as left out, whatever the report list says.
+        const rows = (await listReports(month)).map((r) => (byId.has(r.client) && !reportableRow(byId.get(r.client)) && r.eligibility?.included !== false ? { ...r, eligibility: { included: false, reason: statusOfRow(byId.get(r.client)).label } } : r));
         const day = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : null);
         const inc = rows.filter((r) => r.eligibility?.included !== false);
         const pick = (s) => inc.filter((r) => r.status === s);
@@ -650,7 +752,7 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
             draftNotApproved: pick("draft").map((r) => ({ client: r.name, builtOn: day(r.builtAt) })),
             notBuilt: pick("none").map((r) => r.name),
             leftOutByReportRules: rows.filter((r) => r.eligibility?.included === false).map((r) => r.name),
-            howToAnswer: "Give the counts first, then the names (approved, then drafts waiting for Kalraj). Approving is Kalraj's: in RankLens, or the Approve button he gets in Slack.",
+            howToAnswer: "Give the counts first, then the names (approved, then drafts waiting for Kalraj), and say how many clients were left out (counts.leftOut) without listing each. Approving is Kalraj's: in RankLens, or the Approve button he gets in Slack.",
           })),
           isError: false,
           wrote: false,

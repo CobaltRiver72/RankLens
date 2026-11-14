@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {monthContext} from './slackTools.mjs';
 import {fitsDoes, safeText} from './slackWorkflow.mjs';
+import {inScopeRow} from './clientStatus.mjs';
 export const SLACK_SWITCHES = ['teamDigest','ownerDigest','carlosDigest','alertWins','alertDrops','alertGbp','alertTracking','alertSpend'];
 export const defaultZone = name => /^(ali|naveed)\b/i.test(name) ? 'Asia/Karachi' : 'America/Los_Angeles';
 export function localClock(ms,zone) {
@@ -83,7 +84,8 @@ export function createSlackScheduler({store,listClients,workflow,spend,now=Date.
     }
     if(digestDue)sections.push('work');
     if(due.some(m=>/^kalraj\b/i.test(m.name)))sections.push('report');
-    const clients=sections.length?await listClients():[], snapshots=[];
+    // Client status is the source of truth: off-boarded, website-only, paused and sample clients are never read for alerts or digests.
+    const clients=sections.length?(await listClients()).filter(inScopeRow):[], snapshots=[];
     const alerts=[];
     const began=performance.now();
     // One ranking message a day (9 AM Pacific or later), comparing each client with the day before, instead of a post per 15-minute move.

@@ -175,18 +175,22 @@ const flow = () => slackCalls.map((c) => c.method).filter((m) => m.startsWith("f
   ok('unapproved report for the team: one short line, neither rendered nor uploaded; the approve request is logged once');
 }
 {
-  // The owner, who approves, gets the DRAFT PDF itself.
-  reset();
-  openaiScript = [callTool("report_pdf", { project: "nvs" }), say("Attached.")];
-  await ask("send me the nvs report", { user: "UKALRAJ01" });
-  assert.equal(slackCalls.filter((c) => c.method === "files.getUploadURLExternal").length, 0, "in a channel: the owner gets the short line, no draft PDF");
-  reset();
-  openaiScript = [callTool("report_pdf", { project: "nvs" }), say("Attached.")];
-  await ask("send me the nvs report", { user: "UKALRAJ01", dm: true });
-  const done = slackCalls.find((c) => c.method === "files.getUploadURLExternal");
-  assert.ok(done, "the draft PDF is uploaded for the owner");
-  assert.match(String(done.params.filename), /^DRAFT-/);
-  ok('owner asks for an unapproved report: in a channel the short line; in a DM with the bot, the DRAFT- PDF');
+  // The owner, who approves, gets the DRAFT PDF itself: in a channel and in a DM alike, with no request logged (2026-11-13: it used to be DM only,
+  // and a channel ask logged "I've asked Kalraj to approve it" from Kalraj to Kalraj).
+  const requestsBefore = store.listRequests({ limit: 500 }).total;
+  for (const dm of [false, true]) {
+    reset();
+    openaiScript = [callTool("report_pdf", { project: "nvs" }), say("Attached.")];
+    await ask("send me the nvs report", { user: "UKALRAJ01", dm });
+    const get = slackCalls.find((c) => c.method === "files.getUploadURLExternal");
+    assert.ok(get, `the draft PDF is uploaded for the owner (${dm ? "DM" : "channel"})`);
+    assert.match(String(get.params.filename), /^DRAFT-/);
+    const done = slackCalls.find((c) => c.method === "files.completeUploadExternal");
+    assert.equal(done.params.initial_comment, "DRAFT, not approved yet. Do not send to the client.");
+    assert.ok(!/asked Kalraj to approve/.test(posts().join(" ")), "the owner is never told a request was made to himself");
+  }
+  assert.equal(store.listRequests({ limit: 500 }).total, requestsBefore, "no request is logged when the owner asks");
+  ok('owner asks for an unapproved report: the DRAFT- PDF with "DRAFT, not approved yet. Do not send to the client." in a channel and in a DM; no request logged');
 }
 {
   reset();
@@ -304,7 +308,7 @@ const flow = () => slackCalls.map((c) => c.method).filter((m) => m.startsWith("f
 // ---- the tool table --------------------------------------------------------------------------------------------------------------
 {
   const t = BOT_TOOLS.find((x) => x.name === "report_pdf");
-  assert.ok(t && t.mcp === null && t.pick.join() === "project,month", "report_pdf takes only a client and a month");
+  assert.ok(t && t.mcp === null && t.pick.join() === "project,month,count", "report_pdf takes a client and a month, or a count for \"any N reports\"");
   assert.ok(!BOT_TOOLS.some((x) => /build|approve|send_report/i.test(x.name)), "there is no tool that builds, approves or sends a report");
   const bare = createSlackTools({ handlers, store, listClients: async () => clients, readReport });
   const r = await bare.run("report_pdf", { project: "suds" }, { fromName: "x", fromSlackId: "U1", text: "x" });
