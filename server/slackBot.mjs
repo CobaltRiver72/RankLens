@@ -172,25 +172,11 @@ const POLITE_ERROR = "Something went wrong on my side and I couldn't finish that
 /** Is this message asking for a report as a file ("send the SoFlo Suds report PDF", "pull the 407 report")? Not "build/approve/what does it say". */
 export function wantsReportPdf(text) {
   const t = String(text ?? "").toLowerCase();
-  if (wantsAnyReports(t)) return false;
   if (!/\b(report|pdf)s?\b/.test(t)) return false;
   if (/\b(build|rebuild|approve|make|create|fix|edit|change|redo|update)\b/.test(t)) return false;
   // "give me a short message to send the client with the report": they want words written, not the file.
   if (/\b(message|text|email|e-mail|write|draft|caption|note|blurb|wording|reply|whatsapp|sms)\b/.test(t)) return false;
   return /\bpdf\b/.test(t) || /\b(send|pull|get|give|share|attach|download|drop|post|need|want|grab)\b/.test(t);
-}
-
-/**
- * "Pull any 5 clients' reports", "send some reports", "give me 3 clients reports": reports wanted WITHOUT naming a client. The bot must first read
- * reports_status and send the APPROVED ones (up to the number asked), never guess clients and land on drafts.
- */
-export function wantsAnyReports(text) {
-  const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'");
-  if (!/\b(send|pull|get|give|share|attach|download|drop|post|need|want|grab|show)\b/.test(t) || /\b(build|rebuild|approve|make|create|fix|edit|change|redo|update)\b/.test(t)) return false;
-  if (/\b(?:for|from)\s+(?!the\b|our\b|my\b|all\b|every\b|clients?\b|any\b|some\b)\S/.test(t)) return false; // "reports for NVS": a client is named
-  const NUM = "(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|few|couple)";
-  const TAIL = "(?:of\\s+)?(?:(?:the|our|my)\\s+)?(?:clients?'?s?'?\\s+)?(?:monthly\\s+)?(?:seo\\s+)?(?:pdf\\s+)?reports?\\b";
-  return new RegExp(`\\b(?:any|some)\\s+(?:${NUM}\\s+)?${TAIL}`).test(t) || new RegExp(`\\b${NUM}\\s+(?:of\\s+)?(?:the\\s+|our\\s+|my\\s+)?clients?'?s?'?\\s+(?:monthly\\s+)?(?:seo\\s+)?(?:pdf\\s+)?reports?\\b`).test(t);
 }
 
 /** The team as the AI sees it: name, role and what each person does (never a Slack id). */
@@ -242,7 +228,6 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
     `MONTHS: when someone says "this month", they mean ${mc.thisMonthName} so far. A stored monthly report covers a FULL month, so the newest one is ${mc.lastMonthName}'s: say so ("${mc.lastMonthName} is the last full month: ...") and ALSO give ${mc.thisMonthName} to date (latest positions on computer and phone, and any change since ${mc.lastMonthName}, from tracked_keywords, rank_positions and rank_changes). Never present ${mc.lastMonthName} as this month. When they name a month, answer for that month only. Always say which month a figure belongs to.`,
     `CLIENTS: people name clients loosely ("407", "nvs", a domain). Pass the name exactly as they said it to the tool: it finds the client. If one client fits, just use it: do NOT ask "do you mean ...?". Ask only when a tool says several clients fit, and then list them.`,
     `REPORTS AS A FILE: when someone asks for a client's report, the PDF or the file, call report_pdf (client, and the month only if they named one; no month means the last full month). It attaches the PDF in this thread. An unapproved report is held back. Explain the readiness blockers and the need for owner approval. If it says exactReply, post that. Only refresh_report may rebuild a draft from stored data. You never approve a report or send it to a client.`,
-    `ANY / SOME N CLIENTS' REPORTS: when someone asks for "any 5 clients' reports", "some reports" or a number of reports WITHOUT naming clients, call reports_status first, then call report_pdf (client = the name, same month) for the APPROVED reports only, up to the number asked, and never pick a draft. Then say in ONE line how many approved reports you sent and that the rest are still drafts (name them only if asked). If fewer are approved than asked, send what there is. AFTER report_pdf: the file may show in Slack a moment after your line, so never say it is "attached above" or "already here": say "Here's the <client> <month> report (approved) 📄" or "Sending it now".`,
     `REACTION: end your FINAL answer (never a tool step) with ONE hidden tag [[react:name]] that picks a Slack emoji fitting the message and your answer; it is removed before posting. Examples: report PDF [[react:page_facing_up]], ranking win [[react:fire]] or [[react:tada]], drop [[react:chart_with_downwards_trend]], spend [[react:money_with_wings]], thanks [[react:raised_hands]], love [[react:heart]], joke [[react:joy]]. Allowed names only: ${[...REACTION_ALLOW].join(", ")}. If none fits, leave the tag out.`,
     `WORK AND TASKS: for "what's on <client>'s plate", "what's overdue", "check the work plan", "what did we finish this month" or "what should <person> do", call work_items. Give it the client when one is named; leave the client out to read every client. Tell the person how many there are and which are the most overdue first (client, task, how many days late). It shows a limited number and says how many more there are: say that, and offer to narrow it. Never make up a task or a due date; if work_items returns nothing, say there is no work like that. For "done this month" use show: done and finished_in: ${mc.thisMonth}. Most work has no assignee in RankLens: only say someone is assigned to a task when the tool shows an assignee.`,
     `Earlier answers in this thread may be out of date or wrong: for any question about data, call the tools again; never repeat an earlier answer without checking.`,
@@ -439,7 +424,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       // A task question ("what should Naveed work on") must read the tasks fresh: without this the AI repeated its own earlier answer in the
       // thread ("Naveed has no tasks") instead of calling work_items.
       const has = (n) => tools.definitions.some((d) => d.function?.name === n);
-      const force = step !== 0 ? null : /^done\s*:/i.test(ctx.text) && has("close_work") ? "close_work" : /\brefresh\b.*\breport\b/i.test(ctx.text) && has("refresh_report") ? "refresh_report" : /\bwaiting for me\b/i.test(ctx.text) && has("waiting_for_me") ? "waiting_for_me" : wantsAnyReports(ctx.text) && has("reports_status") ? "reports_status" : wantsReportPdf(ctx.text) && has("report_pdf") ? "report_pdf" : wantsAiSpend(ctx.text) && has("bot_ai_spend") ? "bot_ai_spend" : wantsReportsStatus(ctx.text) && has("reports_status") ? "reports_status" : wantsWorkItems(ctx.text) && has("work_items") ? "work_items" : null;
+      const force = step !== 0 ? null : /^done\s*:/i.test(ctx.text) && has("close_work") ? "close_work" : /\brefresh\b.*\breport\b/i.test(ctx.text) && has("refresh_report") ? "refresh_report" : /\bwaiting for me\b/i.test(ctx.text) && has("waiting_for_me") ? "waiting_for_me" : wantsReportPdf(ctx.text) && has("report_pdf") ? "report_pdf" : wantsAiSpend(ctx.text) && has("bot_ai_spend") ? "bot_ai_spend" : wantsReportsStatus(ctx.text) && has("reports_status") ? "reports_status" : wantsWorkItems(ctx.text) && has("work_items") ? "work_items" : null;
       const r = await chat(messages, force ? { type: "function", function: { name: force } } : "auto", { modelId: answerModel });
       if (r.capped) return { text: POLITE_CAP, logged };
       if (!r.ok) {

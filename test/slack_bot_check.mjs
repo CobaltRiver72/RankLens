@@ -13,7 +13,7 @@ import { Readable } from "node:stream";
 process.env.MAX_OPENAI_USD_PER_DAY = "0.1"; // read when the guard is created
 const { createSpendGuard } = await import("../server/companionMount.mjs");
 const { openSlackStore } = await import("../server/slackStore.mjs");
-const { createSlackBot, verifySlackSignature, costOf, MODEL_PRICES, extractReaction, holdLine, REACTION_ALLOW, wantsAnyReports, wantsReportPdf } = await import("../server/slackBot.mjs");
+const { createSlackBot, verifySlackSignature, costOf, MODEL_PRICES, extractReaction, holdLine, REACTION_ALLOW } = await import("../server/slackBot.mjs");
 const { createSlackTools, BOT_TOOLS, ALLOWED_MCP_READS, captureMcpReads } = await import("../server/slackTools.mjs");
 const { SWEET_EMOJI } = await import("../server/slackLove.mjs");
 const { createSlackApi } = await import("../server/slackApi.mjs");
@@ -276,27 +276,6 @@ const reset = () => ((slackCalls.length = 0), (openaiCalls.length = 0), (openaiS
   assert.ok(!calls.some((c) => c.method === "chat.postMessage" && /Something went wrong/.test(c.params.text)));
   assert.ok(calls.some((c) => c.method === "reactions.add" && c.params.name === "white_check_mark"));
   ok("a failed extra reaction (Slack refuses it) never breaks the reply or the ✅");
-}
-{
-  assert.equal(wantsAnyReports("Pull any 5 clients' reports"), true);
-  assert.equal(wantsAnyReports("send me some reports"), true);
-  assert.equal(wantsAnyReports("give me any 3 of the clients reports please"), true);
-  assert.equal(wantsAnyReports("pull 5 clients' reports"), true);
-  assert.equal(wantsAnyReports("send me the 407 report"), false);
-  assert.equal(wantsAnyReports("send any report for SoFlo Suds"), false);
-  assert.equal(wantsAnyReports("pull the SoFlo Suds report pdf"), false);
-  assert.equal(wantsReportPdf("Pull any 5 clients' reports"), false, "not a single-client PDF ask: reports_status goes first");
-  assert.equal(wantsReportPdf("pull the SoFlo Suds report pdf"), true);
-  reset();
-  openaiScript = [say("ok")];
-  await slackPost(mention("Pull any 5 clients' reports"));
-  assert.deepEqual(openaiCalls[0].tool_choice, { type: "function", function: { name: "reports_status" } } , "the first step reads which reports are approved");
-  assert.match(openaiCalls[0].messages[0].content, /APPROVED reports only, up to the number asked/);
-  assert.match(openaiCalls[0].messages[0].content, /never say it is "attached above"/);
-  const defs = Object.fromEntries(openaiCalls[0].tools.map((t) => [t.function.name, t.function.description]));
-  assert.match(defs.report_pdf, /reports_status first/);
-  assert.match(defs.reports_status, /approved ones \(up to N\)/);
-  ok("'any N clients' reports': reports_status is forced first; prompt and tool descriptions say send the approved ones, up to N, never drafts");
 }
 
 // ---- Slack's retries, event ids, bots --------------------------------------------------------------------------------------------
