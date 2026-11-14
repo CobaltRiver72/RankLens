@@ -421,7 +421,8 @@ export function dropDeadReferences(html:string,shown:ReadonlySet<string>):string
   return html.replace(/<p(\b[^>]*)>([^<]*)<\/p>/g,(m:string,attrs:string,text:string,at:number)=>{
     if(/OWNERHEADLINE\d+TOKEN/.test(text))return m;
     if(!/\bbaseline near the top\b|\b(?:map|press|AI|listing) section (?:below|above)\b/i.test(text))return m;
-    const above=/\bbaseline near the top\b/i.test(text)?html.slice(0,at).replace(/<[^>]+>/g," "):"";
+    // Only a baseline SECTION HEADING above counts ("Your October baseline…" as an <h2>); the words alone elsewhere above (a contents list, a data label) do not.
+    const above=/\bbaseline near the top\b/i.test(text)?(html.slice(0,at).match(/<h2\b[^>]*>\s*Your \w+ baseline\b[^<]*<\/h2>/gi)??[]).join(" "):"";
     const parts=text.split(/(?<=[.!?])\s+/);
     const keep=parts.filter(x=>!GONE.some(([re,id])=>re.test(x)&&!shown.has(id))&&!(/\bbaseline near the top\b/i.test(x)&&!/\bYour \w+ baseline\b/.test(above)));
     if(keep.length===parts.length)return m;
