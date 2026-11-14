@@ -7,6 +7,7 @@
 // left blank, every number says when it was taken. The agency's name is never added here.
 // ---------------------------------------------------------------------------
 
+import { comparableScans } from "./gridPicture.ts";
 import { esc as brandEsc } from "./brand/parts.ts";
 import { TO_CONFIRM } from "./brand/plain.ts";
 import { suppressNewReviews } from "./reviewQuality.ts";
@@ -352,6 +353,17 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
 /** Lines for the report's opening list: what the local sections found, in plain words. */
 export function localHeadline(l: LocalSections): string[] {
   const out: string[] = [];
+  // FIX 17 stage 3: the percent is over the grids the report DRAWS for the month (the Map grids card's), never over the five best-share rows (808 Shine: 82% in the headline, 55% on the card).
+  const month = l.grid?.month;
+  const drawn = (l.grid?.pictures ?? []).filter((p) => p.now.shareTop3 != null && (!month || p.now.day.slice(0, 7) === month));
+  if (drawn.length) {
+    const avg = Math.round(drawn.reduce((n, p) => n + (p.now.shareTop3 as number), 0) / drawn.length);
+    out.push(`On the map, the shop is in the top 3 at ${avg}% of the spots scanned around it (${drawn.length} keyword${drawn.length === 1 ? "" : "s"}).`);
+    const g = drawn.filter((p) => comparableScans(p.before, p.now) && p.before!.shareTop3 != null);
+    const up = g.filter((p) => (p.now.shareTop3 as number) > (p.before!.shareTop3 as number)).length;
+    if (up) out.push(`On the map, the shop is more visible around the area for ${up} of ${g.length} keywords scanned.`);
+    return out;
+  }
   const scanned = l.grid?.rows.filter((r) => r.shareTop3 != null) ?? [];
   if (scanned.length) {
     const avg = Math.round(scanned.reduce((n, r) => n + (r.shareTop3 as number), 0) / scanned.length);

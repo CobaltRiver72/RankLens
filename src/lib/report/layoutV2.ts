@@ -6,8 +6,9 @@ import { plainAttributeWords } from './gbpPart.ts';
 import { workMonthHtml, workDateLabel, dedupeWorkList } from './workDate.ts';
 import {lateTrackingLine,renderFirstLook} from './firstLook.ts';
 import {marketRank,basedOn,homeFirst} from './serviceRanks.ts';
+import {mapReadRows,mapTop3Reading} from './mapDefinition.ts';
 import {fitToTotals} from './leadPages.ts';
-import {positionText,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,methodFreeText} from './numericResults.ts';
+import {positionText,uniqueRankRows,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,methodFreeText} from './numericResults.ts';
 import { authoredResultBlock } from './authoredResults.ts';
 import { cloudDone, cloudPriority } from './cloudWords.ts';
 import { competingShop, marketWin, priorityHope, clientResultText } from './resultWords.ts';
@@ -38,7 +39,7 @@ import { LAYOUT_V2_FONTS } from "./layoutV2Fonts.ts";
 import { pointChange } from "./change.ts";
 import { mergePageRows, pageLabels } from "./pageUrl.ts";
 import { outletDisplayName } from "../pr/outletNames.ts";
-import { comparableScans, type PicScan } from "./gridPicture.ts";
+import { comparableScans, top3Spots, type PicScan } from "./gridPicture.ts";
 import { renderKpiHtml, METRICS } from "./kpi.ts";
 import { TRACKING_KINDS, internalSetupLine } from "./workGroups.ts";
 import { cleanTable, cleanTiles, pruneBody, takePending, dropPending, notePending, dropEmptyColumns, type LeftOut } from "./neverEmpty.ts";
@@ -133,9 +134,12 @@ const pointsWords=(now:number,before:number|null)=>before==null?"":now===before?
 type PlatformCard={key:string;name:string;tag?:string;icon:string;line:string;value:number|null;change:string};
 const ICONS:Record<string,string>={google:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',map:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-6.6 7-12a7 7 0 0 0-14 0c0 5.4 7 12 7 12Z" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="10" r="2.6" fill="currentColor"/></svg>',area:'<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><rect x="3" y="3" width="5" height="5" rx="1"/><rect x="9.5" y="3" width="5" height="5" rx="1"/><rect x="16" y="3" width="5" height="5" rx="1"/><rect x="3" y="9.5" width="5" height="5" rx="1"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><rect x="16" y="9.5" width="5" height="5" rx="1"/><rect x="3" y="16" width="5" height="5" rx="1"/><rect x="9.5" y="16" width="5" height="5" rx="1"/><rect x="16" y="16" width="5" height="5" rx="1"/></g></svg>',ai:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><circle cx="9" cy="10.5" r="1.3" fill="currentColor"/><circle cx="12.5" cy="10.5" r="1.3" fill="currentColor"/><circle cx="16" cy="10.5" r="1.3" fill="currentColor"/></svg>'};
 /** The four cards' numbers, from the same stored readings as the headline, rankings, map and AI sections. Exported so a check can read them. */
-export const platformCardValues=(input:ClientReport,aiOn=true):PlatformCard[]=>cardValues(phoneReport(applySelection(packageReport(input))),aiOn);
+/** The report as the page reads it: the package, the selection and the phone view applied (the headline is re-synced to that view's numbers). */
+export const presentedReport=(input:ClientReport):ClientReport=>phoneReport(applySelection(packageReport(input)));
+export const platformCardValues=(input:ClientReport,aiOn=true):PlatformCard[]=>cardValues(presentedReport(input),aiOn);
 function cardValues(r:ClientReport,aiOn:boolean):PlatformCard[]{
   const rk=r.rankings,cohort=rk?.cohortKeywords??rk?.keywords??[],sum=rk?.summary;
+  // FIX 17 stage 3: a card's change is printed only when the searches it is measured on are the searches its number is over (Precision: "24%, up 50 points", the change measured on two searches, the number on 100), so the change can never put last month's value outside 0 to 100.
   // Google search: the headline's count (page 1 of the searches with a Google reading).
   const gChecked=sum?(sum.googleChecked??sum.tracked):0;
   const gNow=sum&&gChecked>0?pct(sum.googlePage1Now,gChecked):null;
@@ -143,8 +147,8 @@ function cardValues(r:ClientReport,aiOn:boolean):PlatformCard[]{
   const gBefore=gNow!=null&&gPair.length&&r.startedOn&&r.startedOn.slice(0,7)<r.month?pct(gPair.filter(k=>k.google.start!<=10).length,gPair.length):null;
   const gNowPair=gPair.length?pct(gPair.filter(k=>k.google.end!<=10).length,gPair.length):null;
   // Google map: tracked searches in the map top 3 of those with a map reading.
-  const mapRead=cohort.filter(k=>k.map.end!=null||k.mapRead===true||k.measurements?.map?.state==="checked-not-found");
-  const mNow=mapRead.length?pct(sum?.mapTop3Now??mapRead.filter(k=>k.map.end!=null&&k.map.end<=3).length,mapRead.length):null;
+  const mapRead=mapReadRows(rk);
+  const mNow=mapRead.length?pct(mapTop3Reading(rk)!.now,mapRead.length):null;
   const mPair=cohort.filter(k=>k.map.start!=null&&k.map.end!=null);
   const mBefore=mPair.length&&r.startedOn&&r.startedOn.slice(0,7)<r.month?pct(mPair.filter(k=>k.map.start!<=3).length,mPair.length):null;
   const mNowPair=mPair.length?pct(mPair.filter(k=>k.map.end!<=3).length,mPair.length):null;
@@ -159,9 +163,9 @@ function cardValues(r:ClientReport,aiOn:boolean):PlatformCard[]{
   const aNow=at&&at.of>0?pct(at.hits,at.of):null;
   const aBefore=at?.before!=null&&at.before>0&&r.ai?.platforms.every(p=>p.namedBefore)?(()=>{const of=r.ai!.platforms.reduce((n,p)=>n+(p.namedBefore?.of??0),0);return of>0?pct(at.before!,of):null;})():null;
   const cards:PlatformCard[]=[
-    {key:"google",name:"Google search",icon:ICONS.google,line:"of your searches on page 1",value:gNow,change:gNow!=null&&gBefore!=null&&gNowPair!=null?pointsWords(gNowPair,gBefore):""},
-    {key:"map",name:"SE&#82;P top 3 map",tag:"Google map box",icon:ICONS.map,line:"of searches in the top 3",value:mNow,change:mNow!=null&&mBefore!=null&&mNowPair!=null?pointsWords(mNowPair,mBefore):""},
-    {key:"area",name:"Map grids",tag:"Google Maps",icon:ICONS.area,line:"of map spots in the top 3",value:areaNow,change:areaNow!=null&&areaBefore!=null&&areaNowPair!=null?pointsWords(areaNowPair,areaBefore):""},
+    {key:"google",name:"Google search",icon:ICONS.google,line:"of your searches on page 1",value:gNow,change:gNow!=null&&gBefore!=null&&gNowPair!=null&&gPair.length===gChecked?pointsWords(gNow,gBefore):""},
+    {key:"map",name:"SE&#82;P top 3 map",tag:"Google map box",icon:ICONS.map,line:"of searches in the top 3",value:mNow,change:mNow!=null&&mBefore!=null&&mNowPair!=null&&mPair.length===mapRead.length?pointsWords(mNow,mBefore):""},
+    {key:"area",name:"Map grids",tag:"Google Maps",icon:ICONS.area,line:"of map spots in the top 3",value:areaNow,change:areaNow!=null&&areaBefore!=null&&areaNowPair!=null&&prs.length===pics.length?pointsWords(areaNow,areaBefore):""},
   ];
   if(aiOn)cards.push({key:"ai",name:"AI answers",icon:ICONS.ai,line:"of answers name you",value:aNow,change:aNow!=null&&aBefore!=null?pointsWords(aNow,aBefore):""});
   return cards;
@@ -194,7 +198,7 @@ const SECTION_NAMES: Record<string, string> = { overview: "At a glance", platfor
 
 function buildSections(input: ClientReport): { sections: IdSection[]; left: LeftOut[]; r: ClientReport } {
   dropPending();
-  const r = phoneReport(applySelection(packageReport(input))), cards = resolvedCards(r), sections: IdSection[] = [], left: LeftOut[] = [];
+  const r = presentedReport(input), cards = resolvedCards(r), sections: IdSection[] = [], left: LeftOut[] = [];
   const stablePriorities=!r.custom?.priorities&&!!(r.next.groups&&priorityGroupCards(r.next.groups,r.next.month));
   const hidden = new Set(["aiKeywords",...(r.hidden??[]),...(r.custom?.hidden??[])]);
   // The printed number is the section's final position among the shown sections, never a fixed value: it is filled in at the end of this function
@@ -277,16 +281,25 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
   const curatedRankTable=r.custom?.blocks?.some(b=>/^.+?: Google (?:\d+|not found); Maps /im.test(b.text));
   const rankRows=displayedRankRows(r),rankMonth=r.monthLabel.replace(/\s+\d{4}$/,'');
   const noRanks=ranks?.keywords.length?'No searches are selected for this report.':`Your rank tracking has no results for ${rankMonth} yet.`;
-  if(!curatedRankTable)add("rankings","Google results","Where you show up on Google",rankRows.length?(s?'<p class="small">Each rank here is one search checked on one day. It is not the average place in What Google sent you, which is Google Search Console\'s average over everyone who searched.</p>':'')+table(["Search","Google","Google map","Note"],rankRows.map(k=>row([E(searchSubject(k.keyword,k.location)),E(positionText(k.google.end,k.measurements?.google,k.computerRead!==false)),E(positionText(k.map.end,k.measurements?.map,k.mapRead!==false)),E(rankNote(k))])).join('')):empty(noRanks));
+  if(!curatedRankTable)add("rankings","Google results","Where you show up on Google",rankRows.length?(s?'<p class="small">Each rank here is one search checked on one day. It is not the average place in What Google sent you, which is Google Search Console\'s average over everyone who searched.</p>':'')+table(["Search","Google","Google map","Note"],rankRows.map(k=>row([E(searchSubject(k.keyword,k.location)),E(positionText(k.google.end,k.measurements?.google,k.computerRead!==false)),E(positionText(k.map.end,k.measurements?.map,k.mapRead!==false)),E(rankNote(k))])).join(''))+(()=>{const m=mapTop3Reading(r.rankings),all=uniqueRankRows(r.rankings?.keywords??[]).length;return m?`<p class="small">${m.now} of your ${m.of} searches ${m.now===1?"is":"are"} in the top 3 on the Google map${rankRows.length<all?`; this table lists ${rankRows.length} of your ${all} searches`:""}.</p>`:"";})():empty(noRanks));
   const pics=r.local?.grid?.pictures??[];
   if (pics.length) {
-    const byShare=pics.filter(p=>p.now.day.slice(0,7)===r.month && p.now.shareTop3!=null && (p.now.shareTop3??0)>0).sort((a,b)=>(b.now.shareTop3??0)-(a.now.shareTop3??0));
-    add("mapGrid","The map","Where you show on the Google map",`<p class="sub">Each square is one map check. Before and after use matching grids.</p><div class="grids">${pics.map(p=>{
+    // FIX 17 stage 3: strongest and weakest are the highest and lowest share among this month's grids, a 0% grid included, and only when the grids differ (all equal: neither).
+    const inMonth=pics.filter(p=>p.now.day.slice(0,7)===r.month && p.now.shareTop3!=null),shares=inMonth.map(p=>p.now.shareTop3 as number),hi=Math.max(...shares),lo=Math.min(...shares);
+    const anyAfter=pics.some(p=>p.now.day.slice(0,7)<=r.month&&comparableGrids(p.before,p.now));
+    const mapRows=new Map((r.rankings?.keywords??[]).map(k=>[k.keyword.toLowerCase().trim().replace(/\s+/g,' '),k]));
+    add("mapGrid","The map","Where you show on the Google map",`<p class="sub">Each square is one map check.${anyAfter?" Before and after use matching grids.":""}</p><div class="grids">${pics.map(p=>{
       const preview=p.now.day.slice(0,7)>r.month;
       const before=!preview && comparableGrids(p.before,p.now)?p.before:null;
-      const tags=[...(main(r,p.keyword)?['<span class="gtag main">Main search</span>']:[]),...(byShare[0]===p?['<span class="gtag best">Strongest</span>']:[]),...(byShare[byShare.length-1]===p && byShare.length>1?['<span class="gtag weak">Weakest</span>']:[])].join(" ");
-      const one=(s:PicScan,label:string)=>`<div><div class="dt"><b>${label}</b> · ${day(s.day)}<br>Top 3: ${s.shareTop3==null?"not available yet":`${s.shareTop3}%`}</div>${grid(s,p.keyword)}</div>`;
-      return `<div class="gcard">${tags}<h3>${E(p.keyword)}</h3><div class="${before?"grid-pair":"grid-single"}">${before?one(before,"Before"):""}${one(p.now,preview?"Later preview, starting point; outside this month":before?"After":"Starting point")}</div></div>`;
+      const counted=inMonth.includes(p),strong=counted&&hi>lo&&p.now.shareTop3===hi,weak=counted&&hi>lo&&p.now.shareTop3===lo;
+      const tags=[...(main(r,p.keyword)?['<span class="gtag main">Main search</span>']:[]),...(strong?['<span class="gtag best">Strongest</span>']:[]),...(weak?['<span class="gtag weak">Weakest</span>']:[])].join(" ");
+      const one=(s:PicScan,label:string)=>`<div><div class="dt"><b>${label}</b> · ${day(s.day)}<br>Top 3: ${s.shareTop3==null?"not available yet":`${s.shareTop3}%${s.spots?` (${top3Spots(s)} of ${s.spots} spots)`:""}`}</div>${grid(s,p.keyword)}</div>`;
+      // One search can be the top shop on the map from the shop's own spot and still the weakest grid: say why, so the two are not read as a contradiction.
+      const row=mapRows.get(p.keyword.toLowerCase().trim().replace(/\s+/g,' ')),topShop=!!row&&row.mapRead!==false&&row.map.end===1&&p.now.shareTop3!=null&&(weak||p.now.shareTop3<50);
+      const why=topShop?`<p class="sub">In the Google results table this search is the top shop on the map. That is the map as seen from your shop's own spot. This grid checks spots all around it, and here you are in the top 3 at ${p.now.shareTop3}% of them.</p>`:"";
+      // a scan that read only some of its spots (Mr. Dentless "ceramic coating greeley": 24 of 49): say so, so the grey dots are not read as misses
+      const partial=p.now.spots&&p.now.spots<p.now.size*p.now.size?`<p class="sub">Only ${p.now.spots} of the ${p.now.size*p.now.size} spots were read in this scan. The grey dots are spots that were not read, and they are not counted.</p>`:"";
+      return `<div class="gcard">${tags}<h3>${E(p.keyword)}</h3><div class="${before?"grid-pair":"grid-single"}">${before?one(before,"Before"):""}${one(p.now,preview?"Later preview, starting point; outside this month":before?"After":"Starting point")}</div>${partial}${why}</div>`;
     }).join("")}${pics.length%2?'<div class="gcard how"><h3>How to read the map</h3><p>Your shop sits in the middle. Each square is a map check.</p><p>Green means nearby customers can see you near the top.</p><p>Main searches are marked above. Use these checks to guide the next work.</p></div>':""}</div>${legend}${source(`RankLens map grid and recorded imports. ${[...new Set(pics.flatMap(p=>[p.now.day,...(p.before&&comparableGrids(p.before,p.now)?[p.before.day]:[])]))].sort().map(day).join(", ")}.`)}`);
   } else add("mapGrid","The map","Where you show on the Google map",empty("No map results are saved for your shop this month."));
   if (a) add("analytics","Visits and leads","Visits and leads from Google",`<p class="sub">People who came from Google search, and what they did next.</p>${tiles(tile("Visits from Google",num(a.visits.now),change(a.visits.changePct),"visits")+tile("Stayed and looked around",`${num(a.stayed.now*100)}%`,a.stayed.prev==null?noEarlier:`${num(a.stayed.prev*100)}% before`,"stayed")+tile("Leads",num(a.leads?.now),a.leads?change(a.leads.changePct):"Lead tracking is not connected.","leads")+tile("Leads per visit",E(leadRateWords(a).value),E(leadRateWords(a).detail),"leadRate"))}${s?'<p class="small">Visits come from Google Analytics and clicks from Google Search Console. They are counted in different ways, so visits are not the same number as clicks.</p>':''}<h3 class="s">Pages that brought the leads</h3>${a.topPages.length?(()=>{const fit=fitToTotals(a.topPages,{leads:a.leads?.now,visits:a.visits.now}),names=pageLabels(fit.rows.map(x=>x.page),pg=>pageName(pg,{cap:true}));return table(["Page","Visits","Leads"],fit.rows.map((p,i)=>row([E(p.label??names[i]),p.visits==null||!fit.showVisits?"–":num(p.visits),num(p.leads)])).join(""))+(fit.note?`<p class="small">${E(fit.note)}</p>`:"");})():empty("No page visits were recorded this month.")}${source(`Google Analytics. ${period(a.period)}. Changes compare monthly totals. Previous period: ${period(a.previousPeriod??undefined)}. Source days: ${a.timeZone??"property time zone not recorded"}. Lead events: ${(a.leadEvents??[]).join(", ")||"none configured"}; these are events, not unique customers.${a.approx?" Some days are approximate.":""}`)}`);

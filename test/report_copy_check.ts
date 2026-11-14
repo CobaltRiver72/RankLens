@@ -8,7 +8,7 @@ import { reportCopy, numbersAllowed } from "../src/lib/report/content.ts";
 import { applyPatch, EMPTY_EDITS, normalisePrefs, resolveCustom } from "../src/lib/report/custom.ts";
 import { syncHeadlineNumbers, headlineNumberWarnings } from "../src/lib/report/headlineNumbers.ts";
 const report = buildReport(monthlyInput());
-report.local!.grid!.pictures = [{keyword:"ceramic coating naples",now:{day:"2026-10-28",size:2,spacingMiles:1,shareTop3:75,foundAt:100,cells:[[1,2],[3,4]]},before:null}];
+report.local!.grid!.pictures = [{keyword:"ceramic coating naples",now:{day:"2026-10-28",size:2,spacingMiles:1,shareTop3:75,foundAt:100,cells:[[1,2],[3,4]]},before:null},{keyword:"ppf naples",now:{day:"2026-10-28",size:2,spacingMiles:1,shareTop3:0,foundAt:null,cells:[[null,null],[null,null]]},before:null}]; // FIX 17: strongest and weakest need two grids that differ (a 0% grid counts)
 const fixture=JSON.parse(fs.readFileSync(new URL("./fixtures/market-overview.json",import.meta.url),"utf8"));
 report.marketShare=buildMarketShare(snapshotOf(fixture,{month:"2026-10",kind:"final"}),null)!;
 const original = renderReportHtml(report);

@@ -18,6 +18,7 @@
 import { aiInReportOf } from "../packages/model.ts";
 import { hasAiTrace } from "./aiOff.ts";
 import type { ClientReport } from "./monthly.ts";
+import { presentedReport } from "./layoutV2.ts";
 
 /** Bumped when the checks change: a stored result of an older version is worked out again (the build keeps no stale "no findings"). */
 export const CONSISTENCY_VERSION = 1;
@@ -57,6 +58,8 @@ export function printedLines(html: string): string[] {
     .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ")
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<svg\b[\s\S]*?<\/svg>/gi, "")
+    // a map grid is a picture: its label is the line, its squares are not text (a reader of the text saw "3 3 3 2 4 5 11" as stray numbers)
+    .replace(/<div class="g" role="img" aria-label="([^"]*)"[^>]*>(?:<div class="r\d">[^<]*<\/div>)*<\/div>/g, "\n$1\n")
     .replace(/<div class="win"[^>]*>[\s\S]*?<\/p><\/div>/g, (m) => `\n${m.replace(/<[^>]+>/g, " ")}\n`)
     .replace(BLOCK, "\n")
     .replace(/<[^>]+>/g, " ");
@@ -137,7 +140,7 @@ const tileLead = (L: string[], label: string, re: RegExp): RegExpExecArray | nul
   return k >= 0 && k + 1 < L.length ? re.exec(L[k + 1]) : null;
 };
 
-type Ctx = { L: string[]; T: string; head: string[]; r?: ClientReport; aiOn: boolean };
+type Ctx = { L: string[]; T: string; head: string[]; /** the headline as stored (an AI sentence the page takes out is still a finding) */ rawHead: string[]; r?: ClientReport; aiOn: boolean };
 
 /** Rows of a table section as service → [Google cell, map cell] (the line after the name is Google, the one after that the map; the reference checker's rule). */
 function serviceRows(S: string[]): Map<string, [string, string]> {
@@ -171,18 +174,83 @@ function impossibleChange({ L }: Ctx): ConsistencyFinding[] {
   return out;
 }
 
-/** Map top 3 counts: the headline, the honest part and the Google results table must say one number (one definition of "top 3 on the map"). */
-function mapTop3({ L, T }: Ctx): ConsistencyFinding[] {
-  // (the reference checker's "searches?" misses the singular "1 search reached"; this reads both)
-  const hl = /(\d+) search(?:es)? reached the top 3 on the Google map/.exec(T);
+/**
+ * ONE definition of "top 3 on the Google map" (mapDefinition.ts): N of M searches with a map reading. The headline, the line under the Google results table and the honest
+ * part's "Top 3 on the Google map: N, from S" say the same N, and the Where you show up card is N/M. (A headline in the old wording, "N searches reached the top 3 on the
+ * Google map", counts something else and is read against the honest part as before.)
+ */
+function mapTop3({ L, T, head }: Ctx): ConsistencyFinding[] {
+  const out: ConsistencyFinding[] = [];
+  const stand = /(\d+) of your (\d+) searches (?:is|are) in the top 3 on the Google map/;
+  const hs = head.map((l) => stand.exec(l)).find(Boolean), cap = L.map((l) => stand.exec(l)).find(Boolean);
+  const hl = /(\d+) search(?:es)? reached the top 3 on the Google map/.exec(T); // (the reference checker's "searches?" misses the singular "1 search reached"; this reads both)
   const ho = /Top 3 on the Google map: (\d+), from (\d+)/.exec(T);
   const rs: Reading[] = [];
+  if (hs) rs.push({ at: SEC.headline, value: Number(hs[1]) });
+  if (cap) rs.push({ at: "The line under the Google results table", value: Number(cap[1]) });
   if (hl) rs.push({ at: SEC.headline, value: Number(hl[1]) });
   if (ho) rs.push({ at: SEC.honest, value: Number(ho[1]) });
   const f = disagree("Searches in the top 3 on the Google map", rs);
-  if (!f) return [];
-  const table = sectionRange(L, /^\d+ · Google results/, [/^\d+ · /]).filter((l) => /^(Top 3 on the map|Top shop on the map)/.test(l)).length;
-  return [{ ...f, what: `${f.what} The Google results table shows ${table} search${table === 1 ? "" : "es"} in the top 3.` }];
+  if (f) {
+    const table = sectionRange(L, /^\d+ · Google results/, [/^\d+ · /]).filter((l) => /^(Top 3 on the map|Top shop on the map)/.test(l)).length;
+    out.push({ ...f, what: `${f.what} The Google results table shows ${table} search${table === 1 ? "" : "es"} in the top 3.` });
+  }
+  const card = cardPercent(L, "SERP top 3 map"), pair = hs ?? cap;
+  if (card != null && pair && Number(pair[2]) > 0 && Math.abs(pct(Number(pair[1]), Number(pair[2])) - card) > 1) {
+    out.push({ where: `${SEC.cards} and ${hs ? SEC.headline : "The line under the Google results table"}`, what: `Searches in the top 3 on the Google map: the Google map box card says ${card}%; ${pair[1]} of ${pair[2]} is ${pct(Number(pair[1]), Number(pair[2]))}%.` });
+  }
+  return out;
+}
+
+/**
+ * The map section: strongest and weakest are the highest and lowest grid (a 0% grid counts; all equal: neither), "Before and after use matching grids" is printed only when an
+ * "After" grid is, and a search that is the top shop in the Google results table but the weakest grid says why (one spot against the whole area).
+ */
+function mapSection({ L }: Ctx): ConsistencyFinding[] {
+  const S = sectionRange(L, /^\d+ · The map/, [/^\d+ · /, /^Part 2/]);
+  if (!S.length) return [];
+  const out: ConsistencyFinding[] = [];
+  const cards: { share: number; tags: string; keyword: string; at: number }[] = [];
+  let tags: string | null = null, keyword = "";
+  S.forEach((l, i) => {
+    if (/^(?:Main search|Strongest|Weakest)(?: (?:Main search|Strongest|Weakest))*$/.test(l)) { tags = l; keyword = S[i + 1] ?? ""; return; }
+    const cur = /^(?:Starting point|After) · /.test(l);
+    const m = cur ? /^Top 3: (\d+)%/.exec(S[i + 1] ?? "") : null;
+    if (m) { cards.push({ share: Number(m[1]), tags: tags ?? "", keyword: tags ? keyword : "", at: i }); tags = null; }
+  });
+  if (cards.length > 1) {
+    const hi = Math.max(...cards.map((c) => c.share)), lo = Math.min(...cards.map((c) => c.share));
+    for (const c of cards) {
+      const strong = /Strongest/.test(c.tags), weak = /Weakest/.test(c.tags);
+      if (strong && (hi === lo || c.share !== hi)) out.push({ where: SEC.map, what: `"Strongest" is on a grid at ${c.share}%, and the highest grid is ${hi}%.` });
+      if (weak && (hi === lo || c.share !== lo)) out.push({ where: SEC.map, what: `"Weakest" is on a grid at ${c.share}%, and the lowest grid is ${lo}%.` });
+      if (hi > lo && c.share === lo && !weak) out.push({ where: SEC.map, what: `The weakest grid (${lo}%) is not marked "Weakest".` });
+      if (hi > lo && c.share === hi && !strong) out.push({ where: SEC.map, what: `The strongest grid (${hi}%) is not marked "Strongest".` });
+    }
+  }
+  if (S.some((l) => /Before and after use matching grids/.test(l)) && !S.some((l) => /^After · /.test(l))) out.push({ where: SEC.map, what: `The map says "Before and after use matching grids" but no grid is an "After": there is only a starting point.` });
+  const table = sectionRange(L, /^\d+ · Google results/, [/^\d+ · /]);
+  for (const c of cards) {
+    if (!/Weakest/.test(c.tags) || !c.keyword) continue;
+    const at = table.findIndex((l) => l.toLowerCase() === c.keyword.toLowerCase() || l.toLowerCase().startsWith(`${c.keyword.toLowerCase()} (`));
+    if (at >= 0 && table[at + 3] === "Top shop on the map" && !S.slice(c.at, c.at + 14).some((l) => /the top shop on the map\. That is the map as seen from your shop's own spot/.test(l))) {
+      out.push({ where: `${SEC.map} and ${SEC.rankings}`, what: `"${c.keyword}" is the top shop on the map in the Google results table and the weakest grid (${c.share}%), and the page does not say why: one spot against the whole area.` });
+    }
+  }
+  return out;
+}
+
+/** Each grid's own percent is the count of its drawn spots: "Top 3: 55% (22 of 40 spots)" is K of N, and K of N is the percent. */
+function gridCounts({ r }: Ctx): ConsistencyFinding[] {
+  const out: ConsistencyFinding[] = [];
+  for (const p of r?.local?.grid?.pictures ?? []) {
+    for (const [label, s] of [["now", p.now], ["before", p.before]] as const) {
+      if (!s || s.shareTop3 == null || !s.spots) continue;
+      const k = s.cells.flat().filter((n) => n != null && n <= 3).length;
+      if (Math.abs(pct(k, s.spots) - s.shareTop3) > 1) out.push({ where: SEC.map, what: `The ${label === "now" ? "" : "earlier "}grid for "${p.keyword}" says ${s.shareTop3}% in the top 3, but its squares show ${k} of ${s.spots} spots (${pct(k, s.spots)}%).` });
+    }
+  }
+  return out;
 }
 
 /** The rows of results by service that are this service ("Window Tinting" matches "Window tinting in Alpharetta"). */
@@ -376,7 +444,7 @@ function tinyDrop({ T }: Ctx): ConsistencyFinding[] {
 }
 
 /** An AI line in a report whose package has no AI: the headline too, hand-written or not. The opening note (general news about ChatGPT) and the shop's own name are not read. */
-function aiInNoAiReport({ L, head, r, aiOn }: Ctx): ConsistencyFinding[] {
+function aiInNoAiReport({ L, rawHead, r, aiOn }: Ctx): ConsistencyFinding[] {
   if (aiOn) return [];
   const out: ConsistencyFinding[] = [];
   const name = r?.client?.name;
@@ -388,7 +456,7 @@ function aiInNoAiReport({ L, head, r, aiOn }: Ctx): ConsistencyFinding[] {
     if (noteAt >= 0 && k >= noteAt && (noteEnd < 0 || k < noteEnd)) return;
     if (trace(l)) out.push({ where: sectionOf(L, k), what: `This report's package has no AI, but this line mentions AI: "${clip(l)}"` });
   });
-  for (const l of head) if (trace(l)) out.push({ where: SEC.headline, what: `This report's package has no AI, but the headline mentions AI: "${clip(l)}"` });
+  for (const l of rawHead) if (trace(l)) out.push({ where: SEC.headline, what: `This report's package has no AI, but the headline mentions AI: "${clip(l)}"` });
   return out;
 }
 
@@ -429,6 +497,8 @@ const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
   ["visibility", visibility],
   ["page 1", page1],
   ["map grid", mapGrid],
+  ["map section", mapSection],
+  ["grid counts", gridCounts],
   ["AI", ai],
   ["listing", listing],
   ["tiny drop", tinyDrop],
@@ -442,9 +512,12 @@ const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
  */
 export function consistencyFindings(report: ClientReport | null | undefined, html: string, o: { aiInReport?: boolean } = {}): ConsistencyFinding[] {
   const L = printedLines(html);
-  const head = (report?.headline ?? []).map((l) => String(l));
+  // the headline as the page reads it (the phone view re-syncs its numbers; an AI-free package has its AI sentences taken out), not the stored line
+  let shownHeadline = report?.headline ?? [];
+  try { if (report) shownHeadline = presentedReport(report).headline ?? shownHeadline; } catch { /* the stored lines are read instead */ }
+  const head = shownHeadline.map((l) => String(l));
   const aiOn = o.aiInReport ?? !(report?.aiOff === true || report?.marketShare?.aiFree === true || (report ? aiInReportOf(report.clientPackage) === false : false));
-  const ctx: Ctx = { L, T: `${L.join("\n")}\n${head.join("\n")}`, head, r: report ?? undefined, aiOn };
+  const ctx: Ctx = { L, T: `${L.join("\n")}\n${head.join("\n")}`, head, rawHead: (report?.headline ?? []).map((l) => String(l)), r: report ?? undefined, aiOn };
   const all: ConsistencyFinding[] = [];
   for (const [name, check] of CHECKS) {
     try {

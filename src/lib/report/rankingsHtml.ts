@@ -2,6 +2,7 @@
 // the work; the counts with their change; the biggest moves. At most `max` searches are listed (main ones first); the rest are summed. Numbers only from the stored checks.
 // Pure.
 
+import { mapTop3Reading } from "./mapDefinition.ts";
 import { esc, kpi } from "./brand/parts.ts";
 import { splitKeywords, type KeywordRank, type RankingsPart } from "./rankings.ts";
 
@@ -31,7 +32,9 @@ export function rankingsHeadline(k: RankingsPart): { s: number; t: string }[] {
   const device = k.primaryDevice === "mobile" ? "phone" : "computer";
   const list = (xs: string[]) => `${xs.slice(0, 3).join(", ")}${xs.length > 3 ? ` and ${xs.length - 3} more` : ""}`;
   if (r.reachedTop3.length) out.push({ s: 90, t: `${r.reachedTop3.length} search${r.reachedTop3.length === 1 ? "" : "es"} reached the top 3 on Google: ${list(r.reachedTop3)}.` });
-  if (r.mapReachedTop3.length) out.push({ s: 88, t: `${r.mapReachedTop3.length} search${r.mapReachedTop3.length === 1 ? "" : "es"} reached the top 3 on the Google map: ${list(r.mapReachedTop3)}.` });
+  // FIX 17 stage 3: the standing count (the card's, the honest part's); the movement is the same line, in words that say it is new.
+  const m = mapTop3Reading(k);
+  if (m && (m.now > 0 || r.mapReachedTop3.length)) out.push({ s: 88, t: `${m.now} of your ${m.of} searches ${m.now === 1 ? "is" : "are"} in the top 3 on the Google map${r.mapReachedTop3.length ? `, ${r.mapReachedTop3.length === 1 ? "1 of them" : `${r.mapReachedTop3.length} of them`} new this month: ${list(r.mapReachedTop3)}` : ""}.` });
   if (r.reachedPage1.length) out.push({ s: 85, t: `${r.reachedPage1.length} search${r.reachedPage1.length === 1 ? "" : "es"} reached page 1 of Google: ${list(r.reachedPage1)}.` });
   if (r.googlePage1Now) out.push({ s: r.reachedPage1.length ? 45 : 60, t: `${r.googlePage1Now} of the ${r.tracked} searches we track are on page 1 of Google${r.comparable > 0 && r.comparable === r.tracked ? `, against ${r.googlePage1Start} of ${r.comparable} at the start of the month` : ""}.` });
   if (r.phone && r.phone.tracked) out.push({ s: 44, t: `On a phone, ${r.phone.page1Now} of the ${r.phone.tracked} searches checked on a phone are on page 1 of Google.` });

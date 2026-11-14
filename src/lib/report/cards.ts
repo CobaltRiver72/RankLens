@@ -5,6 +5,7 @@ import { comparableScans } from "./gridPicture.ts";
 import type { ClientReport } from "./monthly.ts";
 import type { ReportCards, DropCard, WinCard } from "./custom.ts";
 import {formatNumber} from './formatNumber.ts';
+import {mapTop3Reading} from './mapDefinition.ts';
 
 const pct = (n: number) => `${formatNumber(Math.round(Math.abs(n) * 10) / 10,1)}%`;
 /** Every comparison printed by the new layout has an honest, non-causal read. */
@@ -34,7 +35,11 @@ export function autoCards(r: ClientReport): Required<ReportCards> {
   if (rank) {
     compare("rankings","Page 1 on Google",rank.summary.googlePage1ComparableNow ?? rank.summary.googlePage1Now,rank.summary.comparable ? rank.summary.googlePage1Start : null);
     compare("rankings","Top 3 on Google",rank.summary.googleTop3ComparableNow ?? rank.summary.googleTop3Now,rank.summary.comparable ? rank.summary.googleTop3Start : null);
-    compare("rankings","Top 3 on the Google map",rank.summary.mapTop3ComparableNow,rank.summary.mapComparable ? rank.summary.mapTop3Start : null);
+    // FIX 17 stage 3: one definition of "top 3 on the Google map" (mapDefinition.ts). When every search with a map reading was also read at the start, N is the headline's and the
+    // card's N; when only some were, the card says how many searches the comparison is over, so it is never read as the same number.
+    const mapNow=mapTop3Reading(rank),both=rank.summary.mapComparable??0;
+    const sameCohort=!!mapNow&&mapNow.of===both&&rank.summary.mapTop3ComparableNow===mapNow.now;
+    compare("rankings",sameCohort||!both?"Top 3 on the Google map":`Top 3 on the Google map (of the ${both} searches read at both times)`,rank.summary.mapTop3ComparableNow,rank.summary.mapComparable ? rank.summary.mapTop3Start : null);
   }
   for (const picture of r.local?.grid?.pictures??[]) if (picture.now.day.slice(0,7)<=r.month && comparableScans(picture.before,picture.now)) compare("mapGrid",`${picture.keyword}, map top 3`,picture.now.shareTop3,picture.before.shareTop3,false,"%");
   const m = r.marketShare;
