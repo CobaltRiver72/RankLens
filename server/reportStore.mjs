@@ -154,6 +154,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS report_template_name ON report_template (lower
 CREATE TRIGGER IF NOT EXISTS report_template_kept BEFORE DELETE ON report_template
 BEGIN SELECT RAISE(ABORT, 'a report template is archived, never deleted'); END;
 
+-- The owner's star on a monthly report: "good to send". One row per toggle, kept forever (nothing is updated or deleted); the newest row of a client and month is
+-- the current answer. A star is not an approval and sends nothing; it is not part of the report, so a rebuild, a reopen or an approval never touches it.
+CREATE TABLE IF NOT EXISTS report_star (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  client TEXT NOT NULL,
+  month TEXT NOT NULL,                -- yyyy-mm
+  starred INTEGER NOT NULL,           -- 1 | 0
+  at INTEGER NOT NULL,
+  by_name TEXT
+);
+CREATE INDEX IF NOT EXISTS report_star_month ON report_star (month, client, id);
+CREATE TRIGGER IF NOT EXISTS report_star_kept BEFORE DELETE ON report_star
+BEGIN SELECT RAISE(ABORT, 'a report star is switched off, never deleted'); END;
+CREATE TRIGGER IF NOT EXISTS report_star_frozen BEFORE UPDATE ON report_star
+BEGIN SELECT RAISE(ABORT, 'a report star row is frozen: add a new one'); END;
+
 -- "Since we started": baseline against now, one page. A draft can be rebuilt; an approved one is locked, like a monthly report.
 CREATE TABLE IF NOT EXISTS since_report (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -492,6 +508,23 @@ function create(db) {
       },
     },
     drafts: () => prep("SELECT client, month FROM client_report WHERE status = 'draft'").all(),
+    /** The owner's star ("good to send") per client and month. Append-only: un-starring adds a row with starred 0. */
+    stars: {
+      /** Current stars of a month: Map client → { starred, at, by } (only clients that were ever starred or un-starred). */
+      forMonth: (month) => new Map(prep("SELECT client, starred, at, by_name FROM report_star WHERE id IN (SELECT MAX(id) FROM report_star WHERE month = ? GROUP BY client)").all(String(month)).map((r) => [r.client, { starred: !!r.starred, at: r.at, by: r.by_name ?? null }])),
+      get(client, month) {
+        const r = prep("SELECT starred, at, by_name FROM report_star WHERE client = ? AND month = ? ORDER BY id DESC LIMIT 1").get(String(client), String(month));
+        return r ? { clientId: String(client), month: String(month), starred: !!r.starred, at: r.at, by: r.by_name ?? null } : { clientId: String(client), month: String(month), starred: false, at: null, by: null };
+      },
+      /** Set it. Setting what it already is writes nothing (a double click, a retry). */
+      set({ client, month, starred, by = "owner", now = Date.now() }) {
+        const cur = this.get(client, month);
+        if (cur.starred !== !!starred) prep("INSERT INTO report_star (client, month, starred, at, by_name) VALUES (?, ?, ?, ?, ?)").run(String(client), String(month), starred ? 1 : 0, now, by);
+        return this.get(client, month);
+      },
+      /** Every toggle of one client and month, oldest first. */
+      history: (client, month) => prep("SELECT starred, at, by_name FROM report_star WHERE client = ? AND month = ? ORDER BY id").all(String(client), String(month)).map((r) => ({ starred: !!r.starred, at: r.at, by: r.by_name ?? null })),
+    },
     custom: {
       /** The client's preferences (null: none saved). */
       prefs(client) {

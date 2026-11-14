@@ -1173,10 +1173,11 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
     const snap = await vault.read(["project"]);
     const have = new Map(store.list(month).map((r) => [r.client, r]));
+    const stars = store.stars.forMonth(month);
     const resolvePackage = packages?.snapshotResolver ? await packages.snapshotResolver() : null;
     const rows = await Promise.all((snap?.tables.project ?? []).filter(p => p && !p.trashedAt && !p.deletedAt).map(async p => {
       const r = have.get(p.id), decision = await eligibility(p, month, resolvePackage);
-      return { client:p.id, name:p.name, month, status:r?.status ?? 'none', eligibility:decision, ...(r ? {builtAt:r.builtAt, approvedAt:r.approvedAt, headlineEdited:r.headlineEdited, hasShare:r.hasShare, approvedVersions:r.approvedVersions, consistency:r.consistency??null} : {}) };
+      return { client:p.id, name:p.name, month, status:r?.status ?? 'none', starred:stars.get(p.id)?.starred===true, eligibility:decision, ...(r ? {builtAt:r.builtAt, approvedAt:r.approvedAt, headlineEdited:r.headlineEdited, hasShare:r.hasShare, approvedVersions:r.approvedVersions, consistency:r.consistency??null} : {}) };
     }));
     return rows.sort((a,b) => a.name.localeCompare(b.name));
   }
@@ -1450,6 +1451,15 @@ export function createReportService({ store, vault, buildFor, available = null, 
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 20_000);
         return sendJson(res, 200, { ok: true, report: monthlyOut(await present("monthly", await editHeadline({ clientId: client, month, lines: b.lines }))) }), true;
+      }
+      if (req.method === "POST" && p === "/api/reports/star") {
+        // The star is the owner's ("good to send"): only the signed-in owner in the app sets it, never an MCP tool. It is not an approval and sends nothing.
+        if (!ownerSession(req)) throw bad(403, "owner-session-required", "Star reports in RankLens while signed in as the owner.");
+        if (!client || !MONTH_RE.test(month)) throw bad(400, "bad-request", "client and month=yyyy-mm are required.");
+        await project(client);
+        const b = await readJsonBody(req, 2_000);
+        if (typeof b.starred !== "boolean") throw bad(400, "bad-request", "starred must be true or false.");
+        return sendJson(res, 200, { ok: true, star: store.stars.set({ client, month, starred: b.starred, by: "owner", now: now() }) }), true;
       }
       if (req.method === "POST" && p === "/api/reports/reopen") {
         if (!ownerSession(req)) throw bad(403, "owner-session-required", "Reopen this report in RankLens while signed in as the owner.");
