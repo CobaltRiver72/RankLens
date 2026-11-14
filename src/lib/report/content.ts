@@ -361,6 +361,67 @@ export function clientPresentationHtml(html:string,startedOn?:string,month?:stri
 }
 
 /**
+ * The last guard against a repeated sentence on the finished page: inside one card (a win, a priority, the honest-part card, a map card...) or, outside cards, one
+ * section, a sentence that says exactly what an earlier one said (compared without capitals, extra spaces or the closing full stop) is left out. Only exact repeats go:
+ * nothing is reworded, so owner-written text is never changed; the first copy stays. Tables, headings and short labels are never touched (a table may say "Not checked"
+ * in many rows). A label left with nothing after it ("Why" with no words) goes with it.
+ */
+export function dropRepeatedSentences(html:string):string {
+  const root=parse(html),skip=new Set(['head','style','script','svg','table']);
+  const erase=(n:Node)=>{n.open='';n.close='';n.children=[];};
+  const cls=(n:Node)=>(attr(n,'class')??'').split(/\s+/);
+  const CARDS=['down','win','step','gcard','todo','prcard'];
+  const MIN=20;
+  const key=(t:string)=>copyText(t).toLowerCase().replace(/\s+/g,' ').trim().replace(/[.!?]+$/,'').trim();
+  const split=(t:string)=>t.split(/(?<!\b(?:Mr|Mrs|Ms|Dr|St|Inc|Co|Ltd|vs|No|Jr|Sr|[A-Z])\.)(?<=[.!?])\s+(?=[A-Z0-9"'(])/);
+  const plain=(n:Node)=>n.children.length>0&&n.children.every(c=>c.raw!==undefined&&!/^\s*</.test(c.raw));
+  // Which sentences are already seen in the nearest card or section; what is new is recorded in every enclosing one.
+  const check=(sentences:string[],scopes:Set<string>[]):boolean[]=>{const here=new Set<string>();return sentences.map(x=>{const k=key(x);if(k.length<MIN)return false;if(scopes[scopes.length-1].has(k)||here.has(k))return true;here.add(k);return false;});};
+  const record=(sentences:string[],scopes:Set<string>[])=>{for(const x of sentences){const k=key(x);if(k.length>=MIN)for(const set of scopes)set.add(k);}};
+  function walk(n:Node,scopes:Set<string>[]){
+    if(skip.has(n.tag))return;
+    if(n.tag==='section'||CARDS.some(c=>cls(n).includes(c))){scopes=[...scopes,new Set<string>()];}
+    if(!scopes.length)scopes=[new Set<string>()];
+    if(n.tag==='p'||n.tag==='li'){
+      if(plain(n)){
+        const raw=n.children.map(c=>c.raw).join(''),parts=split(raw.trim()),dup=check(parts,scopes);
+        if(dup.some(Boolean)){
+          const kept=parts.filter((_,i)=>!dup[i]);
+          if(!kept.length||!kept.join(' ').trim()){erase(n);return;}
+          const lead=/^\s*/.exec(raw)![0];
+          n.children=[{tag:'raw',open:'',close:'',children:[],raw:lead+kept.join(' ')}];
+          record(kept,scopes);
+        }else record(parts,scopes);
+        return;
+      }
+      const parts=split(textOf(n)),long=parts.filter(x=>key(x).length>=MIN);
+      if(long.length&&long.length===parts.length&&check(parts,scopes).every(Boolean)){erase(n);return;}
+      record(parts,scopes);
+      return;
+    }
+    // A card's Why / What we do: a span inside a "row" that is a plain run of text.
+    if(n.children.length)for(let i=0;i<n.children.length;i++){
+      const c=n.children[i];
+      if(n.tag==='div'&&cls(n).includes('row')&&c.tag==='span'&&plain(c)){
+        const raw=c.children.map(x=>x.raw).join(''),parts=split(raw.trim()),dup=check(parts,scopes);
+        if(dup.some(Boolean)){
+          const kept=parts.filter((_,j)=>!dup[j]);
+          if(!kept.join(' ').trim()){
+            erase(c);
+            for(let j=i-1;j>=0;j--){if(n.children[j].tag==='b'){erase(n.children[j]);break;}if(n.children[j].raw===undefined||n.children[j].raw!.trim())break;}
+          }else{c.children=[{tag:'raw',open:'',close:'',children:[],raw:kept.join(' ')}];record(kept,scopes);}
+        }else record(parts,scopes);
+        continue;
+      }
+      walk(c,scopes);
+    }
+  }
+  walk(root,[]);
+  const draw=(n:Node):string=>n.raw!==undefined?n.raw:n.open+n.children.map(draw).join('')+n.close;
+  return draw(root);
+}
+
+/**
  * The last guard for a client whose package shows no AI data: whatever AI wording is still on the finished page (a saved edit, a custom block, an old note) goes,
  * one small unit at a time: a list line, a paragraph, a table row or column, a card or a tile, or a whole section whose title is about AI. Everything else the owner
  * wrote stays. The opening note is never touched (it may say people ask ChatGPT: general news, no client data).

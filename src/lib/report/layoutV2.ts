@@ -24,7 +24,7 @@ import { ORBITRON_TTF } from "./brand/assets.ts";
 import { esc } from "./brand/parts.ts";
 import { clientReason, plainText, pageName } from "./brand/plain.ts";
 import { withId, layOut, type IdSection } from "./custom.ts";
-import { reportCopy, priorityDescriptionEdits, clientWorkVolumeHtml, clientPresentationHtml, stripAiHtml } from "./content.ts";
+import { reportCopy, priorityDescriptionEdits, clientWorkVolumeHtml, clientPresentationHtml, stripAiHtml, dropRepeatedSentences } from "./content.ts";
 import { hasAiTrace } from "./aiOff.ts";
 import { serviceQueryTable } from "./serviceQueryTable.ts";
 import { priorityGroupCards } from "./priorityGroups.ts";
@@ -258,7 +258,7 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
   const leadDrop=leadDropAction(a);
   const drops=leadDrop&&!cards.drops.some(d=>/\bleads?\b/i.test(d.title))?[...cards.drops,leadDrop]:cards.drops;
   const honest=groupedHonest(r,drops);
-  add("honest","The honest part","What went down, and what we are doing",honest?`<div class="down" data-report-key="drop.0"><h3>${E(honest.title)}</h3><ul>${[...new Set(drops.map(d=>d.title))].map(t=>`<li>${E(t)}</li>`).join('')}</ul><div class="row"><b>Why</b><span>${E(honest.why)}</span><b>What we do</b><span>${E(honest.whatWeDo)}</span></div></div>`:empty("No confirmed drop was found in the results for this month."));
+  add("honest","The honest part","What went down, and what we are doing",honest?`<div class="down" data-report-key="drop.0"><h3>${E(honest.title)}</h3><ul>${[...new Set(drops.map(d=>d.title))].map(t=>`<li>${E(t)}</li>`).join('')}</ul><div class="row">${honest.why.trim()?`<b>Why</b><span>${E(honest.why)}</span>`:""}<b>What we do</b><span>${E(honest.whatWeDo)}</span></div></div>`:empty("No confirmed drop was found in the results for this month."));
   const shownHopes=new Set<string>();
   const hope=(text:string)=>{const line=priorityHope(text);if(!line||shownHopes.has(line))return '';shownHopes.add(line);return `<p class="hope">${E(line)}</p>`;};
   add("next","Next",cards.priorities.length===3?"Our next 3 priorities":"Our next priorities",`${!cards.priorities.length?empty("No new work is planned for next month."):""}<div class="steps" data-n="${cards.priorities.length}">${cards.priorities.map((p,i)=>`<div class="step" data-report-key="priority.${i}"><div class="n">${i+1}</div><p${stablePriorities?' data-report-key="description"':''}>${E(cloudPriority(p.text,r.nextClientPackage??r.clientPackage)).replace(/\. (?=\()/g,' ')}</p>${p.text.includes("cloud")?"":hope(p.text)}<span class="d">${E(p.date)}</span></div>`).join("")}</div>${source(`Saved work plan. ${r.monthLabel}. Dates remain unset unless agreed.`)}`);
@@ -479,7 +479,9 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   const finalGlossary=automaticCopy||!glossary?glossary:reportCopy(glossary,glossaryEdits(r.custom?.clientContent??r.custom?.content) as never,glossaryEdits(r.custom?.draftContent) as never).html;
   const result=clientResultText(part2Toc(html).replace("<!--report:glossary-->",finalGlossary),r.setup?.services.map(s=>s.name)).replace(/—|&mdash;|&#8212;/g,",");
   const finished=internalCatalog ? part2Toc(catalogHtml).replace("<!--report:glossary-->",glossary) : clientPresentationHtml(workMonthHtml(dedupeWorkList(clientWorkVolumeHtml(result))),r.startedOn,r.month,gone.includes('search')?undefined:r.search?.period,leadDropAction(gone.includes('analytics')?null:r.analytics)?.whatWeDo,!gone.includes('marketShare')&&!!r.marketShare&&!r.marketShare.scorePending,!gone.includes('ai')&&!!r.ai,!gone.includes('analytics')&&r.analytics&&((r.analytics.leadEvents?.length??0)>0||r.analytics.leads!=null)?leadRateWords(r.analytics).detail:undefined,page1Words(r.rankings?.summary),r.publicationCampaigns?.some(c=>c.campaignMonth===r.month&&c.placements.length>0),!!r.aiOff);
-  const clientPage=r.aiOff&&!internalCatalog?stripAiHtml(finished,t=>hasAiTrace(r.client?.name?t.split(r.client.name).join(' '):t)):finished;
+  const aiClean=r.aiOff&&!internalCatalog?stripAiHtml(finished,t=>hasAiTrace(r.client?.name?t.split(r.client.name).join(' '):t)):finished;
+  // The last pass: inside one card or section a sentence that repeats an earlier one exactly is left out (never reworded; the owner headline is still a token here).
+  const clientPage=internalCatalog?aiClean:dropRepeatedSentences(aiClean);
   // Fix 15: the guards above blank some cells on purpose (work volumes); a column that ends up empty in every row is not printed.
   return putBack(internalCatalog?clientPage:dropEmptyColumns(clientPage));
 }

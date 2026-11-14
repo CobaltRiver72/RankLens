@@ -115,7 +115,6 @@ export function dropKind(title:string):DropKind {
 const DROP_LABEL:Record<DropKind,string|null>={clicks:'Google clicks',impressions:'times shown on Google',ctr:'click rate',position:'average place on Google',visits:'Google visits',stayed:'time on your site',leads:'leads from Google',leadRate:'leads per visit',rankings:'Google rankings',map:'map grids',visibility:'search visibility',ai:'AI mentions',other:null};
 /** Fix 14 item 1: a client whose package shows no AI never reads AI in the honest part (the same rule as Fix 11, src/lib/report/aiOff.ts). */
 const aiHidden=(r:ClientReport)=>!!r.aiOff||!showsAi(r)||!!r.hidden?.includes('ai')||!!r.custom?.hidden?.includes('ai');
-const sentenceEnd=(t:string)=>/[.!?]$/.test(t.trim())?t.trim():t.trim()+'.';
 /** What dropped and where, in the report's own numbers. Never a gain: a number that went up is never offered as the reason for one that went down. */
 function dropWhere(r:ClientReport,d:DropCard,kind:DropKind):string {
  const s=r.search,n=number;
@@ -127,12 +126,17 @@ function dropWhere(r:ClientReport,d:DropCard,kind:DropKind):string {
  if(kind==='clicks'&&s?.previous)return `Clicks from Google fell from ${n(s.previous.clicks)} to ${n(s.totals.clicks)}.`;
  if(kind==='impressions'&&s?.previous)return `Your site was shown ${n(s.totals.impressions)} times, down from ${n(s.previous.impressions)}.`;
  if(kind==='position'&&s?.previous&&s.totals.position!=null&&s.previous.position!=null)return `Your average place on Google moved from ${n(s.previous.position,1)} to ${n(s.totals.position,1)}.`;
- return sentenceEnd(d.title);
+ // Nothing more to say than the card's own figure line: that line is already printed above the Why, so it is not said again here.
+ return '';
 }
-/** The sentences of these parts once each: a sentence the hand-written text already says is not added again by an automatic one (compared without capitals or punctuation). */
-export function uniqueSentences(parts:readonly (string|null|undefined)[]):string {
- const seen=new Set<string>(),out:string[]=[];
- for(const part of parts)for(const sentence of String(part??'').split(/(?<=[.!?])\s+/)){const t=sentence.trim(),k=t.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();if(!k||seen.has(k))continue;seen.add(k);out.push(t);}
+const sentenceKey=(t:string)=>t.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+/**
+ * The sentences of these parts once each: a sentence the hand-written text already says is not added again by an automatic one (compared without capitals or punctuation).
+ * `already` is text printed elsewhere in the same card (its figure lines): a sentence that is, or holds, one of those lines is left out too.
+ */
+export function uniqueSentences(parts:readonly (string|null|undefined)[],already:readonly string[]=[]):string {
+ const seen=new Set<string>(),out:string[]=[],printed=already.map(sentenceKey).filter(Boolean);
+ for(const part of parts)for(const sentence of String(part??'').split(/(?<=[.!?])\s+/)){const t=sentence.trim(),k=sentenceKey(t);if(!k||seen.has(k)||printed.some(p=>k===p||k.includes(p)))continue;seen.add(k);out.push(t);}
  return out.join(' ');
 }
 export function groupedHonest(r:ClientReport,allDrops:readonly DropCard[]):DropCard|null {
@@ -151,7 +155,8 @@ export function groupedHonest(r:ClientReport,allDrops:readonly DropCard[]):DropC
  const leads=kinds.includes('leads')||kinds.includes('visits')||kinds.includes('leadRate')?leadDropAction(r.analytics):null;
  const where=[...new Set(drops.map((d,i)=>kinds[i]==='leads'?'':dropWhere(r,d,kinds[i])))].filter(Boolean);
  const action=drops.map(d=>d.whatWeDo).find(x=>x&&new RegExp(`\\b${next}\\b`,'i').test(x));
- const why=uniqueSentences([stored,...(stored?[]:where.slice(0,3)),search.why,leads?.title]);
+ // The card prints each figure line above the Why; the Why never says one of them again (a visits line, a leads line).
+ const why=uniqueSentences([stored,...(stored?[]:where.slice(0,3)),search.why,leads?.title],drops.map(d=>d.title));
  const doing=uniqueSentences([leads?.whatWeDo,action??(kinds.some(k=>['clicks','impressions','position'].includes(k))||search.why?search.action:kindAction(kinds))]);
  return {title,why,whatWeDo:doing};
 }
