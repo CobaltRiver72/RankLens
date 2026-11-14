@@ -18,6 +18,7 @@ import { monthLabel, prevMonth } from "@/lib/report/monthly";
 import { reportFileName, withHtmlTitle } from "@/lib/reports/fileName";
 import { pageNowWithAssets, withPageAssets, reportApprove, reportBuildBackground, reportClassifyApply, reportClassifyPreview, reportHeadline, reportList, reportOne, reportReopen, reportVersion, reportSection, reportShare, type ReportListRow, type StoredReport } from "@/lib/reports/client";
 import { EmptyState } from "@/components/EmptyState";
+import { ConsistencyCard } from "@/views/reports/ConsistencyCard";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
@@ -189,7 +190,7 @@ function MonthlyReports({ onSettings, onDirtyChange }: { onSettings: () => void;
             </p>
             <ClientList
               label="Clients"
-              rows={rows.map((r) => ({ id: r.client, name: r.name, status: STATUS[r.status] }))}
+              rows={rows.map((r) => ({ id: r.client, name: r.name, status: r.status === "draft" && r.consistency?.findings?.length ? { variant: "bad", text: "Numbers disagree" } : STATUS[r.status] }))}
               value={client}
               onPick={(id) => mayLeave() && setClient(id)}
             />
@@ -353,7 +354,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
             if (window.confirm("Reopen this report? It becomes a draft again so you can rebuild and edit it. The client's link keeps showing the approved version until you approve again.")) void act("reopen", () => reportReopen(row.client, month), "reopen the report");
           }}>{busy === "reopen" && <Loader2 className="animate-spin" aria-hidden />}Reopen</Button>}
           <ReportViewButtons downloading={busy === "pdf"} disabled={!!busy} onDownload={() => { setBusy("pdf"); void downloadMonthlyPdf(row.client,month,fileName).catch(e=>setError(fail(e,"download the PDF"))).finally(()=>setBusy(null)); }} onFull={() => setFull(true)} />
-          {!approved && row.eligibility?.included !== false && <ConfirmCost label="Approve" variant="outline" icon={<Check aria-hidden />} disabled={!!busy || unsaved || running || rep.report?.readiness?.state==="invalid"} busy={busy === "approve"} onConfirm={() => void act("approve", () => reportApprove(row.client, month, rep.builtAt), "approve the report")} />}
+          {!approved && row.eligibility?.included !== false && <ConfirmCost label="Approve" variant="outline" icon={<Check aria-hidden />} disabled={!!busy || unsaved || running || rep.report?.readiness?.state==="invalid" || !!rep.report?.consistency?.findings?.length} busy={busy === "approve"} onConfirm={() => void act("approve", () => reportApprove(row.client, month, rep.builtAt), "approve the report")} />}
         </>
       }
     >
@@ -400,6 +401,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
           />
         </Card>
       )}
+      {!approved && !!rep.report?.consistency?.findings?.length && <ConsistencyCard findings={rep.report.consistency.findings} />}
       {!approved && rep.report?.readiness && <ReadinessCard readiness={rep.report.readiness} standard={rep.report.policy} />}
       {!approved && !!rep.report?.leftOut?.length && <LeftOutCard items={rep.report.leftOut} />}
       {!approved && row.eligibility?.included !== false && rep.report && <IdentityReview client={rep.client} month={rep.month} total={rep.report.identityReview?.total ?? 0} rows={rep.report.identityReview?.rows ?? []} onSaved={()=>void onChanged()} />}

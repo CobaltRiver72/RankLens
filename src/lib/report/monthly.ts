@@ -264,6 +264,8 @@ export interface ReportPublicationUpdate {releaseId?:string;headline:string;kind
 export interface ClientReport {
   dataStates?: ReportDataStates;
   readiness?: import("./health.ts").ReportReadiness;
+  /** FIX 17: where the finished report disagrees with itself (src/lib/report/consistency.ts), stored with the draft; Approve is refused while it lists anything. */
+  consistency?: import("./consistency.ts").Consistency;
   /** What this report leaves out and why (Fix 15), for the Reports screen only. Never printed in the client's page. */
   leftOut?: import("./neverEmpty.ts").LeftOut[];
   policy?: {version:string;name:string;comparisonBasis:string;[key:string]:unknown};

@@ -28,6 +28,7 @@ import { reportMetricAllowed } from "../src/lib/report/sources.ts";
 import { reportCopy, clientCopyItems, numbersAllowed, copyText, priorityDescriptionEdits, priorityDescriptionTarget } from "../src/lib/report/content.ts";
 import { syncHeadlineNumbers, headlineNumberWarnings } from "../src/lib/report/headlineNumbers.ts";
 import { lineProblem } from "../src/lib/report/evidence.ts";
+import { CONSISTENCY_VERSION, consistencyOf, disagreementWhere } from "../src/lib/report/consistency.ts";
 import { renderReportHtml, renderReportCatalogHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections, reportLeftOut, reportStats } from "../src/lib/report/monthly.ts";
 import { groupMarkets } from "../src/lib/market/markets.ts";
 import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
@@ -64,6 +65,9 @@ function guardedHtml(report, preparedBy, brand = SP_BRAND) {
   const html = renderReportHtml(report, brand);
   const broken = htmlRuleProblem(html, preparedBy);
   if (broken) throw bad(422, "rule-broken", `This report was not saved: a line in it ${broken === "disavow" ? 'mentions "disavow"' : "names the agency"}, which never goes in a client's report. Fix the text in the Work Log (a work item's client line, a link's vendor or anchor, a press headline), then rebuild.`);
+  // FIX 17: the page and its data are compared before they are stored; the result is saved with the draft (report.consistency), the Reports screen shows it and
+  // Approve is refused while it lists anything. The callers store `report` after this returns, so the result goes in with it.
+  report.consistency = consistencyOf(report, html);
   return html;
 }
 
@@ -786,7 +790,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       const report = decorate({ ...plain, ...(hidden.length && hidden.length !== kept.length ? { hiddenByOwner: kept } : {}) }, clientId, month);
       const fingerprintOf=r=>{const {builtOn:_b,sourceFingerprint:_f,...data}=r;if(data.setup)data.setup={...data.setup,asOf:"current configuration"};return createHash('sha256').update(JSON.stringify(data)).digest('hex');};
       report.sourceFingerprint=fingerprintOf(report);
-      if(cur?.report?.sourceFingerprint===report.sourceFingerprint && cur.preparedBy===prepared && markOf(cur.html).key===brandKey(await brandOf(clientId)))return cur;
+      if(cur?.report?.sourceFingerprint===report.sourceFingerprint && cur.report.consistency?.version===CONSISTENCY_VERSION && cur.preparedBy===prepared && markOf(cur.html).key===brandKey(await brandOf(clientId)))return cur;
       return store.saveDraft({ client: clientId, month, report, html: guardedHtml(report, prepared, await brandOf(clientId)), preparedBy: prepared, headlineEdit: edit, now: now() });
       });
       });
@@ -1172,7 +1176,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const resolvePackage = packages?.snapshotResolver ? await packages.snapshotResolver() : null;
     const rows = await Promise.all((snap?.tables.project ?? []).filter(p => p && !p.trashedAt && !p.deletedAt).map(async p => {
       const r = have.get(p.id), decision = await eligibility(p, month, resolvePackage);
-      return { client:p.id, name:p.name, month, status:r?.status ?? 'none', eligibility:decision, ...(r ? {builtAt:r.builtAt, approvedAt:r.approvedAt, headlineEdited:r.headlineEdited, hasShare:r.hasShare, approvedVersions:r.approvedVersions} : {}) };
+      return { client:p.id, name:p.name, month, status:r?.status ?? 'none', eligibility:decision, ...(r ? {builtAt:r.builtAt, approvedAt:r.approvedAt, headlineEdited:r.headlineEdited, hasShare:r.hasShare, approvedVersions:r.approvedVersions, consistency:r.consistency??null} : {}) };
     }));
     return rows.sort((a,b) => a.name.localeCompare(b.name));
   }
@@ -1253,7 +1257,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const rows = unclassifiedRows(r);
     return {
       client: r.client, month: r.month, monthLabel: r.monthLabel, headline: r.headline, ...(r.builtHeadline ? { builtHeadline: r.builtHeadline } : {}),
-      workGroups: r.workGroups, hidden: r.hidden, ...(r.hiddenByOwner ? { hiddenByOwner: r.hiddenByOwner } : {}), readiness: r.readiness, ...(r.leftOut ? { leftOut: r.leftOut } : {}),
+      workGroups: r.workGroups, hidden: r.hidden, ...(r.hiddenByOwner ? { hiddenByOwner: r.hiddenByOwner } : {}), readiness: r.readiness, ...(r.consistency ? { consistency: r.consistency } : {}), ...(r.leftOut ? { leftOut: r.leftOut } : {}),
       ...(r.policy ? { policy: { name: r.policy.name, version: r.policy.version } } : {}),
       ...(r.marketShare ? { marketShare: { present: true } } : {}),
       identityReview: { total: rows.length, rows: rows.slice(0, IDENTITY_FIRST) },
@@ -1552,6 +1556,9 @@ export function createReportService({ store, vault, buildFor, available = null, 
     // The draft was just redrawn from the evidence above (syncPublicationDraft), so its stored readiness is current: no third render to read it again.
     const readiness=synced?.redrawn?current?.report?.readiness:current?.report&&decorate(current.report,client,month).readiness;
     if(readiness?.state==="invalid")throw bad(422,"report-invalid","Resolve invalid report measurements before approval.");
+    // FIX 17: a report whose sections disagree is never approved (app, Slack's button, anything that comes through here). Worked out again from the page being approved.
+    const gate=current?.report&&current.html?consistencyOf(current.report,current.html).findings:[];
+    if(gate.length)throw Object.assign(bad(422,"numbers-disagree",`Numbers disagree: ${disagreementWhere(gate)}. Fix them, rebuild the draft, then approve.`),{findings:gate});
     return store.approve({client,month,by:"owner",now:now()});
   }
 

@@ -256,6 +256,8 @@ function create(db) {
       headlineEdited: !!r.headline_edit,
       hasShare: !!r.share_token,
       approvedVersions: history(r.client, r.month),
+      // FIX 17: the cross-section check's result stored with the draft (only the list read selects it; a read with the body has it inside `report`).
+      ...("consistency" in r ? { consistency: parse(r.consistency, null) } : {}),
       ...(body ? { report: parse(r.report, null), html: r.html, headlineEdit: parse(r.headline_edit, null), shareToken: r.share_token ?? null } : {}),
     } : null;
   const templateRow = (r) => (r ? { id: r.id, name: r.name, about: r.about, spec: parse(r.spec, null), archived: !!r.archived, updatedAt: r.updated_at, updatedBy: r.updated_by ?? null, versions: parse(r.history, []).length + 1 } : null);
@@ -338,7 +340,7 @@ function create(db) {
       return row(get(client, month), { body: true });
     },
     /** Every stored report of a month (no body). */
-    list: (month) => prep("SELECT * FROM client_report WHERE month = ? ORDER BY client").all(String(month)).map((r) => row(r)),
+    list: (month) => prep("SELECT *, json_extract(report, '$.consistency') AS consistency FROM client_report WHERE month = ? ORDER BY client").all(String(month)).map((r) => row(r)),
     // Covering index: the minute Slack pass never loads report JSON or HTML.
     approvedSince: (since) => prep("SELECT client, month, approved_at AS approvedAt, 'approved' AS status FROM client_report WHERE status = 'approved' AND approved_at >= ? ORDER BY approved_at, client, month").all(Number(since)),
     months: () => prep("SELECT DISTINCT month FROM client_report ORDER BY month DESC").all().map((r) => r.month),

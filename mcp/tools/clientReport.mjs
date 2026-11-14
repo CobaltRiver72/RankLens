@@ -278,7 +278,7 @@ const out = async (res) => {
 const api = async (method, pathAndQuery, body) => out(await authedFetch(`/api/reports${pathAndQuery}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined }));
 const q = encodeURIComponent;
 /** What a stored report says about itself (never its private link: that is the owner's to hand out). */
-const stateOf = (r) => ({ approvedVersions: (r.approvedVersions ?? []).map(v => ({ ...v, approvedAt: v.approvedAt == null ? null : new Date(v.approvedAt).toISOString(), reopenedAt: new Date(v.reopenedAt).toISOString() })), brand: r.brand ?? null, status: r.status, builtAt: new Date(r.builtAt).toISOString(), builds: r.builds, approvedAt: r.approvedAt ? new Date(r.approvedAt).toISOString() : null, preparedBy: r.preparedBy ?? null, headlineEdited: !!r.headlineEdited, hasPrivateLink: !!r.hasShare || !!r.share });
+const stateOf = (r) => ({ approvedVersions: (r.approvedVersions ?? []).map(v => ({ ...v, approvedAt: v.approvedAt == null ? null : new Date(v.approvedAt).toISOString(), reopenedAt: new Date(v.reopenedAt).toISOString() })), brand: r.brand ?? null, status: r.status, builtAt: new Date(r.builtAt).toISOString(), builds: r.builds, approvedAt: r.approvedAt ? new Date(r.approvedAt).toISOString() : null, preparedBy: r.preparedBy ?? null, headlineEdited: !!r.headlineEdited, hasPrivateLink: !!r.hasShare || !!r.share, consistency: r.report?.consistency ?? r.consistency ?? null });
 
 export function registerClientReportTools(server) {
   server.registerTool(

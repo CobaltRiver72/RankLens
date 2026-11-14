@@ -16,6 +16,8 @@ export interface ReportListRow {
   approvedAt?: number | null;
   headlineEdited?: boolean;
   hasShare?: boolean;
+  /** FIX 17: where this draft's sections disagree (null: not checked yet). */
+  consistency?: import("@/lib/report/consistency").Consistency | null;
 }
 export interface ApprovedReportVersion {
   id: number;
