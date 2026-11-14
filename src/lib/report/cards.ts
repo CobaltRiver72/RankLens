@@ -7,6 +7,10 @@ import type { ReportCards, DropCard, WinCard } from "./custom.ts";
 import {formatNumber} from './formatNumber.ts';
 import {mapTop3Reading} from './mapDefinition.ts';
 
+/** The counts a small move of is "held steady": clicks, times shown, visits and leads. */
+const COUNT_LABELS = new Set(["Clicks from Google", "Times shown in Google", "Visits from Google", "Leads from Google"]);
+/** Under 5% and under 10 of the count: the number held steady, not a rise or a dip. */
+export const heldSteady = (before: number, now: number): boolean => Math.abs(now - before) < 10 && Math.abs(now - before) / Math.max(Math.abs(before), 1) < 0.05;
 const pct = (n: number) => `${formatNumber(Math.round(Math.abs(n) * 10) / 10,1)}%`;
 /** Every comparison printed by the new layout has an honest, non-causal read. */
 export function autoCards(r: ClientReport): Required<ReportCards> {
@@ -17,9 +21,13 @@ export function autoCards(r: ClientReport): Required<ReportCards> {
     const delta = measuredChange ?? (now - before);
     // A smaller underlying change must not produce identical displayed percentages.
     if (delta === 0 || (unit === "%" && now === before)) return;
+    // FIX 17 stage 4: a point or less is not a dip (or a gain); a count that moved by under 5% and under 10 is "held steady" (Precision: clicks 137 to 136).
+    if (unit === "%" && Math.abs(now - before) <= 1) return;
+    if (label === "Search visibility" && Math.abs(now - before) <= 1) return;
+    if (COUNT_LABELS.has(label) && heldSteady(before, now)) return;
     const better = lower ? delta < 0 : delta > 0;
     const shownNow=formatNumber(now,1),shownBefore=formatNumber(before,1);
-    const title = measuredChange == null || unit === "%" ? `${label}: ${shownNow}${unit}, from ${shownBefore}${unit}` : `${label}: ${shownNow}${unit}, down ${lower ? `${formatNumber(Math.abs(measuredChange),1)} places` : pct(measuredChange)}`;
+    const title = measuredChange == null || unit === "%" ? `${label}: ${shownNow}${unit}, from ${shownBefore}${unit}` : `${label}: ${shownNow}${unit}, ${lower ? `${formatNumber(Math.abs(measuredChange),1)} places ${measuredChange > 0 ? "worse" : "better"} than before` : `down ${pct(measuredChange)}`}`;
     if (better && (section === "ai" || label === "Clicks from Google")) wins.push({number:section === "ai" ? `${shownBefore} to ${shownNow}` : measuredChange == null ? before ? pct((now - before) / before * 100) : shownNow : pct(measuredChange),title:label,sentence:section === "search" ? `${shownNow}${unit} this month. The change is shown in the Google details.` : `${shownNow}${unit} this month, from ${shownBefore}${unit} before.`});
     else if (!better) drops.push({title,why:"These readings do not tell us why this changed.",whatWeDo:"We will check the next reading and review the related work."});
   };

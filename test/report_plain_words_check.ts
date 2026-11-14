@@ -25,7 +25,9 @@ assert.doesNotMatch(JSON.stringify(autoCards(polish)),/Shown and clicked: 0.4%, 
 polish.search.previous!.ctr=0.00448;
 assert.doesNotMatch(JSON.stringify(autoCards(polish)),/Shown and clicked/,'Subprecision changes cannot produce identical percentages');
 polish.search.previous!.ctr=0.005;
-assert.match(JSON.stringify(autoCards(polish)),/Shown and clicked: 0.4%, from 0.5%/,'Changed percentages remain numeric');
+assert.doesNotMatch(JSON.stringify(autoCards(polish)),/Shown and clicked/,'FIX 17: a point or less is not a dip');
+polish.search.previous!.ctr=0.02;
+assert.match(JSON.stringify(autoCards(polish)),/Shown and clicked: 0.4%, from 2%/,'Changed percentages remain numeric');
 assert.match(JSON.stringify(autoCards(polish)),/27,901/);
 const largeGain=structuredClone(polish);largeGain.search!.totals.clicks=37;largeGain.search!.previous!.clicks=3;largeGain.search!.vsPrevious!.clicks=1133.3;assert.match(JSON.stringify(autoCards(largeGain)),/1,133.3%/);
 polish.custom={drops:[{title:'Times shown in Google: 27901, down 7%',why:'Owner reason.',whatWeDo:'Owner action.'},{title:'Shown and clicked: 0.4%, from 0.4%',why:'Owner reason.',whatWeDo:'Owner action.'}]};

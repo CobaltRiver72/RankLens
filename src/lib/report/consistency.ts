@@ -19,6 +19,8 @@ import { aiInReportOf } from "../packages/model.ts";
 import { hasAiTrace } from "./aiOff.ts";
 import type { ClientReport } from "./monthly.ts";
 import { presentedReport } from "./layoutV2.ts";
+import { WORK, promiseCovered } from "./numericResults.ts";
+import { heldSteady } from "./cards.ts";
 
 /** Bumped when the checks change: a stored result of an older version is worked out again (the build keeps no stale "no findings"). */
 export const CONSISTENCY_VERSION = 1;
@@ -443,6 +445,68 @@ function tinyDrop({ T }: Ctx): ConsistencyFinding[] {
   return [];
 }
 
+/**
+ * The honest part (FIX 17 stage 4): a Why names a cause or says the cause is not known yet (never only the figures again); a count that held steady is not a dip; a 1-point
+ * move is not a dip; the parts never add up to more than the total; an average place is "worse" or "better", never "down N places"; what we do promises no work that Next
+ * priorities does not name; "fewer people came" is not said while visits are up.
+ */
+function honestPart({ L, head, r }: Ctx): ConsistencyFinding[] {
+  const out: ConsistencyFinding[] = [];
+  const S = sectionRange(L, /^\d+ · The honest part/, [/^\d+ · /, /^Part 2/]);
+  if (S.length > 2 && !S.some((l) => /^No confirmed drop/.test(l))) {
+    const rowAt = S.findIndex((l) => /^(?:Why |What we do )/.test(l));
+    const line = rowAt >= 0 ? S[rowAt] : "";
+    const split = /^(?:Why (.*?))?(?:(?:^| )What we do (.*))?$/.exec(line);
+    const why = split?.[1] ?? "", doing = split?.[2] ?? "";
+    if (!line || !why.trim()) out.push({ where: SEC.honest, what: "A drop is listed with no Why. A Why names a cause, or says plainly that the cause is not known yet and what is being checked." });
+    else if (!/do not know the cause yet/i.test(why)) {
+      const restate = [/^Clicks from Google fell from/, /^Your site was shown .*(?:up|down) from/, /^Your average place on Google moved from/, /held steady\.?$/, /^Clicks themselves went from/, /^Leads from Google visits fell from/, /^The share of times your site was shown/, /^Visits from Google fell from/];
+      const sentences = why.split(/(?<=[.!?])\s+/).filter(Boolean);
+      if (sentences.every((x) => restate.some((re) => re.test(x)))) out.push({ where: SEC.honest, what: `The Why only repeats the numbers: "${clip(why)}". It should name a cause, or say the cause is not known yet and what is being checked.` });
+    }
+    // parts never add up to more than the total
+    const total = /Clicks from Google fell from ([\d,]+) to ([\d,]+)/.exec(why);
+    if (total && !/Together that is/.test(why)) {
+      const drop = toNum(total[1]) - toNum(total[2]);
+      const parts = [...why.matchAll(/Searches for your [a-z' ]+ fell from ([\d,]+) to ([\d,]+) clicks/g)].map((m) => toNum(m[1]) - toNum(m[2]));
+      const sum = parts.reduce((n, x) => n + x, 0);
+      if (parts.length && sum > drop) out.push({ where: SEC.honest, what: `The parts add up to more than the whole: the searches listed fell by ${sum} clicks, and clicks fell by ${drop} in all.` });
+    }
+    // what we do promises no work that Next priorities does not name
+    const next = sectionRange(L, /^\d+ · Next$/, [/^\d+ · /, /^Part 2/]).filter((l) => !/^\d+ · /.test(l));
+    for (const x of doing.split(/(?<=[.!?])\s+/).filter((y) => WORK.test(y))) {
+      if (!promiseCovered(x, next)) out.push({ where: `${SEC.honest} and Next priorities`, what: `What we do promises "${clip(x)}" but Next priorities does not name that work.` });
+    }
+  }
+  // a count that held steady, a point or less
+  const clicks = r?.search, drop = clicks?.previous ? clicks.previous.clicks - clicks.totals.clicks : 0;
+  if (S.some((l) => /^Clicks from Google: /.test(l)) && clicks?.previous && drop > 0 && heldSteady(clicks.previous.clicks, clicks.totals.clicks)) {
+    out.push({ where: SEC.honest, what: `Clicks from Google is listed as a dip, but ${fmt(clicks.previous.clicks)} to ${fmt(clicks.totals.clicks)} held steady (under 5% and under 10 clicks).` });
+  }
+  for (const l of S) {
+    const m = /^(.+?): ([\d.,]+)%, from ([\d.,]+)%$/.exec(l);
+    if (m && Math.abs(toNum(m[2]) - toNum(m[3])) <= 1) out.push({ where: SEC.honest, what: `"${l}" is listed as a dip, but a point or less is not one.` });
+  }
+  // an average place is better or worse, never "down N places"
+  L.forEach((l, k) => { if (/\b(?:down|up) [\d.]+ places\b/i.test(l)) out.push({ where: sectionOf(L, k), what: `"${clip(l)}" reads a worse average place as "down" (and a better one as "up"). Say worse or better.` }); });
+  // visits up while the page says fewer people came (and the reverse)
+  const visits = r?.analytics?.visits.changePct;
+  if (visits != null && visits !== 0) {
+    const fewer = /\bfewer (?:people|visitors|visits)\b|\bvisits (?:fell|dropped|went down)\b|\bless traffic\b/i, more = /\bmore (?:people|visitors|visits) (?:came|visited)\b|\bvisits (?:rose|grew|went up)\b/i;
+    const lines: [string, string][] = [...head.map((l) => [SEC.headline, l] as [string, string]), ...S.map((l) => [SEC.honest, l] as [string, string])];
+    for (const [where, l] of lines) {
+      if (visits > 0 && fewer.test(l)) out.push({ where: `${where} and ${SEC.analytics}`, what: `"${clip(l)}" says fewer people came, and Visits from Google is up ${fmt(visits)}%.` });
+      if (visits < 0 && more.test(l)) out.push({ where: `${where} and ${SEC.analytics}`, what: `"${clip(l)}" says more people came, and Visits from Google is down ${fmt(Math.abs(visits))}%.` });
+    }
+  }
+  // clicks and visits moving apart by a lot: the page says so
+  const cp = r?.search?.vsPrevious?.clicks;
+  if (cp != null && visits != null && Math.abs(visits) >= 20 && Math.abs(cp) >= 2 && cp > 0 !== visits > 0 && L.some((l) => /^Visits from Google$/.test(l)) && !L.some((l) => /The two tools do not always move together/.test(l))) {
+    out.push({ where: `${SEC.search} and ${SEC.analytics}`, what: `Clicks ${cp > 0 ? "rose" : "fell"} ${fmt(Math.abs(cp))}% while visits ${visits > 0 ? "rose" : "fell"} ${fmt(Math.abs(visits))}%, and the page does not say why they differ.` });
+  }
+  return out;
+}
+
 /** An AI line in a report whose package has no AI: the headline too, hand-written or not. The opening note (general news about ChatGPT) and the shop's own name are not read. */
 function aiInNoAiReport({ L, rawHead, r, aiOn }: Ctx): ConsistencyFinding[] {
   if (aiOn) return [];
@@ -502,6 +566,7 @@ const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
   ["AI", ai],
   ["listing", listing],
   ["tiny drop", tinyDrop],
+  ["honest part", honestPart],
   ["AI in a report without AI", aiInNoAiReport],
   ["wording", wording],
 ];

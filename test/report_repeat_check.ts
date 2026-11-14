@@ -39,12 +39,12 @@ const base = (): ClientReport => ({ ...buildReport(monthlyInput()), aiOff: true,
   // A card with nothing more to say than its figure: no Why at all, never the figure again.
   const quiet = { ...r, search: { ...r.search!, previous: null } } as ClientReport;
   const only = groupedHonest(quiet, [{ title: "Visits from Google: 98, down 25.8%", why: "", whatWeDo: "" }])!;
-  assert.equal(only.why, "", "nothing to add: the Why is empty, not a repeat of the figure");
+  assert.equal(only.why, "We do not know the cause yet. We are checking how people reach your site.", "FIX 17: nothing to add but the plain statement that the cause is not known yet and what is checked, never the figure again");
   // On the page: each figure line appears once in the card and the empty Why is not printed as a bare label.
   const html = renderReportHtml({ ...quiet, custom: { ...(quiet.custom ?? {}), drops: [cards[1]] } } as never);
   const card = text(section(html, '<div class="down"', "</section>"));
   assert.equal(count(card, "Visits from Google: 98, down 25.8%"), 1, "the figure line is printed once");
-  assert.doesNotMatch(card, /Why\s+What we do/, "an empty Why leaves no bare label");
+  assert.doesNotMatch(card, /Why\s+What we do/, "the Why is never a bare label");
   // The old shape (a Why that holds the figure line) is also caught when the text comes with the card.
   assert.equal(groupedHonest(quiet, [{ title: "Visits from Google: 98, down 25.8%", why: "Visits from Google: 98, down 25.8%. Most visits were lost on the home page.", whatWeDo: "" }])!.why, "Most visits were lost on the home page.");
   ok("1: the Why never repeats a figure line of its own card");

@@ -10,6 +10,7 @@ import {formatNumber as number} from './formatNumber.ts';
 import {canonicalPage} from './pageUrl.ts';
 import {hasAiTrace,showsAi} from './aiOff.ts';
 import {coreRank,basedOn,rowRank} from './serviceRanks.ts';
+import {heldSteady} from './cards.ts';
 export {formatNumber as number} from './formatNumber.ts';
 const key=(s:string)=>s.toLocaleLowerCase().trim().replace(/\s+/g,' ');
 export function sentenceService(topic:string):string {
@@ -138,7 +139,7 @@ export function uniqueSentences(parts:readonly (string|null|undefined)[],already
  for(const part of parts)for(const sentence of String(part??'').split(/(?<=[.!?])\s+/)){const t=sentence.trim(),k=sentenceKey(t);if(!k||seen.has(k)||printed.some(p=>k===p||k.includes(p)))continue;seen.add(k);out.push(t);}
  return out.join(' ');
 }
-export function groupedHonest(r:ClientReport,allDrops:readonly DropCard[]):DropCard|null {
+export function groupedHonest(r:ClientReport,allDrops:readonly DropCard[],priorities?:readonly {text:string}[]):DropCard|null {
  // Every card is read by what it is about; an AI card is dropped when the package shows no AI.
  const noAi=aiHidden(r);
  const drops=allDrops.filter(d=>!(noAi&&dropKind(d.title)==='ai'));
@@ -155,15 +156,47 @@ export function groupedHonest(r:ClientReport,allDrops:readonly DropCard[]):DropC
  const where=[...new Set(drops.map((d,i)=>kinds[i]==='leads'?'':dropWhere(r,d,kinds[i])))].filter(Boolean);
  const action=drops.map(d=>d.whatWeDo).find(x=>x&&new RegExp(`\\b${next}\\b`,'i').test(x));
  // The card prints each figure line above the Why; the Why never says one of them again (a visits line, a leads line).
- const why=uniqueSentences([stored,...(stored?[]:where.slice(0,3)),search.why,leads?.title],drops.map(d=>d.title));
- const doing=uniqueSentences([leads?.whatWeDo,action??(kinds.some(k=>['clicks','impressions','position'].includes(k))||search.why?search.action:kindAction(kinds))]);
- return {title,why,whatWeDo:doing};
+ // FIX 17 stage 4: a Why names a cause the card or the owner gave, or says plainly that the cause is not known yet and what is being checked (never only the figures again).
+ const why=uniqueSentences([stored,...(stored?[]:where.slice(0,3)),search.why,leads?.title,...(stored?[]:[unknownCause(kinds)])],drops.map(d=>d.title));
+ // A promise of work in "What we do" must be in Next priorities: the automatic words keep only the work the priorities name (an owner's own words are never cut).
+ const own=!!action,auto=[leads?.whatWeDo,own?null:kinds.some(k=>['clicks','impressions','position'].includes(k))||search.why?search.action:kindAction(kinds)];
+ const doing=uniqueSentences([own?action:null,...auto.map(x=>keepPromised(x,priorities))]);
+ return {title,why,whatWeDo:doing||CHECK_ONLY};
+}
+/** "We do not know the cause yet. We are checking …": what is being checked, by what dropped. */
+export function unknownCause(kinds:readonly DropKind[]):string {
+ const part:Partial<Record<DropKind,string>>={clicks:'which pages and searches lost clicks',impressions:'which searches showed your site less',position:'which searches moved down',ctr:'how your most-shown pages appear in Google',visits:'how people reach your site',stayed:'how people use your site',leads:'whether every call and form was counted',leadRate:'whether every call and form was counted',map:'the map results for these searches',rankings:'the searches that moved down',visibility:'the searches behind your visibility score',ai:'the AI answers behind this'};
+ const list=[...new Set(kinds.map(k=>part[k]).filter((x):x is string=>!!x))].slice(0,2);
+ return `We do not know the cause yet. We are checking ${list.length?list.join(' and '):'the next results'}.`;
+}
+export const CHECK_ONLY='We will check the next results.';
+export const WORK=/\b(?:review|improve|update|fix|rewrite|rebuild|add|publish|build|write|compare|prepare)\b/i;
+/** The work a promise is about, and the words a Next priority needs to cover it. */
+const TOPICS:{when:RegExp;covers:RegExp}[]=[
+ {when:/\btitles?\b|\bdescriptions?\b|appear(?:s|ance)? in google|search appearance/i,covers:/\btitles?\b|\bdescriptions?\b|search appearance|metadata|on-?page|optimi[sz]/i},
+ {when:/\bmap\b|\bgrid\b/i,covers:/\bmap\b|google (?:business )?profile|listing|citation|review|gbp/i},
+ {when:/contact the shop|visitors|\bleads?\b|\bform\b/i,covers:/contact|\bleads?\b|\bform\b|\bcalls?\b|conversion|tracking/i},
+ {when:/\bpages?\b|\bcontent\b/i,covers:/\bpages?\b|website|content|blog|schema|links?\b|internal|service/i},
+];
+const STOP=new Set(['review','improve','update','their','these','those','there','which','where','about','google','pages','searches','next','month','shop','your','will','that','this','with','from','have','results','before']);
+/** True when a priority says the work a promise makes: by topic, or (no known topic) by sharing a real word. */
+export function promiseCovered(sentence:string,priorities:readonly string[]):boolean {
+ const topics=TOPICS.filter(t=>t.when.test(sentence));
+ if(topics.length)return topics.some(t=>priorities.some(p=>t.covers.test(p)));
+ const words=(sentence.toLowerCase().match(/[a-z]{5,}/g)??[]).filter(w=>!STOP.has(w));
+ return words.some(w=>priorities.some(p=>p.toLowerCase().includes(w)));
+}
+/** Sentences of a promise that are not a promise of work stay; a promise of work stays only when the priorities name it (no priorities passed: unchanged). */
+function keepPromised(text:string|null|undefined,priorities?:readonly {text:string}[]):string {
+ if(!text||!priorities)return text??'';
+ const texts=priorities.map(p=>p.text);
+ return text.split(/(?<=[.!?])\s+/).filter(x=>!WORK.test(x)||promiseCovered(x,texts)).join(' ');
 }
 function kindAction(kinds:readonly DropKind[]):string {
  if(kinds.includes('ctr'))return 'We will review how your most-shown pages appear in Google (titles and descriptions), so more of the people who see your site click it.';
  if(kinds.includes('map'))return 'We will check the map results for these searches again next month and review the work aimed at them.';
  if(kinds.includes('rankings'))return 'We will review the pages for the searches that moved down.';
- return 'We will check the next results and review the related work.';
+ return CHECK_ONLY;
 }
 /** Publication evidence wins over the copy approval state. No client-name or month exceptions. */
 export function ownerPressStatus(r:ClientReport):{state:'published'|'sent'|'planned';line:string}|null {
@@ -178,24 +211,31 @@ export function ownerPressStatus(r:ClientReport):{state:'published'|'sent'|'plan
  */
 export function searchDecline(r:ClientReport):{why:string;action:string} {
  const s=r.search, parts:string[]=[];
- const clicksFell=!!s?.previous&&s.totals.clicks<s.previous.clicks;
+ // FIX 17 stage 4: a fall of under 5% and under 10 clicks held steady: there is no drop to explain.
+ const clicksFell=!!s?.previous&&s.totals.clicks<s.previous.clicks&&!heldSteady(s.previous.clicks,s.totals.clicks);
  const nowPages=new Map((s?.pageRows??[]).map(p=>[canonicalPage(p.page),p.clicks]));
  const changes=s?.previousPageRows?.map(p=>({page:p.page,lost:p.clicks-(nowPages.get(canonicalPage(p.page))??0)}))??s?.watch.pages??[];
  const loss=clicksFell?changes.filter(p=>p.lost>0).sort((a,b)=>b.lost-a.lost)[0]:undefined;
  if(s?.previous && clicksFell && loss){
   const drop=s.previous.clicks-s.totals.clicks, name=pageName(loss.page,{your:true});
-  parts.push(`${loss.lost>=drop/2?'Most of the drop was on':'The largest page drop was on'} ${name}.`);
+  // "Most of the drop" only when that page's loss is a share of the whole drop: a page that lost more than the site did was made up for by others.
+  parts.push(loss.lost>drop?`${name[0].toUpperCase()+name.slice(1)} lost ${number(loss.lost)} clicks, more than the ${number(drop)} the whole site lost, because other pages gained.`:`${loss.lost>=drop/2?'Most of the drop was on':'The largest page drop was on'} ${name}.`);
  }
  if(clicksFell && s?.previousQueryRows?.length && s.queryRows?.length){
   const known=(q:QueryRow)=>q.branded || q.brandClass==='brand' || q.brandClass==='non-brand';
   const brand=(q:QueryRow)=>q.branded || q.brandClass==='brand';
   const sum=(rows:QueryRow[],b:boolean)=>rows.filter(q=>known(q)&&!!brand(q)===b).reduce((n,q)=>n+q.clicks,0);
-  for(const b of [true,false]){const before=sum(s.previousQueryRows,b), now=sum(s.queryRows,b);if(!before&&!now)continue;
-   const label=b?"Searches for your shop's name":"Searches for your services";
-   if(Math.abs(now-before)<=Math.max(1,before*.1))parts.push(`${label} held steady.`);
-   else if(now<before)parts.push(`${label} fell from ${number(before)} to ${number(now)} clicks.`);
-   // A segment that grew is not the reason for a drop: it is left out.
+  const segs=[true,false].map(b=>({b,before:sum(s.previousQueryRows!,b),now:sum(s.queryRows!,b),label:b?"Searches for your shop's name":"Searches for your services"})).filter(x=>x.before||x.now);
+  const total=s.previous!.clicks-s.totals.clicks;
+  // Parts never add up to more than the whole: when one segment lost more than the site did (the other grew), both are said and the net is said (Fick's: name searches -13, total -4).
+  const over=segs.some(x=>x.before-x.now>total);
+  for(const x of segs){
+   if(Math.abs(x.now-x.before)<=Math.max(1,x.before*.1))parts.push(`${x.label} held steady.`);
+   else if(x.now<x.before)parts.push(`${x.label} fell from ${number(x.before)} to ${number(x.now)} clicks.`);
+   else if(over)parts.push(`${x.label} rose from ${number(x.before)} to ${number(x.now)} clicks.`);
+   // otherwise a segment that grew is not the reason for a drop: it is left out.
   }
+  if(over)parts.push(`Together that is ${number(total)} fewer clicks.`);
  }
  return {why:parts.join(' '),action:loss?`Review ${pageName(loss.page,{your:true})}, its Google search appearance and the searches that lost clicks.`:'Review the affected searches and pages against the next complete Google comparison.'};
 }
