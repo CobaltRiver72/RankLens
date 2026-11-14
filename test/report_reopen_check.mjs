@@ -195,10 +195,10 @@ try {
     // 2026-11-13 (e70d390): the OWNER alone is given a reopened (unapproved) draft's PDF, named DRAFT-... with a comment saying it is a draft; anyone else gets one short line and no file.
     let file;
     const pdf = JSON.parse((await tools.run('report_pdf', { project: client, month }, { text:'Send the October report PDF',fromName:'Kalraj',fromSlackId:'U_OWNER',isOwner:true,uploadFile: async value => { file = value; } })).text);
-    // The owner in a channel gets no draft file (a channel can be seen by the team, and so by a client); the owner in a direct message gets the DRAFT PDF; the team never does.
+    // 2026-11-13 (Kalraj): an owner gets the DRAFT PDF wherever they ask, channel or DM; the team never does (checked below).
     assert.equal(pdf.status, 'draft', JSON.stringify(pdf)); assert.equal(pdf.approvedVersions.length, 1);
-    assert.equal(file,undefined,'reopened unapproved draft is never uploaded to a channel');
-    assert.match(pdf.exactReply,/isn't approved yet.*so I can't send it/);
+    assert.match(file?.filename ?? '', /^DRAFT-/, 'owner in a channel gets the DRAFT-named PDF');
+    file = undefined;
     const dm = JSON.parse((await tools.run('report_pdf', { project: client, month }, { text:'Send the October report PDF',fromName:'Kalraj',fromSlackId:'U_OWNER',isOwner:true,isDm:true,uploadFile: async value => { file = value; } })).text);
     assert.equal(dm.sent, true, JSON.stringify(dm)); assert.equal(dm.status, 'draft'); assert.equal(dm.approvedVersions.length, 1);
     assert.ok(file, 'the owner gets the draft PDF in a direct message');
