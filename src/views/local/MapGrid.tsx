@@ -28,7 +28,7 @@ import { StatGrid } from "@/components/ui/stat-card";
 import { TableFrame } from "@/components/ui/table-frame";
 import { Toolbar } from "@/components/ui/toolbar";
 import { PinMap, type PinMarker } from "@/components/PinMap";
-import { gridAside, gridBusinesses, gridDelete, gridKeywords, gridOverview, type GridBusiness, type GridOverviewRow, gridPlan, gridScan, gridScans, gridStart, type GridKeywordState, type GridLeader, type GridPlan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
+import { gridAside, gridBusinesses, gridDelete, gridKeywords, gridOverview, type GridBusiness, type GridOverviewRow, gridPlan, gridRunning, gridScan, gridScans, gridSeen, gridStart, type GridKeywordState, type GridRunning, type GridLeader, type GridPlan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
 import { gaveUpText, keywordOptions } from "@/lib/grid/keywordStatus";
 import { NO_BUSINESSES_REASON, NO_BUSINESSES_TEXT, noResultsRetryText } from "@/lib/grid/noResults";
 import { GRID_SIZES, ZOOM_CHOICES, gridSpanMiles, savedGrid, scanCost, spacingLabel, spacingOptions, zoomLabel, type GridConfig } from "@/lib/grid/geometry";
@@ -244,6 +244,13 @@ export function MapGrid() {
   const [delBusy, setDelBusy] = React.useState(false);
   const [delError, setDelError] = React.useState("");
   const [detailFailed, setDetailFailed] = React.useState("");
+  // Every scan running for this client, from ONE light read (the table's per-row "Scanning 23/81" bars). Looked at again every 5 s while any runs
+  // (every 30 s otherwise, to notice one started elsewhere); when a keyword drops out of the list its scan has ended, so the table is read again.
+  const [runningAll, setRunningAll] = React.useState<GridRunning[]>([]);
+  const [runTick, setRunTick] = React.useState(0);
+  const [doneTick, setDoneTick] = React.useState(0);
+  const [markBusy, setMarkBusy] = React.useState(false);
+  const prevRunning = React.useRef<Set<string>>(new Set());
 
   const home = project ? confirmedHome(project) : null;
   const cfg: GridConfig = savedGrid(project?.mapGrid);
@@ -277,6 +284,7 @@ export function MapGrid() {
     if (w) {
       wanted.current = null;
       setKeyword(w.query);
+      markSeen(w.query); // opened on purpose, from a link that names it
     } else if (!keyword) setKeyword(kws[0].query);
   }, [kws, keyword]);
 
@@ -291,7 +299,7 @@ export function MapGrid() {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, !!home, (scans ?? []).filter((s) => s.status !== "running").length]);
+  }, [projectId, !!home, (scans ?? []).filter((s) => s.status !== "running").length, doneTick]);
   const kwOptions = React.useMemo(
     () => keywordOptions(kws, kwStates, scheduled, (ms) => fmtDate(ms).replace(/ \d{4}$/, ""), undefined, (q) => (scheduled.some((x) => rosterKey(x.keyword) === rosterKey(q)) || hasOwnGrid(project?.mapGrid, q) ? (({ size, spacingMiles }) => `${size}×${size}, ${spacingMiles} mi`)(keywordGridOf(project?.mapGrid, q)) : null)).flatMap((g) => g.options.map((o): ComboOption => ({ value: o.query, label: o.query, detail: o.detail, group: g.label }))),
     [kws, kwStates, scheduled, project?.mapGrid],
@@ -322,6 +330,32 @@ export function MapGrid() {
     const t = setInterval(() => setTick((n) => n + 1), 5000);
     return () => clearInterval(t);
   }, [running]);
+  // All of the client's running scans, in one request.
+  React.useEffect(() => {
+    if (!projectId || !home) return;
+    let alive = true;
+    gridRunning(projectId).then(
+      (r) => alive && setRunningAll(r.running),
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [projectId, !!home, runTick]);
+  React.useEffect(() => {
+    setRunningAll([]);
+    prevRunning.current = new Set();
+  }, [projectId]);
+  React.useEffect(() => {
+    const now = new Set(runningAll.map((r) => r.keyword));
+    if ([...prevRunning.current].some((k) => !now.has(k))) setDoneTick((n) => n + 1);
+    prevRunning.current = now;
+  }, [runningAll]);
+  const anyRunning = runningAll.length > 0 || running;
+  React.useEffect(() => {
+    const t = setInterval(() => !document.hidden && setRunTick((n) => n + 1), anyRunning ? 5000 : 30000);
+    return () => clearInterval(t);
+  }, [anyRunning]);
 
   // Every finished scan (the set-aside ones too, for "Show set aside"), and the ones that count: comparisons, trend and the default picker use only those.
   const finishedAll = React.useMemo(() => (scans ?? []).filter((s) => s.status === "done" || s.status === "partial"), [scans]);
@@ -386,7 +420,7 @@ export function MapGrid() {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, !!home, (scans ?? []).filter((s) => s.status !== "running").length, (scans ?? []).filter((s) => s.setAside).length]);
+  }, [projectId, !!home, (scans ?? []).filter((s) => s.status !== "running").length, (scans ?? []).filter((s) => s.setAside).length, doneTick]);
   // Show businesses: where each competitor of the scan on the map is (a RankLens scan only: an import has no businesses per point).
   const bizScanId = showBiz && detail && !detail.scan.imported && detail.scan.status !== "running" ? detail.scan.id : "";
   React.useEffect(() => {
@@ -453,6 +487,7 @@ export function MapGrid() {
     try {
       await gridStart(projectId, [keyword], { size: eff.size, spacingMiles: eff.spacingMiles, zoom: eff.zoom });
       setTick((n) => n + 1);
+      setRunTick((n) => n + 1);
     } catch (e) {
       setError(/pin first/i.test(String(e)) ? "The server hasn't received the confirmed pin yet: try again in a few seconds." : e instanceof Error ? e.message : String(e));
     } finally {
@@ -475,8 +510,36 @@ export function MapGrid() {
     }
   }
 
+  /** The owner opened a keyword (picked it, or one of its scans): its "New" light goes out, here at once and on the server (so on every device). Only when it is lit: nothing is written otherwise. */
+  function markSeen(q: string) {
+    const k = rosterKey(q);
+    const row = overview?.find((r) => r.keyword === k);
+    if (!projectId || (overview && !row?.isNew)) return;
+    setOverview((cur) => cur && cur.map((r) => (r.keyword === k ? { ...r, isNew: false } : r)));
+    // The server's answer is the truth: the table is read again after it (a failed write lights the row again).
+    gridSeen(projectId, [k]).then(
+      () => setDoneTick((n) => n + 1),
+      () => setDoneTick((n) => n + 1),
+    );
+  }
+  /** "Mark all seen": every keyword's light goes out (a scan that finishes after this is New again). */
+  function markAllSeen() {
+    if (!projectId) return;
+    setMarkBusy(true);
+    setOverview((cur) => cur && cur.map((r) => (r.isNew ? { ...r, isNew: false } : r)));
+    gridSeen(projectId).then(
+      () => (setMarkBusy(false), setDoneTick((n) => n + 1)),
+      () => (setMarkBusy(false), setDoneTick((n) => n + 1)),
+    );
+  }
+  /** Pick a scan of the open keyword (the scan list, the trend, set-aside list): opening it counts as seeing the keyword's result. */
+  function pickScan(id: string) {
+    setSel(id);
+    markSeen(keyword);
+  }
   /** Pick a keyword (from the toolbar or the All keywords table): the page stays where it is; nothing is cleared when it is the one already open. */
   function pickKeyword(q: string) {
+    markSeen(q); // also when it is the keyword already open: clicking its row is opening it
     if (rosterKey(q) === rosterKey(keyword)) return;
     setKeyword(q);
     setConfirm(null);
@@ -574,7 +637,7 @@ export function MapGrid() {
 
   return (
     <div className="space-y-6">
-      <GridOverview rows={overview} loading={overview === null} error={overviewError} selected={rosterKey(keyword)} onPick={(k) => pickKeyword(k)} noResults={overviewNoResults} />
+      <GridOverview rows={overview} loading={overview === null} error={overviewError} selected={rosterKey(keyword)} onPick={(k) => pickKeyword(k)} noResults={overviewNoResults} running={runningAll} onMarkAllSeen={markAllSeen} markBusy={markBusy} />
 
       {/* One toolbar: the keyword, the scan on the map, what to compare it with; on the right what to do with it, then Scan now. */}
       <Toolbar
@@ -600,7 +663,7 @@ export function MapGrid() {
             )}
             {pickable.length > 0 && (
               <Field label="Scan">
-                <Select value={sel} onChange={(e) => setSel(e.target.value)} className="w-[min(22rem,calc(100vw-2rem))]">
+                <Select value={sel} onChange={(e) => pickScan(e.target.value)} className="w-[min(22rem,calc(100vw-2rem))]">
                   {pickable.map((s) => (
                     <option key={s.id} value={s.id}>
                       {scanWhen(s, pickable)}
@@ -1043,7 +1106,7 @@ export function MapGrid() {
           <div ref={trendRef} className="scroll-mt-4">
             <Section title="How it has moved" description="Every scan of this keyword. Click a dot to open that scan.">
               <Card className="space-y-3 p-4">
-                <ScanTrend scans={finished} picked={sel} onPick={(id) => (setSel(id), setPicked(null))} />
+                <ScanTrend scans={finished} picked={sel} onPick={(id) => (pickScan(id), setPicked(null))} />
                 <p className="text-xs text-muted-foreground">
                   {imported ? `Source: ${importLabel(detail.scan)}, ${points.length} points read, ${fmtDateTime(detail.scan.startedAt)}` : `Source: Google Maps checks from ${detail.scan.size * detail.scan.size} points, ${fmtDateTime(detail.scan.startedAt)}`}
                   {newest && newest.id !== detail.scan.id ? ` (the newest scan is ${fmtDateTime(newest.startedAt)})` : ""}. {imported ? "Imported: it cost nothing." : `Cost of this scan ${fmtMoney(detail.scan.costUsd)}${detail.scan.widening?.usd ? `, including ${fmtMoney(detail.scan.widening.usd)} asking thin points again wider` : ""}.`}
@@ -1052,7 +1115,7 @@ export function MapGrid() {
             </Section>
           </div>
 
-          {showAside && asideScans.length > 0 && <AsideList scans={asideScans} busy={asideBusy} onOpen={(id) => (setSel(id), setPicked(null), window.scrollTo({ top: 0, behavior: "smooth" }))} onBringBack={(id) => void setAside(id, false)} />}
+          {showAside && asideScans.length > 0 && <AsideList scans={asideScans} busy={asideBusy} onOpen={(id) => (pickScan(id), setPicked(null), window.scrollTo({ top: 0, behavior: "smooth" }))} onBringBack={(id) => void setAside(id, false)} />}
         </>
       )}
     </div>

@@ -435,6 +435,8 @@ export async function openMarketStore(file) {
     // Every set-aside and bring-back, one row each, never changed: the Change Log reads it.
     db.exec("CREATE TABLE IF NOT EXISTS grid_scan_aside_log (client TEXT NOT NULL, scan_id TEXT NOT NULL, keyword TEXT NOT NULL, at INTEGER NOT NULL, aside INTEGER NOT NULL, reason TEXT, by TEXT NOT NULL)");
     db.exec("CREATE INDEX IF NOT EXISTS grid_scan_aside_log_client ON grid_scan_aside_log (client, at)");
+    // When the owner last opened each keyword on the Map grid screen (one small row per client and keyword): the "New" light is a scan that finished after it.
+    db.exec("CREATE TABLE IF NOT EXISTS grid_seen (client TEXT NOT NULL, keyword TEXT NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY (client, keyword))");
     // A scan's thin points being asked again wider: where that stands (JSON, see grid/metrics.ts Widening).
     try {
       db.exec("ALTER TABLE grid_scan ADD COLUMN widening TEXT");
@@ -1336,6 +1338,17 @@ function createMarketStore(db, file) {
       .all(String(client))
       .map((r) => ({ keyword: r.keyword, lastScanAt: r.own_at ?? null, scans: Number(r.own_n) || 0, lastImportedAt: r.imported_at ?? null, running: !!r.running, ...(r.no_results_at != null ? { lastNoResultsAt: r.no_results_at } : {}), ...(r.aside_n ? { setAside: Number(r.aside_n) } : {}) }));
   }
+  /** When the owner last opened each keyword on the Map grid screen: { keyword → ms }. Keywords never opened are not listed. */
+  const seenOf = (client) => Object.fromEntries(prep("SELECT keyword, seen_at FROM grid_seen WHERE client = ?").all(String(client)).map((r) => [r.keyword, r.seen_at]));
+  /** Mark keywords as opened at `at` (never moves a seen time back). `keywords` null: every keyword of the client that has a scan. Returns how many were written. */
+  function markSeen(client, keywords, at = Date.now()) {
+    const list = keywords ? [...new Set(keywords.map(kwKey).filter(Boolean))] : prep("SELECT DISTINCT keyword FROM grid_scan WHERE client = ?").all(String(client)).map((r) => r.keyword);
+    const up = prep("INSERT INTO grid_seen (client, keyword, seen_at) VALUES (?, ?, ?) ON CONFLICT (client, keyword) DO UPDATE SET seen_at = MAX(seen_at, excluded.seen_at)");
+    for (const k of list) up.run(String(client), k, Math.floor(at));
+    return list.length;
+  }
+  /** Running scans of one client, each with how far it has got (answered, of which failed, of the grid's points). One read for the whole client. */
+  const runningScansOf = (client) => prep("SELECT * FROM grid_scan WHERE client = ? AND status = 'running' ORDER BY started_at").all(String(client)).map((r) => withProgress(scanOut(r)));
   /** When each keyword was last scanned (a finished scan counts), for the weekly switch: { keyword → ms }. */
   function lastScans(client) {
     return Object.fromEntries(prep(`SELECT keyword, MAX(started_at) AS at FROM grid_scan WHERE client = ? AND status IN ('done', 'partial', 'running') AND source IN ${OWN_SQL} GROUP BY keyword`).all(String(client)).map((r) => [r.keyword, r.at]));
@@ -1782,5 +1795,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, emptyOrganic, failedChecks, lastDesktopBoxes, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, asideCount, setScanAside, asideLog, deleteScan, deleteLog, businessLocations, scanById, scanPoints, lastScans, failStaleScans, recentScans, markNoResultsScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, organicChecksAfter, lastCheckCursor, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, mergedFor, competitorSummaries, competitorImports, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
+  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, emptyOrganic, failedChecks, lastDesktopBoxes, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, seenOf, markSeen, runningScansOf, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, asideCount, setScanAside, asideLog, deleteScan, deleteLog, businessLocations, scanById, scanPoints, lastScans, failStaleScans, recentScans, markNoResultsScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, organicChecksAfter, lastCheckCursor, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, mergedFor, competitorSummaries, competitorImports, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
 }

@@ -120,7 +120,7 @@ export function registerGridTools(server) {
     {
       title: "Map grid results",
       description:
-        "Read-only. A keyword's map grid scan (the newest finished one, or the nearest on or before `date`): the client's four numbers (average rank over the points where it was found; average total rank with not-found counting as the scan depth + 1; the share of points in the top 3; the share of points where it is found at all), the change since the scan before, the ranks as a text map (north at the top, \".\" not found), and who owns the map (the businesses with the best share of top 3). Includes scans imported from another tool (`source` brightlocal: that tool's own grid, labelled, free): they are never comparable with a RankLens scan; ask for only RankLens's own with source: \"ranklens\". Without a scan it says how to start one (grid_scan).",
+        "Read-only. A keyword's map grid scan (the newest finished one, or the nearest on or before `date`): the client's four numbers (average rank over the points where it was found; average total rank with not-found counting as the scan depth + 1; the share of points in the top 3; the share of points where it is found at all), the change since the scan before, the ranks as a text map (north at the top, \".\" not found), and who owns the map (the businesses with the best share of top 3). Includes scans imported from another tool (`source` brightlocal: that tool's own grid, labelled, free): they are never comparable with a RankLens scan; ask for only RankLens's own with source: \"ranklens\". Without a scan it says how to start one (grid_scan). Also says: `isNew` (true when the keyword's newest scan finished after the owner last opened that keyword on the Map grid screen, within the last 7 days; an imported scan is never new; reading it here never marks anything seen), `finishedAt` (when that newest scan finished) and `scanning` ({ answered, total, startedAt } while a scan of this keyword is running, else null).",
       inputSchema: {
         project: PROJECT,
         keyword: z.string(),
@@ -140,12 +140,17 @@ export function registerGridTools(server) {
         const pr = s.progress ?? { answered: 0, failed: 0, total: s.size * s.size, elapsedMs: Date.now() - s.startedAt };
         const secs = Math.round(pr.elapsedMs / 1000);
         const widen = s.widening?.state === "asking" ? ` ${wideningText(s.widening, s.zoom)}` : "";
-        return { scanId: s.id, status: "running", pointsAnswered: pr.answered, pointsFailed: pr.failed, pointsInGrid: pr.total, percent: pr.total ? Math.round((pr.answered / pr.total) * 100) : 0, running: `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`, ...(s.widening ? { widening: { ...s.widening, text: wideningText(s.widening, s.zoom) } } : {}), text: `Scanning: ${pr.answered} of ${pr.total} points answered, running for ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}.${widen} Google Maps checks usually take 1-5 minutes and sometimes longer; a server restart does not lose them.` };
+        return { scanId: s.id, status: "running", startedAt: iso(s.startedAt), answered: pr.answered, total: pr.total, pointsAnswered: pr.answered, pointsFailed: pr.failed, pointsInGrid: pr.total, percent: pr.total ? Math.round((pr.answered / pr.total) * 100) : 0, running: `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`, ...(s.widening ? { widening: { ...s.widening, text: wideningText(s.widening, s.zoom) } } : {}), text: `Scanning: ${pr.answered} of ${pr.total} points answered, running for ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}.${widen} Google Maps checks usually take 1-5 minutes and sometimes longer; a server restart does not lose them.` };
       };
       const sc = list.scans.find((s) => (s.status === "done" || s.status === "partial") && s.startedAt <= cut);
       const nbNow = noBusinessesOf(list.scans, keyword, cut); // the newest answer (on or before the date) is "no businesses on Maps"
+      // Added fields: the keyword's NEWEST finished scan (whatever `date` or `source` asked for), whether the owner has opened it yet (server/marketApi.mjs: the app writes that, this read never does), and a scan of it still running.
+      const runningNow = all.scans.find((s) => s.status === "running");
+      const freshOut = { isNew: !!all.fresh?.isNew, finishedAt: iso(all.fresh?.finishedAt ?? null) };
+      const scanningOut = { scanning: runningNow ? { answered: runningNow.progress?.answered ?? 0, total: runningNow.progress?.total ?? runningNow.size * runningNow.size, startedAt: iso(runningNow.startedAt) } : null };
       if (!sc) {
-        return json({ project: projectRef(p), keyword, found: false, ...asideNote(all, includeSetAside), ...(running.length ? { scanning: running.map(progressOf), note: running.map((s) => progressOf(s).text).join(" ") } : nbNow ? { note: nbNow.noBusinessesOnMapsDetail.text } : { note: "No map grid scan for this keyword yet: grid_scan (about $0.029 for 7×7), after the user confirms the shop's pin." }), ...(nbNow ?? {}), history: list.scans.map((s) => ({ id: s.id, status: s.status, startedAt: iso(s.startedAt), settings: scanLabel(s) })) });
+        // (here `scanning` stays the list of running scans it always was; each now also carries answered, total and startedAt)
+        return json({ project: projectRef(p), keyword, found: false, ...freshOut, ...asideNote(all, includeSetAside), ...(running.length ? { scanning: running.map(progressOf), note: running.map((s) => progressOf(s).text).join(" ") } : nbNow ? { note: nbNow.noBusinessesOnMapsDetail.text } : { note: "No map grid scan for this keyword yet: grid_scan (about $0.029 for 7×7), after the user confirms the shop's pin." }), ...(nbNow ?? {}), history: list.scans.map((s) => ({ id: s.id, status: s.status, startedAt: iso(s.startedAt), settings: scanLabel(s) })) });
       }
       const d = await market(`grid/scan?client=${q(p)}&id=${sc.id}`);
       const m = d.metrics;
@@ -154,6 +159,8 @@ export function registerGridTools(server) {
         keyword: sc.keyword,
         scannedAt: iso(sc.startedAt),
         status: sc.status,
+        ...freshOut,
+        ...scanningOut,
         ...asideOf(sc),
         ...asideNote(all, includeSetAside),
         ...(running.length ? { newerScanRunning: running.map(progressOf) } : {}),
