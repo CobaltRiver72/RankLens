@@ -4,6 +4,25 @@ import { Card } from "@/components/ui/card";
 import { Note } from "@/components/ui/note";
 import { disagreementWhere, type ConsistencyFinding } from "@/lib/report/consistency";
 
+/** Things worth a look that do NOT stop Approve (a title that is already published, a line the owner wrote). */
+export function ConsistencyNotes({ notes }: { notes: readonly ConsistencyFinding[] }) {
+  return (
+    <Card className="space-y-2 p-4">
+      <h3 className="font-semibold">
+        Worth a look
+        <span className="ml-2 text-xs font-normal text-muted-foreground">Approve is not affected</span>
+      </h3>
+      <ul className="list-disc space-y-1 pl-5 text-sm">
+        {notes.map((n, i) => (
+          <li key={i}>
+            <strong>{n.where}:</strong> {n.what}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 export function ConsistencyCard({ findings }: { findings: readonly ConsistencyFinding[] }) {
   return (
     <Card className="space-y-2 p-4">

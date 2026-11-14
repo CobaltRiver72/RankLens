@@ -7,7 +7,7 @@ import { buildReport, renderReportHtml, type ClientReport } from "../src/lib/rep
 import { monthlyInput } from "./lib/brandFixture.ts";
 import { pressClientLine } from "../src/lib/pr/pressLine.ts";
 import { aiTotalOf } from "../src/lib/report/aiSearch.ts";
-import { consistencyFindings, printedLines } from "../src/lib/report/consistency.ts";
+import { consistencyFindings, consistencyNotes, consistencyOf, printedLines } from "../src/lib/report/consistency.ts";
 import { lateTrackingLine } from "../src/lib/report/firstLook.ts";
 import { resolvePackage } from "../src/lib/packages/model.ts";
 
@@ -40,7 +40,11 @@ const L = (r: ClientReport) => printedLines(renderReportHtml(r));
 
   // the title spelled as the report spells the shop
   const spelled = html.replace("Gulf Coast Tint and Detail Opens Second Location", "Gulf Coast Tint Opens Second Location");
-  assert.ok(has(consistencyFindings(r, spelled), /spells the shop's name differently from the report \("Gulf Coast Tint and Detail"\)/), JSON.stringify(consistencyFindings(r, spelled)));
+  // the published title cannot change: it is a NOTE on the Reports screen, never a finding that blocks Approve
+  assert.deepEqual(consistencyFindings(r, spelled).filter((f) => /Press release and links/.test(f.where)), [], "a different spelling does not block");
+  assert.ok(has(consistencyNotes(r, spelled), /The release calls the shop "Gulf Coast Tint".*The report calls it "Gulf Coast Tint and Detail"/), JSON.stringify(consistencyNotes(r, spelled)));
+  assert.equal(consistencyOf(r, spelled).notes?.length, 1);
+  assert.equal(consistencyOf(r, html).notes, undefined, "a clean page has no notes key");
   // and a stale line
   const stale = html.replace("Your press release and new links", "Your press release and new links</h2><p>Your next news release went out today. News sites are publishing it now.</p><h2>");
   assert.ok(has(consistencyFindings(r, stale), /Press wording that went stale/));

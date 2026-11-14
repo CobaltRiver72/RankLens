@@ -323,7 +323,7 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
     // FIX 17 stage 2: the Google and map cells are the ONE reading of the service in this city (the same one Your core services and the wins read), with its search and day.
     const one=new Map(services.map(v=>[v,marketRank(r,v)] as const));
     const value=(service:typeof services[number],place:'organic'|'mapPack'|'ai')=>{const cell=service.rows.find(c=>c.place===place);if(!cell)return 'Not checked';if(place==='ai'){const n=/named in (\d+) of (\d+)/i.exec(cell.now);return n?Number(n[2])>=5?`${n[1]} of ${n[2]} answers`:'Few answers':'Not checked';}const x=one.get(service)!;return (place==='organic'?x.google:x.map).text;};
-    add("marketShare","Search results","Results by service and city",table(["Service","Google","Google map",...(r.aiOff?[]:["AI answers"]),...(hasLeader?["Who leads on Google"]:[]),"Based on"],services.map(v=>row([E(v.title),E(value(v,'organic')),E(value(v,'mapPack')),...(r.aiOff?[]:[E(value(v,'ai'))]),...(hasLeader?[`<span data-competitor-cell="true">${E(leader(v))}</span>`]:[]),E(basedOn(one.get(v)!))])).join('')));
+    add("marketShare","Search results","Results by service and city",table(["Service","Google","Google map","Based on",...(r.aiOff?[]:["AI answers"]),...(hasLeader?["Who leads on Google"]:[])],services.map(v=>row([E(v.title),E(value(v,'organic')),E(value(v,'mapPack')),E(basedOn(one.get(v)!)),...(r.aiOff?[]:[E(value(v,'ai'))]),...(hasLeader?[`<span data-competitor-cell="true">${E(leader(v))}</span>`]:[])])).join('')));
   }else add("marketShare","Search results","Results by service and city",empty("No service comparison is saved for your shop this month."));
   const ranks = r.rankings;
   const curatedRankTable=r.custom?.blocks?.some(b=>/^.+?: Google (?:\d+|not found); Maps /im.test(b.text));
@@ -409,6 +409,24 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
   // The default order, with the first-look note (only a late-start report has one) right after the overview; numbers follow the final position.
   const place=(id:string)=>id==='firstLook'?V2_ORDER.indexOf('overview')+0.5:V2_ORDER.indexOf(id)<0?99:V2_ORDER.indexOf(id);
   return { sections: numberSections(sections.map((x,i)=>({x,i})).sort((a,b)=>place(a.x.id)-place(b.x.id)||a.i-b.i).map(e=>e.x)), left, r };
+}
+
+/**
+ * FIX 17 stage 8: a sentence that sends the reader to a part of the report that is not there ("Your map results are in the map section below." in a report with no map,
+ * "Your October baseline near the top shows…" with no baseline above it) is left out of the paragraph it is in; a paragraph left with nothing is left out too. A
+ * sentence about a part that IS there stays. Only paragraphs are read: the owner's headline lines are held back as tokens while this runs.
+ */
+export function dropDeadReferences(html:string,shown:ReadonlySet<string>):string {
+  const GONE:[RegExp,string][]=[[/\bmap section (?:below|above)\b/i,"mapGrid"],[/\bpress section (?:below|above)\b/i,"pr"],[/\bAI section (?:below|above)\b/i,"ai"],[/\blisting section (?:below|above)\b/i,"gbp"]];
+  return html.replace(/<p(\b[^>]*)>([^<]*)<\/p>/g,(m:string,attrs:string,text:string,at:number)=>{
+    if(/OWNERHEADLINE\d+TOKEN/.test(text))return m;
+    if(!/\bbaseline near the top\b|\b(?:map|press|AI|listing) section (?:below|above)\b/i.test(text))return m;
+    const above=/\bbaseline near the top\b/i.test(text)?html.slice(0,at).replace(/<[^>]+>/g," "):"";
+    const parts=text.split(/(?<=[.!?])\s+/);
+    const keep=parts.filter(x=>!GONE.some(([re,id])=>re.test(x)&&!shown.has(id))&&!(/\bbaseline near the top\b/i.test(x)&&!/\bYour \w+ baseline\b/.test(above)));
+    if(keep.length===parts.length)return m;
+    return keep.length?`<p${attrs}>${keep.join(" ")}</p>`:"";
+  });
 }
 
 /** Number the sections that carry a numbered eyebrow 1, 2, 3 in the order given (hidden or missing sections leave no gap). */
@@ -552,6 +570,7 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   const putBack=(h:string)=>h.replace(/OWNERHEADLINE(\d+)TOKEN/g,(_m,i:string)=>ownerLines[Number(i)]??"");
   const catalogHtml=html;
   html=clientResultText(html,r.setup?.services.map(s=>s.name));
+  html=dropDeadReferences(html,new Set(laid.filter(numbered).map(s=>s.id)));
   const terms=glossaryEntries(putBack(html).replace(closing,"").replace(/<!--sp:toc-->[\s\S]*?<!--\/sp:toc-->/,""),editorial,{ai:!r.aiOff});
   const part2Toc=(h:string)=>h.replace("<!--toc:part2-->",[...toc.part2,...(terms.length?["Words used"]:[])].length?`<div><b>Part 2 · The details</b><br>${[...toc.part2,...(terms.length?["Words used"]:[])].join(" · ")}</div>`:"");
   const glossary=!terms.length?"":`<section id="glossary"><div class="ey" data-report-scope="glossaryLabel">Words used</div><h2 data-report-scope="glossaryTitle">Words used in this report</h2><div class="gloss">${terms.map(t=>`<p data-report-scope="glossaryEntry.${encodeURIComponent(t.term.toLowerCase())}"><strong>${esc(t.term).replace(/SERP/g,'SE&#82;P')}:</strong> ${esc(t.definition)}</p>`).join("")}</div></section>`;

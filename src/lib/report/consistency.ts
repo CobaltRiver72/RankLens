@@ -25,18 +25,23 @@ import { heldSteady } from "./cards.ts";
 import { internalWording, isFinishedWork, sameTask, thirdPerson } from "./clientCopy.ts";
 
 /** Bumped when the checks change: a stored result of an older version is worked out again (the build keeps no stale "no findings"). */
-export const CONSISTENCY_VERSION = 2;
+export const CONSISTENCY_VERSION = 3;
 
 export interface ConsistencyFinding {
   /** The section(s) that disagree, in the words the page uses ("Your core services and Results by service and city"). */
   where: string;
   /** What disagrees, as a plain sentence ("Your core services says Window Tinting map #1; Results by service and city says #6"). */
   what: string;
+  /** Set by a check for something the owner should SEE but that must not stop Approve (a line the owner wrote, a title that is already published). Kept out of `findings`; see `Consistency.notes`. */
+  note?: true;
 }
 /** What is stored with a draft: deterministic (no clock), so an unchanged draft is never written again. */
 export interface Consistency {
   version: number;
+  /** What disagrees. Approve stays off while there is any. */
   findings: ConsistencyFinding[];
+  /** Things worth a look that do NOT block Approve (the release calls the shop something else; an owner's priority repeats this month's work). Absent when there are none. */
+  notes?: ConsistencyFinding[];
 }
 
 const decode = (s: string) =>
@@ -504,7 +509,7 @@ function listingSection({ L, r }: Ctx): ConsistencyFinding[] {
     for (let i = at + 1; i < S.length && /: \d+ (?:of \d+ )?shops?\.$/.test(S[i]); i++) ideas.push(S[i]);
     if (!ideas.length) out.push({ where: SEC.listing, what: `"Ideas from the top shops" has no idea under it.` });
     const seen = new Set<string>();
-    for (const x of ideas) { const k = key(x.replace(/: .*$/, "")); if (seen.has(k)) out.push({ where: SEC.listing, what: `The idea "${x}" is listed twice.` }); seen.add(k); }
+    for (const x of ideas) { const k = key(x.replace(/: \d+ (?:of \d+ )?shops?\.$/, "")); if (seen.has(k)) out.push({ where: SEC.listing, what: `The idea "${x}" is listed twice.` }); seen.add(k); }
     const caution = S.some((l) => /^Only add categories that match work your shop does\.$/.test(l));
     if (caution && !ideas.some((x) => /categor/i.test(x))) out.push({ where: SEC.listing, what: `The page says "Only add categories that match work your shop does" but no idea is a category.` });
   }
@@ -622,7 +627,7 @@ function priorityCopy({ L, r }: Ctx): ConsistencyFinding[] {
       if (internal) say(`has ${internal}, which never reaches a client.`);
       else if (thirdPerson(s, name)) say("talks about the shop in the third person; a report says \"you\" and \"your shop\".");
       else if (isFinishedWork(s)) say("is written as finished work. A priority says what is still to do; finished work belongs in the work list.");
-      else { const d = workLines.find((w) => sameTask(s, w)); if (d) say(`says what this month's work list already says ("${clip(d, 70)}"). A priority says what is new.`); }
+      else { const d = workLines.find((w) => sameTask(s, w)); if (d) { const k = `dup|${s}`; if (!seen.has(k)) { seen.add(k); out.push({ where: `Next priorities`, note: true, what: `"${clip(s)}" repeats what this month's work list already says ("${clip(d, 70)}"). A priority says what is new; the line is the owner's, so it is kept as written.` }); } } }
     }
   }
   for (const w of workLines) { const internal = internalWording(w); if (internal) out.push({ where: "Progress We Made For You", what: `"${clip(w)}" has ${internal}, which never reaches a client.` }); }
@@ -630,6 +635,11 @@ function priorityCopy({ L, r }: Ctx): ConsistencyFinding[] {
 }
 
 const MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December";
+/** The shop as a release title writes it: the words before the verb ("Fick’s Auto Detailing Explains Ceramic Coating…" → "Fick’s Auto Detailing"); the whole title when there is no such verb. */
+const shopInTitle = (title: string, _first: string): string => {
+  const m = /^(.{3,60}?)\s+(?:Explains|Offers|Announces|Launches|Introduces|Opens|Brings|Provides|Expands|Unveils|Adds|Helps|Delivers|Shares|Highlights|Celebrates|Releases|Presents|Now|Is|Wins|Earns|Gives|Debuts|Reveals|Teaches|Showcases)\b/.exec(title);
+  return clip(m ? m[1] : title, 80);
+};
 const normName = (s: string) => s.toLowerCase().replace(/['’]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").replace(/\b(?:llc|inc|co|the|and)\b/g, " ").replace(/\s+/g, " ").trim();
 /**
  * FIX 17 stage 6, the rest of the page: one start month everywhere; a card never says "Not measured" while the page shows first results or a baseline; the press section prints no
@@ -673,7 +683,7 @@ function pageIntegrity({ L, r }: Ctx): ConsistencyFinding[] {
     if (nm && first && first.length >= 3) for (const l of press) {
       if (/^Your |Published|^Website$|^Points to|^Link words|^Dated evidence/.test(l) || l.length < 25) continue;
       const h = normName(l);
-      if (h.includes(first) && !h.includes(nm)) out.push({ where: "Press release and links", what: `The release title "${clip(l, 80)}" spells the shop's name differently from the report ("${r?.client?.name}").` });
+      if (h.includes(first) && !h.includes(nm)) out.push({ where: "Press release and links", note: true, what: `The release calls the shop "${shopInTitle(l, first)}". The report calls it "${r?.client?.name}". The release is published and its title cannot change.` });
     }
   }
   // empty labels and references to sections that are not there
@@ -764,7 +774,7 @@ const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
  * Every place the finished report disagrees with itself. `html` is the printed page, `report` the data it was drawn from (optional: without it only the printed
  * text is compared). `aiInReport` overrides what the package says (a test, or a caller that knows).
  */
-export function consistencyFindings(report: ClientReport | null | undefined, html: string, o: { aiInReport?: boolean } = {}): ConsistencyFinding[] {
+function runChecks(report: ClientReport | null | undefined, html: string, o: { aiInReport?: boolean } = {}): ConsistencyFinding[] {
   const L = printedLines(html);
   // the headline as the page reads it (the phone view re-syncs its numbers; an AI-free package has its AI sentences taken out), not the stored line
   let shownHeadline = report?.headline ?? [];
@@ -785,8 +795,21 @@ export function consistencyFindings(report: ClientReport | null | undefined, htm
   return all.filter((f) => { const k = `${f.where}|${f.what}`; if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
-/** The result stored with a draft. */
-export const consistencyOf = (report: ClientReport | null | undefined, html: string, o: { aiInReport?: boolean } = {}): Consistency => ({ version: CONSISTENCY_VERSION, findings: consistencyFindings(report, html, o) });
+const plain = ({ where, what }: ConsistencyFinding): ConsistencyFinding => ({ where, what });
+/** What disagrees: these stop Approve. */
+export function consistencyFindings(report: ClientReport | null | undefined, html: string, o: { aiInReport?: boolean } = {}): ConsistencyFinding[] {
+  return runChecks(report, html, o).filter((f) => !f.note).map(plain);
+}
+/** What is worth a look but does not stop Approve (FIX 17 stage 8). */
+export function consistencyNotes(report: ClientReport | null | undefined, html: string, o: { aiInReport?: boolean } = {}): ConsistencyFinding[] {
+  return runChecks(report, html, o).filter((f) => f.note).map(plain);
+}
+/** The result stored with a draft (the checks run once; `notes` is left out when there are none, so a stored result of a clean draft keeps its shape). */
+export function consistencyOf(report: ClientReport | null | undefined, html: string, o: { aiInReport?: boolean } = {}): Consistency {
+  const all = runChecks(report, html, o);
+  const notes = all.filter((f) => f.note).map(plain);
+  return { version: CONSISTENCY_VERSION, findings: all.filter((f) => !f.note).map(plain), ...(notes.length ? { notes } : {}) };
+}
 
 /** "Numbers disagree: <where>" for the Reports screen, the approval refusal and Slack: the distinct places, in order. */
 export const disagreementWhere = (findings: readonly ConsistencyFinding[]): string => [...new Set(findings.map((f) => f.where))].join("; ");

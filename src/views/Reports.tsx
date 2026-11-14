@@ -19,7 +19,7 @@ import { monthLabel, prevMonth } from "@/lib/report/monthly";
 import { reportFileName, withHtmlTitle } from "@/lib/reports/fileName";
 import { pageNowWithAssets, withPageAssets, reportApprove, reportBuildBackground, reportClassifyApply, reportClassifyPreview, reportHeadline, reportList, reportOne, reportReopen, reportStar, reportVersion, reportSection, reportShare, type ReportListRow, type StoredReport } from "@/lib/reports/client";
 import { EmptyState } from "@/components/EmptyState";
-import { ConsistencyCard } from "@/views/reports/ConsistencyCard";
+import { ConsistencyCard, ConsistencyNotes } from "@/views/reports/ConsistencyCard";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
@@ -424,6 +424,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
         </Card>
       )}
       {!approved && !!rep.report?.consistency?.findings?.length && <ConsistencyCard findings={rep.report.consistency.findings} />}
+      {!approved && !!rep.report?.consistency?.notes?.length && <ConsistencyNotes notes={rep.report.consistency.notes} />}
       {!approved && rep.report?.readiness && <ReadinessCard readiness={rep.report.readiness} standard={rep.report.policy} />}
       {!approved && !!rep.report?.leftOut?.length && <LeftOutCard items={rep.report.leftOut} />}
       {!approved && row.eligibility?.included !== false && rep.report && <IdentityReview client={rep.client} month={rep.month} total={rep.report.identityReview?.total ?? 0} rows={rep.report.identityReview?.rows ?? []} onSaved={()=>void onChanged()} />}

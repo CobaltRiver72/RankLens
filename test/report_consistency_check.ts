@@ -152,10 +152,13 @@ ok("a consistent report has no findings");
   const g2 = (html: string) => consistencyFindings(rep({ headline: [] }), html);
   const noMap = page(
     sec(2, "Your services", tbl(["Service", "Google", "Based on"], [["Ceramic Coating", "#13", "“ceramic coating near me” in Laplace, checked 29 Oct"]])),
-    sec(5, "Search results", tbl(["Service", "Google", "AI answers", "Based on"], [["Ceramic coating in Laplace", "#13", "22 of 57 answers", "“ceramic coating near me” in Laplace, checked 29 Oct"]])),
+    sec(5, "Search results", tbl(["Service", "Google", "Based on", "AI answers"], [["Ceramic coating in Laplace", "#13", "“ceramic coating near me” in Laplace, checked 29 Oct", "22 of 57 answers"]])),
   );
   assert.deepEqual(g2(noMap), [], "no map column in either table: the AI cell is not a map rank");
-  const bad = noMap.replace("<td class=\"n\">#13</td>", "<td class=\"n\">#13</td>").replace("<td>#13</td><td>22 of 57", "<td>#9</td><td>22 of 57");
+  // the outside checker (consistency_check.py) reads the second cell after the name as the "map" cell: in both tables that cell is the same "Based on" line, so nothing leaks
+  const lines = printedLines(noMap), after = (name: string) => lines.slice(lines.indexOf(name) + 1, lines.indexOf(name) + 3);
+  assert.deepEqual(after("Ceramic Coating"), after("Ceramic coating in Laplace"), "Google, then Based on, in both tables");
+  const bad = noMap.replace("Ceramic coating in Laplace</td><td>#13", "Ceramic coating in Laplace</td><td>#9");
   assert.ok(has(g2(bad), /Your core services says Ceramic Coating on Google #13; .* #9/), "the Google column is still compared: " + JSON.stringify(g2(bad)));
   ok("a column left out of a table is read from its header, so the AI cell is never taken for a map rank");
 }

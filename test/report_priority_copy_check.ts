@@ -9,7 +9,7 @@ import { monthlyInput } from "./lib/brandFixture.ts";
 import { cleanPriorities, clientCopyProblem, internalWording, isFinishedWork, sameTask, thirdPerson } from "../src/lib/report/clientCopy.ts";
 import { safeLine } from "../src/lib/report/evidence.ts";
 import { kindNextLine, knownKind } from "../src/lib/work/kindLines.ts";
-import { consistencyFindings, printedLines } from "../src/lib/report/consistency.ts";
+import { consistencyFindings, consistencyNotes, consistencyOf, printedLines } from "../src/lib/report/consistency.ts";
 
 const ok = (m: string) => console.log(`  ✓ ${m}`);
 const has = (fs: { where: string; what: string }[], re: RegExp) => fs.some((f) => re.test(`${f.where} ${f.what}`));
@@ -102,7 +102,12 @@ const withNext = (priorities: { text: string; date: string }[], o: { owner?: boo
   const page = (...p: string[]) => `<html><head><title>x</title></head><body>${p.join("")}</body></html>`;
   const g = (html: string) => consistencyFindings({ headline: [], client: { name: "Huncho Tints LLC" }, month: "2026-10" } as never, html);
   assert.deepEqual(g(page(work("Benchmarked your Google listing against the leading shops near you."), next("Apply the competitor gaps we found to your listing.", "Publish weekly posts."))), []);
-  assert.ok(has(g(page(work("Benchmarked your Google listing against the leading shops near you."), next("Compare your listing with real competing shops."))), /says what this month's work list already says/));
+  // an owner's line that repeats the work list is kept and is a NOTE (it does not stop Approve), not a finding
+  const dup = page(work("Benchmarked your Google listing against the leading shops near you."), next("Compare your listing with real competing shops."));
+  assert.deepEqual(g(dup), [], "a repeated priority does not block");
+  assert.ok(has(consistencyNotes({ headline: [], client: { name: "Huncho Tints LLC" }, month: "2026-10" } as never, dup), /repeats what this month's work list already says/));
+  assert.deepEqual(consistencyOf({ headline: [], client: { name: "Huncho Tints LLC" }, month: "2026-10" } as never, dup).findings, []);
+  assert.equal(consistencyOf({ headline: [], client: { name: "Huncho Tints LLC" }, month: "2026-10" } as never, dup).notes?.length, 1);
   assert.ok(has(g(page(work("Added photos."), next("We cleaned up your Google listing name."))), /is written as finished work/));
   assert.ok(has(g(page(work("Added photos."), next("Confirm and correct Huncho's Friday closing time."))), /third person/));
   assert.ok(has(g(page(work("Added photos."), next(ROCHESTER))), /has the agency/));
