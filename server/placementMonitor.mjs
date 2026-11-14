@@ -46,6 +46,7 @@ import { Worker } from "node:worker_threads";
 import { itemAfterCheck, newLiveAt, placementAlerts } from "../src/lib/placement/diff.ts";
 import { linkLiveAnnotation } from "../src/lib/placement/results.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
+import { ownListingOf, pointsToOf } from "../src/lib/linkplan/gbpListing.ts";
 import { rowFromCheck, checkerStateOfRow } from "../src/lib/pr/syndicationRows.ts";
 import { assertPublicUrl } from "./syndication.mjs";
 import { createPageFetch } from "./placementWorker.mjs";
@@ -393,7 +394,7 @@ export function createPlacementMonitor({ vault, files = null, indexer = null, ch
       const p = projects.get(item.projectId);
       const domain = p && projectDomain(p);
       if (!domain) continue;
-      out.push({ table: "linkPlanItem", id: item.id, key: `linkPlanItem:${item.id}`, projectId: item.projectId, project: p.name, domain, url: item.liveUrl, targetPage: item.targetPage, anchorText: item.anchorText, lastAt: item.lastCheck?.checkedAt ?? 0, prev: item.lastCheck, row: item });
+      out.push({ table: "linkPlanItem", id: item.id, key: `linkPlanItem:${item.id}`, projectId: item.projectId, project: p.name, domain, url: item.liveUrl, targetPage: item.targetPage, anchorText: item.anchorText, pointsTo: pointsToOf(item), ownListing: ownListingOf(p), lastAt: item.lastCheck?.checkedAt ?? 0, prev: item.lastCheck, row: item });
     }
     for (const s of tables.syndication || []) {
       if (!s?.url) continue;
@@ -514,6 +515,7 @@ export function createPlacementMonitor({ vault, files = null, indexer = null, ch
         domain: t.domain,
         targetPage: t.targetPage,
         anchorText: t.anchorText,
+        ...(item ? { pointsTo: t.pointsTo, ownListing: t.ownListing } : {}),
         prev: t.prev,
         wantVersion: item,
         noLive: item && !hasLiveVersion(snap.tables, t.id),

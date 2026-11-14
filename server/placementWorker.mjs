@@ -65,7 +65,7 @@ const unreachable = (result, error) => ({ ...result, found: false, outcome: "unr
  * @returns {Promise<{ result: object, changed: boolean, version?: object, gz?: Uint8Array }>}
  */
 export async function performCheck(job, fetchImpl = createPageFetch()) {
-  const detailed = await checkPlacementDetailed(job.url, job.domain, { targetPage: job.targetPage, anchorText: job.anchorText, fetchImpl });
+  const detailed = await checkPlacementDetailed(job.url, job.domain, { targetPage: job.targetPage, anchorText: job.anchorText, pointsTo: job.pointsTo, ownListing: job.ownListing, fetchImpl });
   let result = detailed.result;
   const sc = result.statusCode;
   if (result.outcome !== "unreachable" && !result.found) {

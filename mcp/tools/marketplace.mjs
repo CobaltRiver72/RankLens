@@ -5,6 +5,7 @@ import { z } from "zod";
 import { liveAtPatch, linkLiveAnnotation, isoDay } from "../../src/lib/placement/results.ts";
 import { LINK_PLAN_STATUSES, PLANNED_PLACEMENTS, PLAN_ANCHOR_TYPES, linkBudgetId, linkPlanItemId, linkPlanTotals } from "../../src/lib/linkplan/model.ts";
 import { vendorPriceFill } from "../../src/lib/linkplan/fromVendor.ts";
+import { POINTS_TO, POINTS_TO_LABEL, hasOwnListing, listingTargetUrl, matchOwnListing, ownListingOf, parseListingUrl, pointsToCounts, pointsToOf } from "../../src/lib/linkplan/gbpListing.ts";
 import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
 import { vendorIsUntagged, vendorNeedsData } from "../../src/lib/marketplace/types.ts";
 import { loadFromVault } from "../vaultSource.mjs";
@@ -22,6 +23,7 @@ import { pageAnchorStats } from "./placement.mjs";
 const VENDOR_STATUS = z.enum(["available", "shortlisted", "contacted", "purchased", "rejected"]);
 const PLAN_STATUS = z.enum(LINK_PLAN_STATUSES);
 const ANCHOR_TYPE = z.enum(PLAN_ANCHOR_TYPES);
+const POINTS_TO_ENUM = z.enum(POINTS_TO).describe("What the link points to: website (a page of the client's site), listing (the client's own Google listing, filled from Client → Location) or both. Items made before this field existed are website links.");
 const PLANNED_PLACEMENT = z.enum(PLANNED_PLACEMENTS).describe("Where on the page the link is planned to sit (contract §15.2): article, sidebar, footer, author-bio or other. LinkMap reads it with the article.");
 const DAY_MS = 86_400_000;
 /** Plan statuses whose link is (or will be) on the page, for anchor-mix purposes. */
@@ -98,6 +100,7 @@ export const showPlanItem = (i) => ({
   id: i.id,
   month: i.month,
   status: i.status,
+  pointsTo: pointsToOf(i),
   targetPage: i.targetPage,
   anchorType: i.anchorType,
   anchorText: i.anchorText ?? null,
@@ -130,10 +133,65 @@ function withLiveAnnotation(ops, item, now, { replace = false } = {}) {
 async function budgetedWrite(tables,mutate,{dryRun}){
  const preview=await writeTables(tables,mutate,{dryRun:true});const change=preview.changes.find(c=>c.table==='linkPlanItem');
  const packageBudget=await packageCall('/api/client-package/budget',{client:change.after.projectId,month:change.after.month,candidate:change.after});
+ // A move to another month: the month it leaves is re-checked too, without the link (a cancelled copy takes it out of that month's sum).
+ const moved=!!change.before&&change.before.month!==change.after.month;
+ const packageBudgetFrom=moved?await packageCall('/api/client-package/budget',{client:change.before.projectId,month:change.before.month,candidate:{...change.before,status:'cancelled'}}):undefined;
  const increased=!change.before||['price','fees','currency','month','projectId'].some(k=>change.before[k]!==change.after[k])||change.after.status==='ordered'&&change.before.status!=='ordered';
  if(!dryRun&&packageBudget.hardBlocked&&increased)throw Error(packageBudget.warnings.join(' '));
- return {...(dryRun?preview:await writeTables(tables,mutate,{dryRun:false})),packageBudget};
+ return {...(dryRun?preview:await writeTables(tables,mutate,{dryRun:false})),packageBudget,...(moved?{packageBudgetFrom}:{})};
 }
+
+/**
+ * The Link Plan budget of both months a link moved between, read back as the plan stands once the move is made (dry run or not): what is planned and
+ * committed in each month, the month's own budget, and what is left. Null for a month when nothing moved.
+ */
+export function moveBudgets(items, budgets, before, after) {
+  if (!before || before.month === after.month) return null;
+  const view = (month) => {
+    const mi = items.filter((i) => i.projectId === after.projectId && i.month === month && i.id !== after.id).concat(after.month === month ? [after] : []);
+    const budget = budgets.find((b) => b.id === linkBudgetId(after.projectId, month));
+    const cur = budget?.currency;
+    const totals = linkPlanTotals(mi, cur);
+    return {
+      month,
+      links: totals.items,
+      plannedTotal: totals.planned,
+      committed: totals.committed,
+      budget: budget ? { amount: budget.amount, currency: budget.currency } : null,
+      remaining: budget ? +(budget.amount - totals.committed).toFixed(2) : null,
+      overBudget: budget ? totals.planned > budget.amount : false,
+      byPointsTo: totals.byPointsTo,
+    };
+  };
+  return { from: view(before.month), to: view(after.month) };
+}
+
+/** The listing side of a new or changed link: refuses when the client has no listing saved, or the address given is not the client's own. */
+function listingTarget(p, given) {
+  const own = ownListingOf(p);
+  if (!hasOwnListing(own)) throw new Error(`${p.name} has no Google listing saved: add its Maps link (or confirm its shop pin) in Client → Location first.`);
+  if (given) {
+    const g = parseListingUrl(given);
+    if (!g.isListing) throw new Error("That is not a Google listing address. Leave targetPage out for a Google listing link: it is filled from the client's saved listing.");
+    if (!g.needsResolve && !matchOwnListing(g.ids, own.ids)) throw new Error(`That Google listing is not ${p.name}'s own saved listing. A listing link always points to the client's own listing: leave targetPage out.`);
+  }
+  return { own, url: listingTargetUrl(own) };
+}
+/** What a check found, in a sentence, by what the link was planned to point to. */
+export function checkSaid(check, item) {
+  const kind = pointsToOf(item);
+  const both = check.pointsTo === "both" ? ` Website link: ${check.site?.found ? (check.site.ok ? "yes" : "yes, but not the planned page or not dofollow") : "no"}. Google listing link: ${check.listing?.found ? "yes" : "no"}.` : "";
+  const other = check.listing?.otherBusiness?.length ? ` FLAGGED: the page also links to ${check.listing.otherBusiness.length} Google listing${check.listing.otherBusiness.length === 1 ? "" : "s"} of another business.` : "";
+  if (check.outcome === "unreachable") return `the page could not be fetched (${check.error}); status left as it was`;
+  if (kind === "listing") return (check.outcome === "verified" ? `the page links to the client's own Google listing (matched on ${check.listing?.matchedBy})` : check.listing?.note ? check.listing.note : "no link to the client's own Google listing on that page") + other;
+  if (kind === "both") return (check.outcome === "verified" ? "the page links to the planned page, dofollow, and to the client's own Google listing" : check.outcome === "lost" ? "no link to the client's site or to its Google listing on that page" : "only one of the two planned links is on that page") + both + other;
+  return ({
+    verified: "the page links to the target page, dofollow",
+    "wrong-target": `the page links to the client, but to ${check.resolvedUrl ?? check.linkUrl}, not ${item?.targetPage}`,
+    lost: check.found ? `the only link to the client is ${check.rel}` : "no link to the client on that page",
+  }[check.outcome] ?? "") + (check.detected?.listing ? ` (it also links to the client's own Google listing: this link could be tagged ${check.detected.suggestedPointsTo})` : "") + other;
+}
+
 export function registerMarketplaceTools(server) {
   server.registerTool(
     "list_vendors",
@@ -235,7 +293,8 @@ export function registerMarketplaceTools(server) {
   );
 
   const PLAN_FIELDS = {
-    targetPage: z.string().min(1).max(2000),
+    pointsTo: POINTS_TO_ENUM,
+    targetPage: z.string().min(1).max(2000).optional().describe("The website page. Required for website and both; leave it out for a Google listing link (it is the client's own saved listing)."),
     anchorType: ANCHOR_TYPE,
     anchorText: z.string().max(300).optional(),
     plannedPlacement: PLANNED_PLACEMENT.optional(),
@@ -256,12 +315,18 @@ export function registerMarketplaceTools(server) {
     {
       title: "Plan a link",
       description:
-        "Plan a link for a client and month: target page, anchor type and text, vendor, price, status. Optionally creates and links a Work Plan item. Idempotent with dedupeKey. TRACKING FIRST: refused with \"Tracking isn't ready for <client>: missing X, Y\" until the client's tracking is set up (onboarding_status) or Kalraj unlocks it in the app.",
+        "Plan a link for a client and month: what it points to (pointsTo: website, listing or both), target page (a website page; a Google listing link needs none), anchor type and text, vendor, price, status. Optionally creates and links a Work Plan item. Idempotent with dedupeKey. TRACKING FIRST: refused with \"Tracking isn't ready for <client>: missing X, Y\" until the client's tracking is set up (onboarding_status) or Kalraj unlocks it in the app.",
       inputSchema: { project: PROJECT, month: MONTH, ...PLAN_FIELDS, dryRun: DRY_RUN },
     },
     guarded(async ({ project, month, dryRun, vendor, createWorkItem, ...a }) => {
       const p = await resolveProject(project);
       await assertTrackingReady(p);
+      // What it points to: a listing link takes the client's own saved listing as its target; website and both need a page.
+      if (a.pointsTo !== "listing" && !a.targetPage) throw new Error(`A ${POINTS_TO_LABEL[a.pointsTo].toLowerCase()} link needs targetPage (the website page).`);
+      if (a.pointsTo !== "website") {
+        const lt = listingTarget(p, a.pointsTo === "listing" ? a.targetPage : undefined);
+        if (a.pointsTo === "listing") a.targetPage = lt.url;
+      }
       // Where the price came from (given, the vendor's price on file, or none), and any warning about the vendor, for the answer.
       let fill = null;
       let vendorWarning = null;
@@ -284,13 +349,14 @@ export function registerMarketplaceTools(server) {
             ops.push({
               op: "insert",
               table: "workItem",
-              row: { id: workItemId, projectId: p.id, area: "offpage", kind: "link-purchase", title: `Paid placement → ${a.targetPage}${site ? ` (${site.vendorDomain})` : ""}`, subjectKind: "domain", subjectValue: site?.vendorDomain, status: "planned", priority: "medium", plannedFor: month, createdBy: CLAUDE, updatedBy: CLAUDE, evidence: a.evidence, createdAt: now, updatedAt: now },
+              row: { id: workItemId, projectId: p.id, area: "offpage", kind: a.pointsTo === "listing" ? "gbp-links" : "link-purchase", title: a.pointsTo === "listing" ? `Google listing link${site ? ` (${site.vendorDomain})` : ""}` : `Paid placement → ${a.targetPage}${site ? ` (${site.vendorDomain})` : ""}`, subjectKind: "domain", subjectValue: site?.vendorDomain, status: "planned", priority: "medium", plannedFor: month, createdBy: CLAUDE, updatedBy: CLAUDE, evidence: a.evidence, createdAt: now, updatedAt: now },
             });
           }
           const row = {
             id,
             projectId: p.id,
             month,
+            pointsTo: a.pointsTo,
             targetPage: a.targetPage,
             anchorType: a.anchorType,
             anchorText: a.anchorText,
@@ -341,11 +407,14 @@ export function registerMarketplaceTools(server) {
     "update_link_plan_item",
     {
       title: "Update a planned link",
-      description: "Change a planned link's status (planned, ordered, live, verified, lost, cancelled), live URL, price, anchor, planned placement (article, sidebar, footer, author-bio, other), vendor (a Marketplace vendor or any site's domain) or notes. Never deleted: cancel instead.",
+      description: "Change a planned link's status (planned, ordered, live, verified, lost, cancelled), live URL, price, anchor, planned placement (article, sidebar, footer, author-bio, other), vendor (a Marketplace vendor or any site's domain), notes, what it points to (pointsTo: website, listing, both), its MONTH (month: yyyy-mm, to move it to another month) or its work item (workItemId; null unlinks it). Moving a link to another month: dry run first (dryRun: true), read the item back, and the answer re-checks the budget of BOTH months (packageBudget for the new month, packageBudgetFrom for the one it leaves, and monthBudgets with what each month has planned, committed and left). Never deleted: cancel instead.",
       inputSchema: {
         id: z.string(),
         vendor: z.string().max(300).optional().describe("A Marketplace vendor (id or domain), or any site's domain (kept as the domain, like the app)."),
         status: PLAN_STATUS.optional(),
+        month: MONTH.optional().describe("Move the link to this month (yyyy-mm). Its price counts against that month's budget from then on; the month it leaves gets it back."),
+        workItemId: z.string().nullable().optional().describe("Link the planned link to this work item (it must be the same client's). null unlinks it."),
+        pointsTo: POINTS_TO_ENUM.optional().describe("Change what the link points to. Listing and both need the client's own Google listing saved (Client → Location); a listing link's target becomes that listing."),
         liveUrl: z.string().max(2000).optional(),
         price: z.number().min(0).optional(),
         anchorType: ANCHOR_TYPE.optional(),
@@ -360,8 +429,9 @@ export function registerMarketplaceTools(server) {
     },
     guarded(async ({ id, dryRun, vendor, ...patch }) => {
       const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+      const projects = await allProjects();
       const out = await budgetedWrite(
-        ["linkPlanItem", "linkVendor", "annotation"],
+        ["linkPlanItem", "linkVendor", "annotation", "workItem"],
         (t) => {
           const cur = (t.linkPlanItem || []).find((i) => i.id === id);
           if (!cur) throw new Error(`No planned link with id ${id}.`);
@@ -369,6 +439,21 @@ export function registerMarketplaceTools(server) {
           const site = vendor ? planVendor(t.linkVendor || [], vendor) : null;
           const row = { ...cur, ...clean, ...(site ? { vendorId: site.vendorId, vendorDomain: site.vendorDomain } : {}), updatedBy: CLAUDE, updatedAt: now };
           if (row.plannedPlacement === null) delete row.plannedPlacement;
+          // Another work item: the same client's, or none.
+          if (clean.workItemId === null) delete row.workItemId;
+          else if (clean.workItemId && !(t.workItem || []).some((w) => w.id === clean.workItemId && w.projectId === cur.projectId)) throw new Error(`No work item ${clean.workItemId} for this link's client.`);
+          // What it points to. A listing link's target is the client's own saved listing; leaving listing takes a website page.
+          const was = pointsToOf(cur);
+          const now_ = clean.pointsTo ?? was;
+          if (clean.pointsTo || (clean.targetPage && now_ !== "website")) {
+            const pr = projects.find((x) => x.id === cur.projectId);
+            if (!pr) throw new Error("The link's client was not found.");
+            if (now_ !== "website") {
+              const lt = listingTarget(pr, now_ === "listing" ? clean.targetPage : undefined);
+              if (now_ === "listing") row.targetPage = lt.url;
+            }
+            if (now_ !== "listing" && was === "listing" && !clean.targetPage) throw new Error("This link pointed to the Google listing: give the website page (targetPage) it should point to now.");
+          }
           // Its live date the first time it goes live (or the day given), and that date on the client's timeline.
           if (!clean.liveAt) Object.assign(row, liveAtPatch(cur, row, isoDay(now)));
           return { ops: withLiveAnnotation([{ op: "put", table: "linkPlanItem", row }], row, now, { replace: !!clean.liveAt }) };
@@ -376,13 +461,19 @@ export function registerMarketplaceTools(server) {
         { dryRun },
       );
       // Ordering with no placement kit is allowed (vendor-written links exist) but worth saying (round 7, S3).
-      const after = out.changes[0].after;
+      const change = out.changes.find((c) => c.table === "linkPlanItem");
+      const after = change.after;
       const packageBudget=out.packageBudget;
-      const ordering = ["ordered", "live", "verified"].includes(after.status) && !["ordered", "live", "verified", "wrong-target", "lost"].includes(out.changes[0].before?.status);
+      const ordering = ["ordered", "live", "verified"].includes(after.status) && !["ordered", "live", "verified", "wrong-target", "lost"].includes(change.before?.status);
       const hasKit = ordering ? ((await readTables(["placementKit"])).tables.placementKit || []).some((k) => k.linkPlanItemId === after.id) : true;
+      // A move: both months' budgets, read back as the plan stands with the link moved.
+      const moved = change.before && change.before.month !== after.month;
+      const monthBudgets = moved ? (({ tables }) => moveBudgets(tables.linkPlanItem || [], tables.linkBudget || [], change.before, after))(await readTables(["linkPlanItem", "linkBudget"])) : null;
+      const said = moved ? `${dryRun ? "Would move" : "Moved"} the planned link from ${change.before.month} to ${after.month}` : `${dryRun ? "Would set the planned link to" : "Planned link is now"} ${after.status}`;
       return json({
-        ...writeReport(`${dryRun ? "Would set the planned link to" : "Planned link is now"} ${after.status}.`, out),
+        ...writeReport(`${said}${moved ? ` (it is ${after.status})` : ""}.`, out),
         item: showPlanItem(after),packageBudget,
+        ...(moved ? { movedFrom: change.before.month, packageBudgetFrom: out.packageBudgetFrom, monthBudgets } : {}),
         ...(hasKit ? {} : { warnings: ["No placement kit: no author, copy or checks on record for this link."] }),
       });
     }),
@@ -392,10 +483,10 @@ export function registerMarketplaceTools(server) {
     "link_plan",
     {
       title: "Link plan",
-      description: "A client's planned and bought links for a month (or every month), with the month's budget, what is committed (ordered or later) and what is left. Each link carries its price, fees, paid date, invoice reference and its placement kit's status (get_placement_kit reads the kit).",
-      inputSchema: { project: PROJECT, month: MONTH.optional(), includeCancelled: z.boolean().optional() },
+      description: "A client's planned and bought links for a month (or every month), with the month's budget, what each link points to (pointsTo) and the split counts, what is committed (ordered or later) and what is left. Each link carries its price, fees, paid date, invoice reference and its placement kit's status (get_placement_kit reads the kit).",
+      inputSchema: { project: PROJECT, month: MONTH.optional(), includeCancelled: z.boolean().optional(), pointsTo: POINTS_TO_ENUM.optional().describe("Only links that point to this: website, listing (the client's Google listing) or both. The month's budget and counts stay the whole month's; `byPointsTo` splits the counts and `shown` says how many rows the filter kept.") },
     },
-    guarded(async ({ project, month, includeCancelled }) => {
+    guarded(async ({ project, month, includeCancelled, pointsTo }) => {
       const p = await resolveProject(project);
       const { tables } = await readTables(["linkPlanItem", "linkBudget", "placementKit"]);
       const kits = new Map((tables.placementKit || []).filter((k) => k.projectId === p.id).map((k) => [k.linkPlanItemId, k]));
@@ -413,7 +504,10 @@ export function registerMarketplaceTools(server) {
           remaining: budget ? +(budget.amount - totals.committed).toFixed(2) : null,
           overBudget: budget ? totals.planned > budget.amount : false,
           byStatus: totals.byStatus,
-          items: mi.filter((i) => includeCancelled || i.status !== "cancelled").map((i) => ({ ...showPlanItem(i), kit: kits.has(i.id) ? { id: kits.get(i.id).id, status: kits.get(i.id).status, checkedAt: kits.get(i.id).checkedAt ? new Date(kits.get(i.id).checkedAt).toISOString() : null } : null })),
+          // FIX 16: links not cancelled, by what they point to (Google listing / Website / Both).
+          byPointsTo: totals.byPointsTo,
+          ...(pointsTo ? { shown: mi.filter((i) => (includeCancelled || i.status !== "cancelled") && pointsToOf(i) === pointsTo).length, pointsTo } : {}),
+          items: mi.filter((i) => (includeCancelled || i.status !== "cancelled") && (!pointsTo || pointsToOf(i) === pointsTo)).map((i) => ({ ...showPlanItem(i), kit: kits.has(i.id) ? { id: kits.get(i.id).id, status: kits.get(i.id).status, checkedAt: kits.get(i.id).checkedAt ? new Date(kits.get(i.id).checkedAt).toISOString() : null } : null })),
         };
       });
       return json({ project: projectRef(p), months: perMonth });
@@ -468,7 +562,7 @@ export function registerMarketplaceTools(server) {
       if (!p) throw new Error("Pass project or planItemId so the client's domain is known.");
       const domain = projectDomain(p);
       if (!domain) throw new Error(`${p.name} has no domain on file.`);
-      const check = await checkPlacement(liveUrl, domain, { targetPage: item?.targetPage, anchorText: item?.anchorText, fetchImpl: placementFetch() });
+      const check = await checkPlacement(liveUrl, domain, { targetPage: item?.targetPage, anchorText: item?.anchorText, pointsTo: pointsToOf(item), ownListing: ownListingOf(p), fetchImpl: placementFetch() });
       if (!item) return json({ project: projectRef(p), liveUrl, check, saved: false, note: "No plan item matched; nothing was saved." });
       const out = await writeTables(
         ["linkPlanItem", "annotation"],
@@ -484,12 +578,7 @@ export function registerMarketplaceTools(server) {
         },
         { dryRun },
       );
-      const said = {
-        verified: "the page links to the target page, dofollow",
-        "wrong-target": `the page links to the client, but to ${check.resolvedUrl ?? check.linkUrl}, not ${item.targetPage}`,
-        lost: check.found ? `the only link to the client is ${check.rel}` : "no link to the client on that page",
-        unreachable: `the page could not be fetched (${check.error}); status left as it was`,
-      }[check.outcome];
+      const said = checkSaid(check, item);
       return json({
         project: projectRef(p),
         liveUrl,

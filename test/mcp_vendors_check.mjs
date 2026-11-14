@@ -137,12 +137,12 @@ try {
 
   // 3. Plan items, a kit, costs, link_plan's new fields, get_placement_kit.
   log("\n3. Link plan + kit");
-  const planA = await call("create_link_plan_item", { project: P1.id, month: M0, targetPage: "https://vendor-test.invalid/ceramic-coating/", anchorType: "branded", anchorText: "Vendor Test Detailer", vendor: "priced-blog.example", price: 120, status: "ordered", dedupeKey: "a" });
-  const planB = await call("create_link_plan_item", { project: P1.id, month: M1, targetPage: "https://vendor-test.invalid/", anchorType: "naked", vendor: "new-vendor.example", price: 75, status: "ordered", dedupeKey: "b" });
-  const planC = await call("create_link_plan_item", { project: P2.id, month: M0, targetPage: "https://second-vendor.invalid/", anchorType: "generic", vendor: "priced-blog.example", price: 200, currency: "EUR", status: "ordered", dedupeKey: "c" });
-  const planD = await call("create_link_plan_item", { project: P1.id, month: M5, targetPage: "https://vendor-test.invalid/", anchorType: "generic", vendor: "old-vendor.example", price: 500, status: "ordered", dedupeKey: "d" });
-  await call("create_link_plan_item", { project: P1.id, month: M0, targetPage: "https://vendor-test.invalid/", anchorType: "generic", vendor: "priced-blog.example", price: 60, dedupeKey: "e" }); // planned only: not spend
-  const planF = await call("create_link_plan_item", { project: P2.id, month: M1, targetPage: "https://second-vendor.invalid/", anchorType: "generic", vendor: "x-cancelled.example", price: 90, status: "cancelled", dedupeKey: "f" });
+  const planA = await call("create_link_plan_item", { pointsTo: "website", project: P1.id, month: M0, targetPage: "https://vendor-test.invalid/ceramic-coating/", anchorType: "branded", anchorText: "Vendor Test Detailer", vendor: "priced-blog.example", price: 120, status: "ordered", dedupeKey: "a" });
+  const planB = await call("create_link_plan_item", { pointsTo: "website", project: P1.id, month: M1, targetPage: "https://vendor-test.invalid/", anchorType: "naked", vendor: "new-vendor.example", price: 75, status: "ordered", dedupeKey: "b" });
+  const planC = await call("create_link_plan_item", { pointsTo: "website", project: P2.id, month: M0, targetPage: "https://second-vendor.invalid/", anchorType: "generic", vendor: "priced-blog.example", price: 200, currency: "EUR", status: "ordered", dedupeKey: "c" });
+  const planD = await call("create_link_plan_item", { pointsTo: "website", project: P1.id, month: M5, targetPage: "https://vendor-test.invalid/", anchorType: "generic", vendor: "old-vendor.example", price: 500, status: "ordered", dedupeKey: "d" });
+  await call("create_link_plan_item", { pointsTo: "website", project: P1.id, month: M0, targetPage: "https://vendor-test.invalid/", anchorType: "generic", vendor: "priced-blog.example", price: 60, dedupeKey: "e" }); // planned only: not spend
+  const planF = await call("create_link_plan_item", { pointsTo: "website", project: P2.id, month: M1, targetPage: "https://second-vendor.invalid/", anchorType: "generic", vendor: "x-cancelled.example", price: 90, status: "cancelled", dedupeKey: "f" });
   await call("record_cost", { id: planA.item.id, fees: 10, paidAt: `${M0}-02`, invoiceRef: "INV-1001" });
   await call("record_cost", { id: planB.item.id, paidAt: `${M1}-03` });
   await call("update_link_plan_item", { id: planA.item.id, status: "verified" });

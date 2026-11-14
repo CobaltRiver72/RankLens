@@ -2204,14 +2204,14 @@ to the vendor). Nothing is deleted: a link not going ahead is "Cancelled".
 *Header*: **Month** dropdown and **Plan a link**.
 *Tracking first* (added 2026-10-23): while the client's tracking is not ready (Client → Setup) and Kalraj has not unlocked it, a banner says "Tracking isn't ready for <client>: missing X, Y. Finish setup →" and **Plan a link** (here, in the Link Marketplace dialog, in Compare's link gap, in AI Sources and in What it takes), **Add**, and **Save kit** for a NEW placement kit are disabled. Reading, checks and kits already saved stay open. MCP: `create_link_plan_item` and `create_placement_kit` refuse with the same sentence.
 
-*Plan a link form*: Target page (pick the kind first: **Keyword targets** (pages tracked keywords aim at, with those keywords), **Services**, **Locations**, **Blog**, **Main pages**, **Other**, each with its count; then the page, with search and **Show all**; a kind read from the sitemap and not confirmed says "kind guessed"; or type the URL), Anchor type (Branded, Partial, Exact, Naked, Generic), Anchor text, Planned placement (Not
+*Plan a link form*: **Points to** comes first and must be chosen (FIX 16): **Website page**, **Google listing** (the client's own saved listing from Client → Location: no page to pick) or **Both**. A client with no listing saved cannot plan a Google listing or Both link. Then Target page (website and both only; pick the kind first: **Keyword targets** (pages tracked keywords aim at, with those keywords), **Services**, **Locations**, **Blog**, **Main pages**, **Other**, each with its count; then the page, with search and **Show all**; a kind read from the sitemap and not confirmed says "kind guessed"; or type the URL), Anchor type (Branded, Partial, Exact, Naked, Generic), Anchor text, Planned placement (Not
 decided, article, sidebar, footer, author bio, other), Vendor domain, Price, Currency, **Add** / **Cancel**. Under the price: the
 month's budget, what is planned so far and what is left after this link, with a warning (never a block) when it goes over, and a
 note when the price is in another currency than the budget (it is not added in). Free: it only plans the link. The same form
 opens from the Link Marketplace (below), started on a vendor.
 
 *Budget card*: **Budget for <month>** with **Save**, Committed (ordered or later, with fees), Left, and everything planned this
-month (warns when over the budget).
+month (warns when over the budget), and the month's links split by what they point to (Google listing · Website · Both).
 
 *LinkMap panel*
 - **Send to LinkMap** switch: off for every client; turning it on asks **Yes, turn it on** / **Cancel**. Only changes from then
@@ -2225,9 +2225,9 @@ month (warns when over the budget).
   a second click. An approved page becomes one Work Plan item; nothing changes on the site.
 - **Copy redirect list (N)** and **Verify redirects** (free trace of each approved 301).
 
-*Table controls*: who made it (everyone / Claude), **Show cancelled**, search, Filters, Columns, **Export**.
+*Table controls*: who made it (everyone / Claude), **Points to** (all / Website page / Google listing / Both, with counts), **Show cancelled**, search, Filters, Columns, **Export**.
 
-*Table*: Target page (click to see its backlinks), Anchor, Vendor, Price, **Status** dropdown (Planned, Ordered, Live,
+*Table*: Target page (click to see its backlinks; a Google listing link says "Google listing"), **Points to**, Anchor, Vendor, Price, **Status** dropdown (Planned, Ordered, Live,
 Verified, Wrong target, Lost, Cancelled), Live URL, Last check (rel, where it lands, anchor match), LinkMap value / ROI (an
 estimate), **Open kit**, Work item (**Open**). Moving to Ordered is blocked if the kit has a hard block, and warns if there is
 no kit.
@@ -2250,6 +2250,7 @@ no kit.
 - **Copy for the order form**: a copy button on every field.
 - **Author profiles**: add, edit, archive or restore real people (name, bio used word for word, where they were confirmed,
   headshot, social profiles with evidence).
+- **Month, work item and what it points to** (FIX 16): move the link to another month (its price leaves one month's budget and joins the other's; the card shows both months' budgets before **Save**), link it to a work item of the same client, or change **Points to**. Nothing is cancelled or re-created; the link keeps its id, status and checks.
 - **Where on the page** dropdown (saved at once).
 - **Costs**: Price, Fees, Currency, Paid on, Invoice / receipt number (never card or bank details), **Save costs**, **Attach
   invoice (PDF or image)**.

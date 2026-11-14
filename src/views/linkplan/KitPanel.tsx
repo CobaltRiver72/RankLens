@@ -35,6 +35,7 @@ import { useClassifier, useReportLinks } from "@/views/backlinks/Anchors";
 import { ChecksList } from "./ChecksList";
 import { LinkCosts } from "./LinkCosts";
 import { PlannedPlacementField } from "./PlannedPlacementField";
+import { PlanItemFields } from "./PlanItemFields";
 import { LinkResults } from "./LinkResults";
 import { PlacementScoreCard } from "@/components/LinkmapScore";
 import { KitAuthors, AuthorForm, useAuthors } from "./KitAuthors";
@@ -66,6 +67,7 @@ export function KitPanel({ item, onClose }: { item: LinkPlanItem; onClose: () =>
         <div className="flex-1 overflow-y-auto p-4">
           <KitEditor item={item} onUnsaved={setUnsaved} />
           <div className="mt-6 space-y-6 border-t pt-4">
+            <PlanItemFields item={item} />
             <PlannedPlacementField item={item} />
             <LinkCosts item={item} />
             <PlacementScoreCard projectId={item.projectId} itemId={item.id} live={item.status === "live" || item.status === "verified"} />

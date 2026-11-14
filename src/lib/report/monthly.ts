@@ -30,6 +30,7 @@ import { addDays } from "../placement/results.ts";
 import { publicationCampaigns, type PublicationCampaign } from "../pr/publicationEvidence.ts";
 import { publicationObservationDay, publicationStateOfRow, monthSyndicationReport, type SyndicationRecord } from "../pr/syndicationRows.ts";
 import { pageKey } from "../rank/trackedPositions.ts";
+import { pointsToOf } from "../linkplan/gbpListing.ts";
 import type { LinkPlanItem, PrRelease } from "../db.ts";
 import { OPEN_ISSUE_STATUSES } from "../issues/model.ts";
 import { issuesHeadline, renderIssuesMonthHtml, type IssuesMonth } from "../issues/month.ts";
@@ -258,7 +259,7 @@ const perDay = (t: Totals | null | undefined, from: { start: string; end: string
 /** Work the client report never shows: disavowing links is not a service RankLens offers or reports. */
 export const isReportableWork = (w: { kind: string; title: string }) => w.kind !== "disavow" && !/disavow/i.test(w.title);
 
-export interface ReportLinkEvidence {vendor:string;status:string;target:string;anchor:string;liveUrl?:string;cost:string;liveAt?:string;evidenceOn?:string;dateBasis?:string}
+export interface ReportLinkEvidence {vendor:string;status:string;/** What the link points to (FIX 16). Absent: a website link. For a link to the Google listing `target` is the words "Google listing". */pointsTo?:'website'|'listing'|'both';target:string;anchor:string;liveUrl?:string;cost:string;liveAt?:string;evidenceOn?:string;dateBasis?:string}
 export interface ReportPublicationUpdate {releaseId?:string;headline:string;kind:"submitted"|"verified-copy"|"owner-confirmed-copy";on:string;url?:string}
 export interface ClientReport {
   dataStates?: ReportDataStates;
@@ -310,6 +311,8 @@ export interface ClientReport {
     paid: string;
     costPerVerified: string;
     items: ReportLinkEvidence[];
+    /** Links by what they point to; a link planned for both is counted on each side (FIX 16). */
+    bySide?: Record<'website'|'listing',{planned:number;live:number;verified:number}>;
     afterMonth?: ReportLinkEvidence[];
     undated?: {vendor:string;target:string;status:string}[];
     sourceTimeZone?: string;
@@ -505,12 +508,21 @@ export function buildReport(i: ReportInput): ClientReport {
   const monthlyLive=datedLinks.filter(l=>linkDay(l)!.slice(0,7)===i.month&&linkDay(l)!<=i.today);
   const laterLive=datedLinks.filter(l=>l.month<=i.month&&linkDay(l)!>monthEnd&&linkDay(l)!<=i.today);
   const undatedLinks=availableLinks.filter(l=>l.month<=i.month&&LIVEISH.has(l.status)&&!linkDay(l));
-  const linkRow=(l:LinkPlanItem):ReportLinkEvidence=>({vendor:l.vendorDomain??'another site',status:l.status,target:pathOf(l.targetPage),anchor:l.anchorText??'',...(l.liveUrl?{liveUrl:l.liveUrl}:{}),cost:formatMoney({[(l.currency||'USD').toUpperCase()]:(l.price??0)+(l.fees??0)}),...(validDay(l.liveAt)?{liveAt:validDay(l.liveAt)!}:{}),evidenceOn:linkDay(l)??undefined,dateBasis:validDay(l.liveAt)?'Recorded live date':'Verification recorded'});
+  const linkRow=(l:LinkPlanItem):ReportLinkEvidence=>({vendor:l.vendorDomain??'another site',status:l.status,...(pointsToOf(l)!=='website'?{pointsTo:pointsToOf(l)}:{}),target:pointsToOf(l)==='listing'?'Google listing':pathOf(l.targetPage),anchor:l.anchorText??'',...(l.liveUrl?{liveUrl:l.liveUrl}:{}),cost:formatMoney({[(l.currency||'USD').toUpperCase()]:(l.price??0)+(l.fees??0)}),...(validDay(l.liveAt)?{liveAt:validDay(l.liveAt)!}:{}),evidenceOn:linkDay(l)??undefined,dateBasis:validDay(l.liveAt)?'Recorded live date':'Verification recorded'});
   let links:ClientReport['links']=null;
   if(monthLinks.length||monthlyLive.length||laterLive.length||undatedLinks.length){
     const plannedSpend=spendSummary(monthLinks),measuredSpend=spendSummary(monthlyLive);
-    links={planned:monthLinks.length,live:monthlyLive.length,verified:measuredSpend.verifiedLinks,lostOrWrong:plannedSpend.lostOrWrong,committed:formatMoney(plannedSpend.committed),paid:formatMoney(plannedSpend.paid),costPerVerified:formatMoney(measuredSpend.costPerVerifiedAllIn),items:monthlyLive.map(linkRow),afterMonth:laterLive.map(linkRow),undated:undatedLinks.map(l=>({vendor:l.vendorDomain??'another site',target:pathOf(l.targetPage),status:l.status})),sourceTimeZone:getOwnerZone()};
-    if(measuredSpend.verifiedLinks)head(60,`${measuredSpend.verifiedLinks} link${measuredSpend.verifiedLinks===1?' was':'s were'} checked and confirmed live in ${monthLabel(i.month)}.`);
+    links={planned:monthLinks.length,live:monthlyLive.length,verified:measuredSpend.verifiedLinks,lostOrWrong:plannedSpend.lostOrWrong,committed:formatMoney(plannedSpend.committed),paid:formatMoney(plannedSpend.paid),costPerVerified:formatMoney(measuredSpend.costPerVerifiedAllIn),items:monthlyLive.map(linkRow),afterMonth:laterLive.map(linkRow),undated:undatedLinks.map(l=>({vendor:l.vendorDomain??'another site',target:pointsToOf(l)==='listing'?'Google listing':pathOf(l.targetPage),status:l.status})),sourceTimeZone:getOwnerZone()};
+    // FIX 16: the two kinds are never mixed. A link planned for both counts on each side; the headline says each in its own words.
+    const sideOf=(rows:LinkPlanItem[],side:'website'|'listing')=>rows.filter(l=>side==='listing'?pointsToOf(l)!=='website':pointsToOf(l)!=='listing');
+    const verifiedIn=(rows:LinkPlanItem[])=>rows.filter(l=>l.status==='verified'||l.lastCheck?.outcome==='verified');
+    const verifiedLive=verifiedIn(monthlyLive);
+    links.bySide={website:{planned:sideOf(monthLinks,'website').length,live:sideOf(monthlyLive,'website').length,verified:sideOf(verifiedLive,'website').length},listing:{planned:sideOf(monthLinks,'listing').length,live:sideOf(monthlyLive,'listing').length,verified:sideOf(verifiedLive,'listing').length}};
+    const wv=links.bySide.website.verified,gv=links.bySide.listing.verified;
+    if(measuredSpend.verifiedLinks){
+      if(!gv)head(60,`${measuredSpend.verifiedLinks} link${measuredSpend.verifiedLinks===1?' was':'s were'} checked and confirmed live in ${monthLabel(i.month)}.`);
+      else head(60,`${[wv?`${wv} link${wv===1?'':'s'} to your website`:'',`${gv} link${gv===1?'':'s'} to your Google listing`].filter(Boolean).join(' and ')} ${wv+gv===1?'was':'were'} checked and confirmed live in ${monthLabel(i.month)}.`);
+    }
   }
   for(const l of datedLinks.filter(l=>l.month<=i.month&&linkDay(l)!>i.today))notes.push(`Publication needs review: a link to ${pathOf(l.targetPage)} has a future saved evidence date ${linkDay(l)}. It is outside this month's totals.`);
 
@@ -850,7 +862,15 @@ ${s.topQueries.some((q) => !q.branded) || bl?.clicks ? `<h3>Top searches</h3>${s
   const otherWork = side("other");
   if (offWork || otherWork) add("offpage", "offpageWork", `<section><h2>The off-page work</h2><p class="sub">Links, articles, listings and press: work done away from your website, on other sites and on your Google profile.</p>${offWork}${otherWork ? `<h3>Other work</h3>${otherWork}` : ""}</section>`);
   if (r.links) {
-    add("offpage", "links", `<section><h2>Links to your website</h2>${r.links.items.length ? table('<th>Site</th><th>Page linked</th><th>Link wording</th><th>Status</th>', r.links.items.map((l) => `<tr><td>${esc(l.vendor)}</td><td>${esc(pageName(l.target, { cap: true }))}</td><td>${esc(l.anchor)}</td><td>${esc(l.status.charAt(0).toUpperCase() + l.status.slice(1))}</td></tr>`).join("")) : ""}</section>`);
+    // FIX 16: links to the website and links to the Google listing are two tables, never one; a link planned for both is in each.
+    const web = r.links.items.filter((l) => l.pointsTo !== "listing");
+    const listing = r.links.items.filter((l) => l.pointsTo === "listing" || l.pointsTo === "both");
+    const status = (l: { status: string }) => l.status.charAt(0).toUpperCase() + l.status.slice(1);
+    if (!listing.length) {
+      add("offpage", "links", `<section><h2>Links to your website</h2>${r.links.items.length ? table('<th>Site</th><th>Page linked</th><th>Link wording</th><th>Status</th>', r.links.items.map((l) => `<tr><td>${esc(l.vendor)}</td><td>${esc(pageName(l.target, { cap: true }))}</td><td>${esc(l.anchor)}</td><td>${esc(status(l))}</td></tr>`).join("")) : ""}</section>`);
+    } else {
+      add("offpage", "links", `${web.length ? `<section><h2>Links to your website</h2>${table('<th>Site</th><th>Page linked</th><th>Link wording</th><th>Status</th>', web.map((l) => `<tr><td>${esc(l.vendor)}</td><td>${esc(pageName(l.target, { cap: true }))}</td><td>${esc(l.anchor)}</td><td>${esc(status(l))}</td></tr>`).join(""))}</section>` : ""}<section><h2>Links to your Google listing</h2>${table('<th>Site</th><th>Link wording</th><th>Status</th>', listing.map((l) => `<tr><td>${esc(l.vendor)}</td><td>${esc(l.anchor)}</td><td>${esc(status(l))}</td></tr>`).join(""))}</section>`);
+    }
   }
   if (r.pr) {
     add("offpage", "pr", `<section><h2>Press release</h2><p class="sub">Publication details come from saved evidence.</p>${table('<th>Release</th><th>Status</th>', r.pr.releases.map((p) => `<tr><td>${esc(p.headline)}</td><td>${esc(p.status.charAt(0).toUpperCase() + p.status.slice(1))}</td></tr>`).join(""))}</section>`);

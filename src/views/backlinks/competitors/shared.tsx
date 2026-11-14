@@ -186,7 +186,7 @@ export async function planLink(projectId: string, m: PageMatcher, from: PlanFrom
     ? `From Backlinks → Competitors. ${from.competitor} has this link on ${shown}${from.anchor ? `, anchor "${from.anchor}" (a model to write from, not to copy)` : ""}. Aimed at ${match && !match.home ? match.path : "your home page: no matching page"}: ${match?.reason ?? "no matching page"}.`
     : "From Backlinks → Competitors. The page they link to on the competitor's site is not known, so it is aimed at your home page.";
   // Keyed by month and site: a second click (or a visit later this month) finds the planned link instead of adding another.
-  await addLinkPlanItem({ projectId, month, targetPage: match?.url || m.home, anchorType: "branded", vendorDomain: from.domain, notes, dedupeKey: `compare:${month}:${from.domain}` });
+  await addLinkPlanItem({ projectId, month, pointsTo: "website", targetPage: match?.url || m.home, anchorType: "branded", vendorDomain: from.domain, notes, dedupeKey: `compare:${month}:${from.domain}` });
 }
 
 /** What Plan a link will do, for the button's hover. */

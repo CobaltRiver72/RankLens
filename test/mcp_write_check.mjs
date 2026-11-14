@@ -409,14 +409,14 @@ async function main() {
   // 6. Link plan item + verified placement (and a nofollow one marked lost).
   log("\n6. Link plan and placement check");
   await call("set_link_budget", { project: P1.id, month: PLAYBOOK_MONTH, amount: 500 });
-  const lp = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/ceramic-coating/", anchorType: "partial", anchorText: "ceramic coating in Test City", vendor: "goodblog.example", status: "ordered", createWorkItem: true, dedupeKey: "oct-goodblog" });
+  const lp = await call("create_link_plan_item", { pointsTo: "website", project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/ceramic-coating/", anchorType: "partial", anchorText: "ceramic coating in Test City", vendor: "goodblog.example", status: "ordered", createWorkItem: true, dedupeKey: "oct-goodblog" });
   assert.equal(lp.item.price, 150, "price defaults to the vendor's");
   // Round 8: a site that isn't in the Marketplace (a link-gap site) is planned by its domain, like the app; nonsense is refused.
-  const gapSite = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/ceramic-coating/", anchorType: "branded", vendor: "https://www.ZZ-Not-A-Real-Vendor-123.com/", dryRun: true });
+  const gapSite = await call("create_link_plan_item", { pointsTo: "website", project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/ceramic-coating/", anchorType: "branded", vendor: "https://www.ZZ-Not-A-Real-Vendor-123.com/", dryRun: true });
   assert.equal(gapSite.wrote, false);
   assert.equal(gapSite.item.vendor, "zz-not-a-real-vendor-123.com", "kept as the site's domain");
   assert.match(gapSite.notes[0], /not in the Link Marketplace/);
-  await assert.rejects(call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/", anchorType: "branded", vendor: "not a site" }), /neither a vendor/);
+  await assert.rejects(call("create_link_plan_item", { pointsTo: "website", project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/", anchorType: "branded", vendor: "not a site" }), /neither a vendor/);
   const moved = await call("update_link_plan_item", { id: lp.item.id, vendor: "other-site.example", dryRun: true });
   assert.equal(moved.item.vendor, "other-site.example", "the vendor can be changed");
   assert.ok(lp.item.workItemId);
@@ -455,7 +455,7 @@ async function main() {
   assert.equal(noSnap.version.snapshot, null);
   assert.equal(noSnap.version.linkContext.anchor, "ceramic coating in Test City", "the link context is still kept");
   // An ordered link that record_live_version finds live gets its live date and the "link live" annotation, once.
-  const ordered = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/ceramic-coating/", anchorType: "partial", anchorText: "ceramic coating in Test City", status: "ordered", liveUrl: `${fixtureBase}/guest-post`, dedupeKey: "rlv-live-date" });
+  const ordered = await call("create_link_plan_item", { pointsTo: "website", project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/ceramic-coating/", anchorType: "partial", anchorText: "ceramic coating in Test City", status: "ordered", liveUrl: `${fixtureBase}/guest-post`, dedupeKey: "rlv-live-date" });
   const liveRun = await call("record_live_version", { planItemId: ordered.item.id, dedupeKey: "live-1" });
   assert.equal(liveRun.item.status, "verified");
   const linkAnn = async () => (await call("list_annotations", { project: P1.id, kind: "links" })).annotations.filter((a) => a.evidence === `${fixtureBase}/guest-post` && a.label.startsWith("Link live:"));
@@ -467,13 +467,13 @@ async function main() {
   await call("update_link_plan_item", { id: ordered.item.id, status: "cancelled" }); // out of the way of the totals below
   const apc = await call("anchor_plan_check", { project: P1.id, targetPage: "https://test-detailer.invalid/ceramic-coating/" });
   assert.deepEqual(apc.planned.map((i) => i.id), [lp.item.id], "a verified plan item still counts until a backlink import picks it up");
-  const wrong = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/paint-protection-film/", anchorType: "partial", anchorText: "paint protection film in Test City", status: "live", liveUrl: `${fixtureBase}/homepage-link` });
+  const wrong = await call("create_link_plan_item", { pointsTo: "website", project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/paint-protection-film/", anchorType: "partial", anchorText: "paint protection film in Test City", status: "live", liveUrl: `${fixtureBase}/homepage-link` });
   const vw = await call("verify_link_placement", { liveUrl: `${fixtureBase}/homepage-link`, planItemId: wrong.item.id });
   assert.equal(vw.item.status, "wrong-target", "a homepage link is not the paid placement for another page");
   assert.equal(vw.check.anchorMatch, "different");
   assert.ok(!vw.check.linkUrl.includes("&amp;"), "entities are decoded in the stored link");
   assert.match(vw.summary, /^Marked wrong-target/);
-  const lp2 = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/", anchorType: "branded", status: "live", liveUrl: `${fixtureBase}/nofollow` });
+  const lp2 = await call("create_link_plan_item", { pointsTo: "website", project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/", anchorType: "branded", status: "live", liveUrl: `${fixtureBase}/nofollow` });
   const vp2 = await call("verify_link_placement", { liveUrl: `${fixtureBase}/nofollow`, planItemId: lp2.item.id });
   assert.equal(vp2.check.rel, "ugc");
   assert.equal(vp2.item.status, "lost", "a link that is not dofollow is marked lost");
@@ -594,7 +594,7 @@ async function main() {
 
   // Acceptance 7: a link marked live on a date → an annotation, and placement_report's
   // 28-day before/after with the overlapping Google update listed.
-  const a7 = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/ceramic-coating/", anchorType: "branded", status: "ordered", price: 250, dedupeKey: "a7-link" });
+  const a7 = await call("create_link_plan_item", { pointsTo: "website", project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/ceramic-coating/", anchorType: "branded", status: "ordered", price: 250, dedupeKey: "a7-link" });
   const a7id = a7.item.id;
   await call("update_link_plan_item", { id: a7id, status: "live", liveAt: "2026-05-19", liveUrl: "https://goodblog.example/a7" });
   const annRows = (await readTables(["annotation"])).tables.annotation.filter((x) => x.id === `ann|link-live|${a7id}`);

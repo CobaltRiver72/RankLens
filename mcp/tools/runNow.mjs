@@ -12,6 +12,7 @@
 // the server's spend guard. A paid feature that is switched off for a client stays off: nothing here switches anything on.
 import { z } from "zod";
 import { projectDomain } from "../../src/lib/projectDomain.ts";
+import { pointsToCounts, pointsToOf } from "../../src/lib/linkplan/gbpListing.ts";
 import { readTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { authedFetch } from "../vaultSource.mjs";
@@ -266,7 +267,7 @@ export function registerRunNowTools(server) {
         if (!it?.liveUrl || !CHECKED.has(it.status)) continue;
         const pr = projects.get(it.projectId);
         if (!pr || pr.trashedAt || !projectDomain(pr)) continue;
-        targets.push({ id: it.id, kind: "link plan item", projectId: it.projectId, client: pr.name, url: it.liveUrl, indexable: it.status === "verified" || !!it.lastCheck?.found, indexedAt: it.indexed?.checkedAt ?? 0, indexedStatus: it.indexed?.status });
+        targets.push({ id: it.id, kind: "link plan item", pointsTo: pointsToOf(it), projectId: it.projectId, client: pr.name, url: it.liveUrl, indexable: it.status === "verified" || !!it.lastCheck?.found, indexedAt: it.indexed?.checkedAt ?? 0, indexedStatus: it.indexed?.status });
       }
       for (const s of tables.syndication || []) {
         if (!s?.url) continue;
@@ -293,6 +294,8 @@ export function registerRunNowTools(server) {
       const view = {
         ...(p ? { project: projectRef(p) } : {}),
         placements: chosen.length,
+        // FIX 16: the Link Plan links among them by what they point to (PR placements are not counted here).
+        byPointsTo: pointsToCounts(chosen.filter((t) => t.kind === "link plan item")),
         byClient: Object.entries(chosen.reduce((m, t) => ((m[t.client] = (m[t.client] ?? 0) + 1), m), {})).map(([client, n]) => ({ client, n })),
         sample: chosen.slice(0, 8).map((t) => ({ id: t.id, kind: t.kind, client: t.client, url: t.url })),
         pageFetches: chosen.length,

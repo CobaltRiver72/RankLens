@@ -45,6 +45,8 @@ export const WORK_GROUPS: { key: string; label: string; side: WorkSide; kinds: s
   { key: "improvements", side: "site", label: "Page improvements", kinds: ["copy", "headings", "title-meta", "schema", "schema-sameas", "images", "faq", "new-page", "service-page", "location-page", "blog", "entity", "homepage-fixes", "nap", "socials", "speed"] },
   { key: "internal", side: "site", label: "Internal links", kinds: ["internal-links"] },
   { key: "links", side: "off", label: "Links and articles", kinds: ["outreach", "citation", "guest-post", "link-purchase", "force-index", "citations-campaign", "cloud-links"] },
+  // Links to the Google listing are their own group: the report never mixes them with links to the website (FIX 16).
+  { key: "listing-links", side: "off", label: "Links to your Google listing", kinds: ["gbp-links"] },
   { key: "press", side: "off", label: "Press", kinds: ["pr"] },
   { key: "gbp", side: "off", label: "Google Business Profile", kinds: ["gmb-categories", "gmb-services", "gmb-post", "gmb-photos", "gmb-reviews", "gmb-hours"] },
 ];
@@ -175,6 +177,8 @@ export function groupPhrase(key: string, n: number): string {
       return s("link between your pages", "links between your pages");
     case "links":
       return s("link or article on another site", "links and articles on other sites");
+    case "listing-links":
+      return s("link to your Google listing", "links to your Google listing");
     case "press":
       return s("press item", "press items");
     case "gbp":
@@ -201,6 +205,8 @@ export function plannedPhrase(kind: string, n: number): string | null {
       return "Collecting your social profiles";
     case "link-purchase":
       return many ? `${n} new links placed on other websites` : "A new link placed on another website";
+    case "gbp-links":
+      return "Building links that point to your Google listing";
     case "outreach":
       return "Asking other websites for links";
     case "guest-post":
