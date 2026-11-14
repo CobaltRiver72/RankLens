@@ -76,7 +76,9 @@ export function registerRequestTools(server) {
       if (status === undefined && note === undefined) throw new Error("Pass a status and/or a note.");
       const cur = (await api("GET", `/one?id=${q(id)}`)).request;
       const after = { status: status ?? cur.status, note: note === undefined ? cur.note : note };
-      const tells = (after.status === "done" || after.status === "declined") && cur.slack?.channel && (after.status !== cur.status || cur.notifiedStatus !== after.status);
+      const first = (x) => String(x ?? "").trim().split(/\s+/)[0].toLowerCase();
+      // A request the asker logged for themself is closed quietly (the server posts nothing): see notify() in server/slackBot.mjs.
+      const tells = (after.status === "done" || after.status === "declined") && cur.slack?.channel && first(cur.from?.name) !== first(cur.for) && (after.status !== cur.status || cur.notifiedStatus !== after.status);
       if (dryRun) {
         return json({
           dryRun: true,

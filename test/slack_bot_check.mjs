@@ -452,6 +452,18 @@ async function apiCall(method, pathname, body) {
   assert.equal(store.pendingNotices().length, 0);
   ok("declined: Slack down → saved and retried by the sweep, then posted once");
 }
+{
+  // A request logged for the asker themself (Kalraj asking, for Kalraj) is closed quietly: no "Kalraj won't be doing #N" ping in his own thread.
+  reset();
+  const self = store.addRequest({ fromName: "Kalraj Virk", fromSlackId: "UKALRAJ01", forName: "Kalraj", what: "get me the report", summary: "Approve the October report", channel: "C1", threadTs: "300.1", messageTs: "300.1" });
+  const id3 = self.request?.id ?? self.id ?? self;
+  reset();
+  const closed = await apiCall("POST", `/api/requests/update?id=${id3}`, { status: "declined", note: "Duplicate" });
+  assert.equal(closed.body.request.status, "declined");
+  assert.equal(posts().length, 0, "nothing posted for a self-logged request");
+  assert.equal(store.pendingNotices().filter((r) => r.id === id3).length, 0, "and nothing left to retry");
+  ok("self-logged request: closed quietly, no Slack ping, nothing pending");
+}
 
 // ---- Team ---------------------------------------------------------------------------------------------------------------------------
 {

@@ -696,8 +696,12 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       ? `<@${r.from.slackId}> #${r.id} is done${r.note ? `: ${r.note}` : "."}`
       : `<@${r.from.slackId}> ${r.for} won't be doing #${r.id}${r.note ? `: ${r.note}` : "."}`;
   /** Posts the done / declined notice in the thread the request was made in. Returns true when it was posted (or there is nowhere to post it). */
+  // A request someone logged for THEMSELF (Kalraj asking, for Kalraj) is closed quietly: telling him "Kalraj won't be doing #10" in his own thread
+  // is noise (2026-11-13: closing 9 self-logged duplicates posted 9 pings).
+  const selfAsked = (r) => { const f = (x) => String(x ?? "").trim().split(/\s+/)[0].toLowerCase(); return !!r?.for && f(r.from?.name) === f(r.for); };
   async function notify(r) {
     if (!r?.slack?.channel) return true;
+    if (selfAsked(r)) { store.markNotified(r.id, r.status); return true; }
     if (!token()) return false;
     try {
       await post(r.slack.channel, r.slack.threadTs || r.slack.messageTs, noticeText(r));
