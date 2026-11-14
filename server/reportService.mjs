@@ -28,6 +28,7 @@ import { reportMetricAllowed } from "../src/lib/report/sources.ts";
 import { reportCopy, clientCopyItems, numbersAllowed, copyText, priorityDescriptionEdits, priorityDescriptionTarget } from "../src/lib/report/content.ts";
 import { syncHeadlineNumbers, headlineNumberWarnings } from "../src/lib/report/headlineNumbers.ts";
 import { lineProblem } from "../src/lib/report/evidence.ts";
+import { cardScored } from "../src/lib/report/layoutV2.ts";
 import { CONSISTENCY_VERSION, consistencyOf, disagreementWhere } from "../src/lib/report/consistency.ts";
 import { renderReportHtml, renderReportCatalogHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections, reportLeftOut, reportStats } from "../src/lib/report/monthly.ts";
 import { hasAiTrace } from "../src/lib/report/aiOff.ts";
@@ -345,7 +346,9 @@ export function createReportService({ store, vault, buildFor, available = null, 
   }
   /** The report with this client's preferences, this draft's edits and its goals laid on (stored in the report, so the page and an approved report keep what they were made with). */
   function decorate(report, clientId, month,ownerHeadline=false) {
-    const { custom: _c, goals: _g, ...base } = report;
+    const { custom: _c, goals: _g, ...base0 } = report;
+    // FIX 17 stage 7: the score is the average of the cards beside it (its line, the headline and the goals' starting number follow).
+    const base = cardScored(base0);
     // Repair only the recognized legacy generated comparison; saved owner headlines retain their words.
     if(!ownerHeadline&&!base.builtHeadline && base.rankings?.summary.comparable!==base.rankings?.summary.tracked)base.headline=base.headline.map(line=>line.replace(/^(\d+ of the \d+ searches we track are on page 1 of Google(?: \((?:phone|computer)\))?), against \d+ of \d+ at the start of the month\.$/,'$1.'));
     const custom = resolveCustom(prefsFor(clientId), editsFor(clientId, month));

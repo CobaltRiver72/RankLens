@@ -16,9 +16,9 @@ So this report leans on the numbers we trust most. In some places, we will tell 
 We believe Google is working to fix this. Part of our job is to watch for it every week and change how we report as things get better. We will keep watching and do our best to keep these reports accurate.`;
 export interface GlossaryTerm { term: string; forms: string[]; definition: string; off?: boolean }
 const seed = (term: string, definition: string, forms: string[] = []): GlossaryTerm => ({term, definition, forms});
-export const VISIBILITY_DEFINITION = 'A score out of 100 for how well your shop shows up. It blends Google, the Google map and AI answers for the searches we track.';
+export const VISIBILITY_DEFINITION = 'A score out of 100 for how well your shop shows up. It is the average of the share of your searches on page 1 of Google, in the top 3 of the Google map, the map spots in the top 3 and the AI answers that name you.';
 /** The same sentence for a client whose report shows no AI data. */
-export const VISIBILITY_DEFINITION_NO_AI = 'A score out of 100 for how well your shop shows up. It blends your Google and map results for the searches we track.';
+export const VISIBILITY_DEFINITION_NO_AI = 'A score out of 100 for how well your shop shows up. It is the average of the share of your searches on page 1 of Google, in the top 3 of the Google map and the map spots in the top 3.';
 export const AI_GLOSSARY_TERMS = ["ai search", "google's ai box"];
 export const REPORT_GLOSSARY: readonly GlossaryTerm[] = [
   seed("Ranking", "where your shop shows up on Google's list. The top shop appears first.", ["rank", "ranks", "rankings", "position"]),

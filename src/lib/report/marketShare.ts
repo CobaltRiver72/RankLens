@@ -59,6 +59,8 @@ export interface MarketSharePart {
   charts?: MarketCharts;
   /** Built from a snapshot with the AI places taken out (a client whose report shows no AI data): the score was computed without AI. */
   aiFree?: boolean;
+  /** FIX 17 stage 7: what the overall score is made of, in one plain line ("The average of Google page 1 (36%), map top 3 (61%) …"). */
+  scoreLine?: string;
   /** AI is off for this client but this part was built before that rule: its score still has AI in it, so the page does not show the score until the report is rebuilt. */
   scorePending?: boolean;
 }

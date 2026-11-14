@@ -144,7 +144,7 @@ const tileLead = (L: string[], label: string, re: RegExp): RegExpExecArray | nul
   return k >= 0 && k + 1 < L.length ? re.exec(L[k + 1]) : null;
 };
 
-type Ctx = { L: string[]; T: string; head: string[]; /** the headline as stored (an AI sentence the page takes out is still a finding) */ rawHead: string[]; r?: ClientReport; aiOn: boolean };
+type Ctx = { L: string[]; T: string; head: string[]; /** the headline as stored (an AI sentence the page takes out is still a finding) */ rawHead: string[]; r?: ClientReport; /** the report as the page presents it (package, selection, phone view, card-based score) */ pres?: ClientReport; aiOn: boolean };
 
 /** Rows of a table section as service → [Google cell, map cell] (the line after the name is Google, the one after that the map; the reference checker's rule). */
 function serviceRows(S: string[]): Map<string, [string, string]> {
@@ -364,23 +364,39 @@ function leads({ L, head, r }: Ctx): ConsistencyFinding[] {
 }
 
 /** Search visibility (out of 100): the tile, the headline line and the saved score. A score or last month's score outside 0 to 100 cannot be. */
-function visibility({ L, head, r }: Ctx): ConsistencyFinding[] {
+function visibility({ L, head, r, pres }: Ctx): ConsistencyFinding[] {
   const out: ConsistencyFinding[] = [];
   const rs: Reading[] = [];
   const tile = tileLead(L, "Search visibility", /^(\d+(?:\.\d+)?) ?\/ ?100$/);
   if (tile) rs.push({ at: SEC.glance, value: Number(tile[1]) });
   for (const l of head) {
-    const m = /^(?:Across your \d+ markets your search visibility|Your search visibility for .+?) is about (\d+(?:\.\d+)?) out of 100/.exec(l);
+    const m = /^(?:Across your \d+ markets your search visibility|Your search visibility(?: for .+?)?) is about (\d+(?:\.\d+)?) out of 100/.exec(l);
     if (m) rs.push({ at: SEC.headline, value: Number(m[1]) });
   }
-  const o = r?.marketShare?.overall;
-  if (o && typeof o.share === "number" && !r?.marketShare?.scorePending && rs.length) rs.push({ at: "The saved visibility score", value: o.share });
+  const o = (pres ?? r)?.marketShare?.overall;
+  if (o && typeof o.share === "number" && !(pres ?? r)?.marketShare?.scorePending && rs.length) rs.push({ at: "The saved visibility score", value: o.share });
   const f = disagree("Search visibility", rs);
   if (f) out.push(f);
   if (o && ((typeof o.share === "number" && (o.share < 0 || o.share > 100)) || (typeof o.was === "number" && (o.was < 0 || o.was > 100)))) {
     out.push({ where: SEC.glance, what: `Search visibility is ${o.share} now and ${o.was} before, and a score is always between 0 and 100.` });
   }
   return out;
+}
+
+/**
+ * The search visibility score fits the cards it sits beside (FIX 17 stage 7: Alta Mere, DecoTinting and Orlando read 1/100 beside 40% to 80% cards). It is the average of the cards
+ * that have a number, so it cannot be near 0 while the page 1, map or grid cards are high, and it cannot be far from their average.
+ */
+function scoreFitsCards({ L }: Ctx): ConsistencyFinding[] {
+  const tile = tileLead(L, "Search visibility", /^(\d+(?:\.\d+)?) ?\/ ?100$/);
+  if (!tile) return [];
+  const score = Number(tile[1]);
+  const cards = ["Google search", "SERP top 3 map", "Map grids", "AI answers"].map((n) => cardPercent(L, n)).filter((x): x is number => x != null);
+  if (!cards.length) return [];
+  const avg = Math.round(cards.reduce((a, b) => a + b, 0) / cards.length), hi = Math.max(...cards);
+  if (score <= 10 && hi >= 40) return [{ where: `${SEC.glance} and ${SEC.cards}`, what: `Search visibility reads ${score} out of 100 while a card beside it reads ${hi}%. The score is the average of those cards (${avg}).` }];
+  if (Math.abs(score - avg) > 15) return [{ where: `${SEC.glance} and ${SEC.cards}`, what: `Search visibility reads ${score} out of 100, but the average of the cards it sums up is ${avg} (${cards.map((c) => `${c}%`).join(", ")}).` }];
+  return [];
 }
 
 /** Page 1 share: the tile and the headline say one count (the card's % is printed from the phone view's own readings, so it is not recomputed here). */
@@ -728,6 +744,7 @@ const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
   ["leads", leads],
   ["visibility", visibility],
   ["page 1", page1],
+  ["score fits cards", scoreFitsCards],
   ["map grid", mapGrid],
   ["map section", mapSection],
   ["grid counts", gridCounts],
@@ -751,10 +768,11 @@ export function consistencyFindings(report: ClientReport | null | undefined, htm
   const L = printedLines(html);
   // the headline as the page reads it (the phone view re-syncs its numbers; an AI-free package has its AI sentences taken out), not the stored line
   let shownHeadline = report?.headline ?? [];
-  try { if (report) shownHeadline = presentedReport(report).headline ?? shownHeadline; } catch { /* the stored lines are read instead */ }
+  let pres: ClientReport | undefined;
+  try { if (report) { pres = presentedReport(report); shownHeadline = pres.headline ?? shownHeadline; } } catch { /* the stored lines are read instead */ }
   const head = shownHeadline.map((l) => String(l));
   const aiOn = o.aiInReport ?? !(report?.aiOff === true || report?.marketShare?.aiFree === true || (report ? aiInReportOf(report.clientPackage) === false : false));
-  const ctx: Ctx = { L, T: `${L.join("\n")}\n${head.join("\n")}`, head, rawHead: (report?.headline ?? []).map((l) => String(l)), r: report ?? undefined, aiOn };
+  const ctx: Ctx = { L, T: `${L.join("\n")}\n${head.join("\n")}`, head, rawHead: (report?.headline ?? []).map((l) => String(l)), r: report ?? undefined, ...(pres ? { pres } : {}), aiOn };
   const all: ConsistencyFinding[] = [];
   for (const [name, check] of CHECKS) {
     try {

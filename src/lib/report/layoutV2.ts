@@ -7,6 +7,7 @@ import { workMonthHtml, workDateLabel, dedupeWorkList } from './workDate.ts';
 import {lateTrackingLine,renderFirstLook} from './firstLook.ts';
 import {marketRank,basedOn,homeFirst} from './serviceRanks.ts';
 import {cleanPriorities,internalWording} from './clientCopy.ts';
+import {visibilityScore,moveOf,type ScoreKey} from './visibilityScore.ts';
 import {mapReadRows,mapTop3Reading} from './mapDefinition.ts';
 import {fitToTotals} from './leadPages.ts';
 import {positionText,uniqueRankRows,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,methodFreeText} from './numericResults.ts';
@@ -144,11 +145,35 @@ function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{
 // "Where you show up" (Kalraj, 2026-11-13): four cards, each a share of stored readings, never invented. No reading this month = "Not measured this month", never 0%.
 const pct=(n:number,of:number)=>Math.round(n/of*100);
 const pointsWords=(now:number,before:number|null)=>before==null?"":now===before?"no change":`${now>before?"up":"down"} ${Math.abs(now-before)} point${Math.abs(now-before)===1?"":"s"}`;
-type PlatformCard={key:string;name:string;tag?:string;icon:string;line:string;value:number|null;change:string};
+type PlatformCard={key:string;name:string;tag?:string;icon:string;line:string;value:number|null;change:string;/** last month's number for the same searches (null: none, or not the same searches) */before?:number|null};
 const ICONS:Record<string,string>={google:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',map:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-6.6 7-12a7 7 0 0 0-14 0c0 5.4 7 12 7 12Z" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="10" r="2.6" fill="currentColor"/></svg>',area:'<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><rect x="3" y="3" width="5" height="5" rx="1"/><rect x="9.5" y="3" width="5" height="5" rx="1"/><rect x="16" y="3" width="5" height="5" rx="1"/><rect x="3" y="9.5" width="5" height="5" rx="1"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><rect x="16" y="9.5" width="5" height="5" rx="1"/><rect x="3" y="16" width="5" height="5" rx="1"/><rect x="9.5" y="16" width="5" height="5" rx="1"/><rect x="16" y="16" width="5" height="5" rx="1"/></g></svg>',ai:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><circle cx="9" cy="10.5" r="1.3" fill="currentColor"/><circle cx="12.5" cy="10.5" r="1.3" fill="currentColor"/><circle cx="16" cy="10.5" r="1.3" fill="currentColor"/></svg>'};
 /** The four cards' numbers, from the same stored readings as the headline, rankings, map and AI sections. Exported so a check can read them. */
 /** The report as the page reads it: the package, the selection and the phone view applied (the headline is re-synced to that view's numbers). */
-export const presentedReport=(input:ClientReport):ClientReport=>phoneReport(applySelection(packageReport(input)));
+export const presentedReport=(input:ClientReport):ClientReport=>withCardScore(phoneReport(applySelection(packageReport(input))));
+/** The stored report with its score, its headline line and its goals' starting number replaced by the card-based ones (the owner's editor and the goals read the same score as the page). */
+export function cardScored(base:ClientReport):ClientReport{
+  if(!base.marketShare)return base;
+  const pres=presentedReport(base),ps=pres.marketShare;
+  if(!ps)return base;
+  const ms=base.marketShare,swap=(l:string)=>l===ms.line?ps.line:l.replace(/((?:Across your \d+ markets your search visibility|Your search visibility(?: for .+?)?) is about )\d+( out of 100)/,`$1${ps.overall.share}$2`);
+  const { scorePending:_p, ...rest }=ms;
+  return {...base,marketShare:{...rest,overall:ps.overall,line:ps.line,...(ps.scoreLine?{scoreLine:ps.scoreLine}:{}),...(ps.scorePending?{scorePending:true}:{})},headline:base.headline.map(swap),...(base.builtHeadline?{builtHeadline:base.builtHeadline.map(l=>l===ms.line?ps.line:l)}:{})};
+}
+/** The search visibility score is the average of the cards beside it (src/lib/report/visibilityScore.ts); the report's own market-weighted score is replaced by it, in the part, the headline line and every number read from them. */
+function withCardScore(r:ClientReport):ClientReport{
+  const ms=r.marketShare;
+  if(!ms)return r;
+  const cards=cardValues(r,!r.aiOff&&!!r.ai);
+  const score=visibilityScore(cards.map(c=>({key:c.key as ScoreKey,now:c.value,before:c.before??null})));
+  if(!score)return {...r,marketShare:{...ms,scorePending:true}};
+  const { scorePending:_p, ...rest }=ms;
+  const line=`Your search visibility is about ${score.share} out of 100${score.was==null?". This is the first month we have measured it this way, so there is nothing to compare with yet.":score.share-score.was>=2?`, up from ${score.was} out of 100 last month.`:score.was-score.share>=2?`, down from ${score.was} out of 100 last month.`:`, about the same as last month (${score.was} out of 100).`} ${score.line}`;
+  const part={...rest,overall:{...ms.overall,share:score.share,was:score.was,move:moveOf(score.share,score.was)},line,scoreLine:score.line};
+  // the built headline line about the score says the new one; an owner's own line keeps its words and takes the new number
+  const headline=r.headline.map(l=>l===ms.line?line:l.replace(/((?:Across your \d+ markets your search visibility|Your search visibility(?: for .+?)?) is about )\d+( out of 100)/,`$1${score.share}$2`));
+  const built=r.builtHeadline?.map(l=>l===ms.line?line:l);
+  return {...r,marketShare:part as typeof ms,headline,...(built?{builtHeadline:built}:{})};
+}
 export const platformCardValues=(input:ClientReport,aiOn=true):PlatformCard[]=>cardValues(presentedReport(input),aiOn);
 function cardValues(r:ClientReport,aiOn:boolean):PlatformCard[]{
   const rk=r.rankings,cohort=rk?.cohortKeywords??rk?.keywords??[],sum=rk?.summary;
@@ -176,11 +201,11 @@ function cardValues(r:ClientReport,aiOn:boolean):PlatformCard[]{
   const aNow=at&&at.of>0?pct(at.hits,at.of):null;
   const aBefore=at?.before!=null&&at.before>0&&(at.beforeOf??0)>0?pct(at.before,at.beforeOf!):null;
   const cards:PlatformCard[]=[
-    {key:"google",name:"Google search",icon:ICONS.google,line:"of your searches on page 1",value:gNow,change:gNow!=null&&gBefore!=null&&gNowPair!=null&&gPair.length===gChecked?pointsWords(gNow,gBefore):""},
-    {key:"map",name:"SE&#82;P top 3 map",tag:"Google map box",icon:ICONS.map,line:"of searches in the top 3",value:mNow,change:mNow!=null&&mBefore!=null&&mNowPair!=null&&mPair.length===mapRead.length?pointsWords(mNow,mBefore):""},
-    {key:"area",name:"Map grids",tag:"Google Maps",icon:ICONS.area,line:"of map spots in the top 3",value:areaNow,change:areaNow!=null&&areaBefore!=null&&areaNowPair!=null&&prs.length===pics.length?pointsWords(areaNow,areaBefore):""},
+    {key:"google",name:"Google search",icon:ICONS.google,line:"of your searches on page 1",value:gNow,before:gPair.length===gChecked?gBefore:null,change:gNow!=null&&gBefore!=null&&gNowPair!=null&&gPair.length===gChecked?pointsWords(gNow,gBefore):""},
+    {key:"map",name:"SE&#82;P top 3 map",tag:"Google map box",icon:ICONS.map,line:"of searches in the top 3",value:mNow,before:mPair.length===mapRead.length?mBefore:null,change:mNow!=null&&mBefore!=null&&mNowPair!=null&&mPair.length===mapRead.length?pointsWords(mNow,mBefore):""},
+    {key:"area",name:"Map grids",tag:"Google Maps",icon:ICONS.area,line:"of map spots in the top 3",value:areaNow,before:prs.length===pics.length?areaBefore:null,change:areaNow!=null&&areaBefore!=null&&areaNowPair!=null&&prs.length===pics.length?pointsWords(areaNow,areaBefore):""},
   ];
-  if(aiOn)cards.push({key:"ai",name:"AI answers",icon:ICONS.ai,line:"of answers name you",value:aNow,change:aNow!=null&&aBefore!=null?pointsWords(aNow,aBefore):""});
+  if(aiOn)cards.push({key:"ai",name:"AI answers",icon:ICONS.ai,line:"of answers name you",value:aNow,before:aBefore,change:aNow!=null&&aBefore!=null?pointsWords(aNow,aBefore):""});
   return cards;
 }
 function platformCardsHtml(r:ClientReport,o:{ai:unknown;aiOn:boolean}):string{
@@ -241,7 +266,7 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
   const statChoices: Record<string,string> = {
     clicks:tile("People who clicked from Google",num(s?.totals.clicks),s?change(s.vsPrevious?.clicks):"Search data is not connected.","clicks"),
     leads:tile("Leads from Google visits",num(a?.leads?.now),a?.leads?change(a.leads.changePct):"Lead tracking is not available.","leads"),
-    visibility:tile("Search visibility",m&&!m.scorePending?`${num(m.overall.share)}<small> /100</small>`:"Not available yet",m&&!m.scorePending?(m.overall.was==null?`Starting point. Blends your Google, ${r.aiOff?"and map":"map and AI"} results.`.replace("Google, and map","Google and map"):change(m.overall.share-m.overall.was,false," points")):"No visibility reading this month.","visibility"),
+    visibility:tile("Search visibility",m&&!m.scorePending?`${num(m.overall.share)}<small> /100</small>`:"Not available yet",m&&!m.scorePending?`${m.overall.was==null?"Starting point. ":`${change(m.overall.share-m.overall.was,false," points")} `}${E(m.scoreLine??"")}`:"No visibility reading this month.","visibility"),
     ai:r.aiOff?"":tile("AI answers that named you",ai?`${num(ai.hits)}<small> of ${num(ai.of)}</small>`:"Not available yet",ai?ai.before==null?noEarlier:change(ai.hits-ai.before,false," answers"):"No AI answers saved this month.","ai"),
     page1:tile("Searches on page 1",page1.value,page1.detail,"page1"),
     impressions:tile("Times shown in Google",num(s?.totals.impressions),s?change(s.vsPrevious?.impressions):"Search data is not connected.","impressions"),
