@@ -70,7 +70,6 @@ import {
 import { importClientRecords, parseClientImport } from "@/lib/client/import";
 import { Services } from "@/views/client/Services";
 import { StartDate } from "@/views/client/StartDate";
-import { ClientStatus } from "@/views/client/ClientStatus";
 import { Location } from "@/views/client/Location";
 import { CheckLocation } from "@/views/client/CheckLocation";
 import { KeywordLocationSetting } from "@/views/client/KeywordLocation";
@@ -405,7 +404,6 @@ export function Client() {
 
       {tab === "business" && (
         <div className="space-y-6">
-          <ClientStatus project={project} />
           <StartDate project={project} />
           <MatchedDomain project={project} />
           <BusinessForm key={formKey} b={current.business} onPatch={editBusiness} matchedDomain={projectDomain(project)} listing={listing} categoryLine={<CategoryLine project={project} />} />
