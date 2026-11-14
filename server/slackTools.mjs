@@ -171,7 +171,7 @@ export const BOT_TOOLS = [
     name: "report_pdf",
     mcp: null,
     description:
-      "Sends a client's monthly report as a PDF FILE in this Slack thread. Use it whenever someone asks for the report, the PDF or the file (the team cannot open RankLens, so the PDF is how they get a report). With no month it is the last FULL month. An approved report is sent as it is. An unapproved report is held back with its readiness blockers; draft PDFs are never sent. If no report is built for that month, or a draft is held back, it logs a Request for Kalraj and says so. It never builds, approves or sends a report to a client. When it says exactReply, post exactly that.",
+      "Sends a client's monthly report as a PDF FILE in this Slack thread. Use it whenever someone asks for the report, the PDF or the file (the team cannot open RankLens, so the PDF is how they get a report). With no month it is the last FULL month. An approved report is sent as it is. An unapproved report is held back with its readiness blockers; draft PDFs are never sent. If no report is built for that month, or a draft is held back, it logs a Request for Kalraj and says so. It never builds, approves or sends a report to a client. When it says exactReply, post exactly that. When someone asks for any/some N clients' reports without naming clients, do NOT guess clients: call reports_status first and call this only for clients it lists as approved (up to N).",
     parameters: { type: "object", properties: { project: PROJECT_PROP, month: MONTH_PROP }, required: ["project"], additionalProperties: false },
     pick: ["project", "month"],
   },
@@ -193,7 +193,7 @@ export const BOT_TOOLS = [
     name: "reports_status",
     mcp: null,
     description:
-      "Every client's monthly report status for one month, in one call: approved (with the day), draft (not approved yet), or not built; clients the report rules leave out are listed apart. Use it for \"whose reports are approved?\", \"which reports are still drafts?\", \"what reports are left to approve?\". No month means the last FULL month. It never builds, approves or sends anything.",
+      "Every client's monthly report status for one month, in one call: approved (with the day), draft (not approved yet), or not built; clients the report rules leave out are listed apart. Use it for \"whose reports are approved?\", \"which reports are still drafts?\", \"what reports are left to approve?\". No month means the last FULL month. It never builds, approves or sends anything. Also the FIRST step for \"pull any/some N clients' reports\" (no client named): it lists which reports are approved; then call report_pdf for the approved ones (up to N), never for drafts, and say in one line how many were approved and that the rest are drafts.",
     parameters: { type: "object", properties: { month: MONTH_PROP }, additionalProperties: false },
     pick: ["month"],
   },
@@ -593,6 +593,8 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
           const readiness = row?.report?.readiness ?? row?.readiness;
           // The same count the Reports screen shows ("3 things to review"): one wording for the screen and the bot.
           const n = readinessCount(readiness);
+          // Kalraj asking in a channel: no request to himself and no talking about him in the third person. Drafts only go to him in a DM.
+          if (ctx?.isOwner && !ctx?.isDm) return reply(`${c.name} (${monthName(month)}) is still a draft${n ? ` (${n})` : ""}. Drafts only go to you in a DM: ask me there and I'll send it.`, { status: "draft", approvedVersions: row?.approvedVersions ?? [] });
           const id = logIt(`Approve the ${monthName(month)} report for ${c.name}: the team asked for its PDF but it is still a draft.`);
           return reply(`The ${monthName(month)} report for ${c.name} isn't approved yet${n ? ` (${n}, for ${owner})` : ""}, so I can't send it. I've asked ${owner} to approve it (#${id}).`, { requestId: id, status: "draft", approvedVersions: row?.approvedVersions ?? [] });
         };
@@ -629,7 +631,7 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
           return reply(`I made the PDF but couldn't attach it in Slack. Please try again in a minute; if it keeps happening, tag ${owner}.`);
         }
         return {
-          text: JSON.stringify({ sent: true, filename, status: approved ? "approved" : "draft", approvedVersions: made.stored?.approvedVersions ?? [], note: "The PDF is attached in this thread with its comment. Reply with ONE short line (for example: it's attached above). Do not repeat the comment and do not give any link." }),
+          text: JSON.stringify({ sent: true, filename, status: approved ? "approved" : "draft", approvedVersions: made.stored?.approvedVersions ?? [], note: `The PDF is being attached in this thread with its comment. Slack can show the file a moment AFTER your line, so never say it is attached above or already here. Reply with ONE short line such as "Here's the ${label} report (${approved ? "approved" : "draft"}) 📄" or "Sending it now". Do not repeat the comment and do not give any link.` }),
           isError: false,
           wrote: false,
         };

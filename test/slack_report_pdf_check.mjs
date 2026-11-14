@@ -107,7 +107,7 @@ async function ask(text, { user = "UCARLOS01", dm = false } = {}) {
   n++;
   await bot.processEvent({ authorizations: [{ user_id: "UBOT00001" }], event: dm ? { type: "message", channel_type: "im", user, channel: "D1", ts: `1700000${n}.000100`, text } : { type: "app_mention", user, channel: "C1", ts: `1700000${n}.000100`, text: `<@UBOT00001> ${text}` } });
 }
-const posts = () => slackCalls.filter((c) => c.method === "chat.postMessage").map((c) => c.params.text).filter((t) => !String(t).startsWith("⏳")); // the "On it…" line is replaced in real Slack
+const posts = () => slackCalls.filter((c) => c.method === "chat.postMessage").map((c) => c.params.text).filter((t) => !/^(⏳|📄 Pulling|📈 Checking|💸 Adding|📋 Looking|🗺️ Reading|🔎 Digging|👀 Looking)/.test(String(t))); // the "On it…" line is replaced in real Slack
 const reset = () => ((slackCalls.length = 0), (uploads.length = 0), (openaiCalls.length = 0), (openaiScript = []), (pdfCalls.length = 0), (pdfMode = "ok"), (scopeMissing = false), (uploadUrlStatus = 200), (completeError = null));
 const toolResult = (i = 1) => openaiCalls[i].messages.findLast((m) => m.role === "tool").content;
 const flow = () => slackCalls.map((c) => c.method).filter((m) => m.startsWith("files."));
@@ -131,6 +131,10 @@ const flow = () => slackCalls.map((c) => c.method).filter((m) => m.startsWith("f
   assert.equal(done.params.initial_comment, "SoFlo Suds, October 2026 report (approved).");
   assert.ok(!/DRAFT/.test(JSON.stringify(slackCalls.filter((c) => c.method.startsWith("files.")))), "an approved report is not marked draft");
   assert.deepEqual(posts(), ["It's attached above."]);
+  const note = JSON.parse(toolResult(1)).note;
+  assert.match(note, /Here's the SoFlo Suds, October 2026 report \(approved\) 📄/, "the line it suggests does not claim the file is already above");
+  assert.match(note, /never say it is attached above/);
+  assert.ok(!/It's attached above|is attached in this thread/i.test(note.replace(/never say it is attached above/, "")));
   assert.equal(bot.status().lastError, null);
   ok("approved: the PDF is rendered, uploaded in three steps to the same thread as SoFlo-Suds-October-2026-SEO-Report.pdf, with the approved comment");
 }
@@ -180,6 +184,10 @@ const flow = () => slackCalls.map((c) => c.method).filter((m) => m.startsWith("f
   openaiScript = [callTool("report_pdf", { project: "nvs" }), say("Attached.")];
   await ask("send me the nvs report", { user: "UKALRAJ01" });
   assert.equal(slackCalls.filter((c) => c.method === "files.getUploadURLExternal").length, 0, "in a channel: the owner gets the short line, no draft PDF");
+  const ownerLine = posts().join(" ");
+  assert.match(ownerLine, /^NVS Customs \(October 2026\) is still a draft( \(\d+ things? to review\))?\. Drafts only go to you in a DM: ask me there and I'll send it\.$/);
+  assert.ok(!/asked Kalraj|isn't approved yet|#\d+/.test(ownerLine), "the owner is not talked about in the third person and no request is logged");
+  assert.equal(store.listRequests({ limit: 50 }).requests.filter((r) => /Approve the October 2026 report for NVS/.test(r.summary) && r.from?.name === "Kalraj Virk").length, 0, "no Request logged to himself");
   reset();
   openaiScript = [callTool("report_pdf", { project: "nvs" }), say("Attached.")];
   await ask("send me the nvs report", { user: "UKALRAJ01", dm: true });

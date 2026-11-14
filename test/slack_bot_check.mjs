@@ -13,8 +13,9 @@ import { Readable } from "node:stream";
 process.env.MAX_OPENAI_USD_PER_DAY = "0.1"; // read when the guard is created
 const { createSpendGuard } = await import("../server/companionMount.mjs");
 const { openSlackStore } = await import("../server/slackStore.mjs");
-const { createSlackBot, verifySlackSignature, costOf, MODEL_PRICES } = await import("../server/slackBot.mjs");
+const { createSlackBot, verifySlackSignature, costOf, MODEL_PRICES, extractReaction, holdLine, REACTION_ALLOW, wantsAnyReports, wantsReportPdf } = await import("../server/slackBot.mjs");
 const { createSlackTools, BOT_TOOLS, ALLOWED_MCP_READS, captureMcpReads } = await import("../server/slackTools.mjs");
+const { SWEET_EMOJI } = await import("../server/slackLove.mjs");
 const { createSlackApi } = await import("../server/slackApi.mjs");
 
 const ok = (m) => console.log(`  ✓ ${m}`);
@@ -186,8 +187,8 @@ const reset = () => ((slackCalls.length = 0), (openaiCalls.length = 0), (openaiS
   reset();
   await slackPost(mention("I love you RankLens"));
   assert.equal(openaiCalls.length, 0, "a sweet reply needs no AI");
-  assert.deepEqual(slackCalls.filter((c) => c.method.startsWith("reactions.")).map((c) => `${c.method}:${c.params.name}`), ["reactions.add:white_check_mark"], "a greeting gets ✅ too");
-  ok("a greeting or fun reply: answered without AI, with a ✅ on the message");
+  assert.deepEqual(slackCalls.filter((c) => c.method.startsWith("reactions.")).map((c) => `${c.method}:${c.params.name}`), ["reactions.add:white_check_mark", "reactions.add:heart"], "a greeting gets ✅ too, plus its own emoji by kind");
+  ok("a greeting or fun reply: answered without AI, with a ✅ and a fitting emoji (no AI) on the message");
 }
 {
   // "⏳ On it…" when an answer is slow, then the answer replaces it (chat.update). A quick answer posts no "On it" line.
@@ -209,8 +210,93 @@ const reset = () => ((slackCalls.length = 0), (openaiCalls.length = 0), (openaiS
   const slow = createSlackBot({ store, spend, tools, env, fetchImpl: fake, sendJson, log: quiet, publicUrl: "https://ranklens.test", holdAfterMs: 20 });
   await slow.processEvent({ authorizations: [{ user_id: "UBOT00001" }], event: { type: "app_mention", channel: "C9", user: "UALI00001", ts: "1700000999.000100", text: "<@UBOT00001> how are rankings for nvs?" } });
   const seq = calls.filter((c) => ["chat.postMessage", "chat.update"].includes(c.method)).map((c) => `${c.method}:${c.params.text}`);
-  assert.deepEqual(seq, ["chat.postMessage:⏳ On it… give me a few seconds.", "chat.update:Here you go."], "the On it line, then the answer in its place");
-  ok("a slow answer: '⏳ On it…' is posted after a moment, then replaced by the answer");
+  assert.deepEqual(seq, ["chat.postMessage:📈 Checking the rankings…", "chat.update:Here you go."], "the hold line for a rankings question, then the answer in its place");
+  ok("a slow answer: a hold line that fits the question is posted after a moment, then replaced by the answer");
+}
+
+// ---- the AI picks one extra reaction; the hold line fits the question ---------------------------------------------------------
+{
+  assert.deepEqual(extractReaction("Nice win! [[react:fire]]"), { text: "Nice win!", emoji: "fire" });
+  assert.deepEqual(extractReaction("Done.\n[[react: :tada: ]]"), { text: "Done.", emoji: "tada" });
+  assert.deepEqual(extractReaction("Hi [[react:not_a_real_one]] there"), { text: "Hi there", emoji: null }, "a name off the allowlist adds nothing, the tag is still removed");
+  assert.deepEqual(extractReaction("Cut off [[react:fi"), { text: "Cut off", emoji: null }, "a broken tag is removed");
+  assert.deepEqual(extractReaction("Half [[react:fire]"), { text: "Half", emoji: "fire" });
+  assert.deepEqual(extractReaction("No tag at all"), { text: "No tag at all", emoji: null });
+  for (const bad of ["white_check_mark", "eyes", "warning"]) assert.ok(!REACTION_ALLOW.has(bad), `${bad} is the bot's own status reaction`);
+  assert.ok(REACTION_ALLOW.size >= 45 && REACTION_ALLOW.size <= 60);
+  for (const [k, e] of Object.entries(SWEET_EMOJI)) assert.ok(REACTION_ALLOW.has(e), `canned kind ${k} uses an allowed emoji`);
+  ok("the hidden react tag: always stripped (even broken), only allowlisted names kept; canned replies' emoji are all allowed");
+  assert.equal(holdLine("send me the SoFlo report pdf"), "📄 Pulling the PDF…");
+  assert.equal(holdLine("how are rankings for nvs?"), "📈 Checking the rankings…");
+  assert.equal(holdLine("which keywords moved"), "📈 Checking the rankings…");
+  assert.equal(holdLine("how much did we spend this month"), "💸 Adding up the spend…");
+  assert.equal(holdLine("what's on Naveed's tasks"), "📋 Looking at the tasks…");
+  assert.equal(holdLine("show the map grid for 407"), "🗺️ Reading the map scans…");
+  const general = [0, 0.4, 0.9].map((r) => holdLine("tell me about nvs", () => r));
+  assert.deepEqual(general, ["⏳ On it…", "🔎 Digging in…", "👀 Looking now…"]);
+  ok("hold line: report, ranks, spend, tasks, map each get their own short line; anything else a friendly general one");
+
+  reset();
+  openaiScript = [say("NVS is up 3 spots! [[react:fire]]")];
+  await slackPost(mention("how did nvs do?"));
+  assert.equal(posts().at(-1).params.text, "NVS is up 3 spots!", "the tag never reaches Slack");
+  assert.deepEqual(slackCalls.filter((c) => c.method.startsWith("reactions.")).map((c) => `${c.method}:${c.params.name}`), ["reactions.add:eyes", "reactions.remove:eyes", "reactions.add:white_check_mark", "reactions.add:fire"], "✅ then ONE fitting extra");
+  assert.match(openaiCalls[0].messages[0].content, /\[\[react:name\]\]/, "the model is told about the tag");
+  reset();
+  openaiScript = [say("Just text. [[react:made_up_emoji]]")];
+  await slackPost(mention("anything new?"));
+  assert.equal(posts().at(-1).params.text, "Just text.");
+  assert.deepEqual(slackCalls.filter((c) => c.method === "reactions.add").map((c) => c.params.name), ["eyes", "white_check_mark"], "a disallowed name adds nothing");
+  reset();
+  openaiScript = [say("[[react:fire]]")];
+  await slackPost(mention("ok?"));
+  assert.equal(posts().at(-1).params.text, "I don't have an answer for that.", "a tag-only answer is not posted as empty");
+  ok("AI answer: tag stripped, ✅ plus one allowed extra reaction; a disallowed or empty one adds nothing");
+}
+{
+  // A refused extra reaction never breaks the reply.
+  const calls = [];
+  const jr = (b) => new Response(JSON.stringify(b), { headers: { "content-type": "application/json" } });
+  const fake = async (url, init = {}) => {
+    const u = new URL(String(url));
+    if (u.hostname === "slack.com") {
+      const method = u.pathname.replace("/api/", "");
+      const params = init.body ? JSON.parse(init.body) : Object.fromEntries(u.searchParams);
+      calls.push({ method, params });
+      if (method === "reactions.add" && params.name === "tada") return jr({ ok: false, error: "invalid_name" });
+      if (method === "conversations.replies") return jr({ ok: true, messages: [] });
+      if (method === "users.info") return jr({ ok: true, user: { real_name: "Ali Asghar" } });
+      return jr({ ok: true, ts: "9.1" });
+    }
+    return jr({ choices: [{ message: { role: "assistant", content: "Great news. [[react:tada]]" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 3 } });
+  };
+  const b = createSlackBot({ store, spend, tools, env, fetchImpl: fake, sendJson, log: quiet, publicUrl: "https://ranklens.test" });
+  await b.processEvent({ authorizations: [{ user_id: "UBOT00001" }], event: { type: "app_mention", channel: "C9", user: "UALI00001", ts: "1700000998.000100", text: "<@UBOT00001> any wins?" } });
+  assert.equal(calls.filter((c) => c.method === "chat.postMessage").at(-1).params.text, "Great news.");
+  assert.ok(!calls.some((c) => c.method === "chat.postMessage" && /Something went wrong/.test(c.params.text)));
+  assert.ok(calls.some((c) => c.method === "reactions.add" && c.params.name === "white_check_mark"));
+  ok("a failed extra reaction (Slack refuses it) never breaks the reply or the ✅");
+}
+{
+  assert.equal(wantsAnyReports("Pull any 5 clients' reports"), true);
+  assert.equal(wantsAnyReports("send me some reports"), true);
+  assert.equal(wantsAnyReports("give me any 3 of the clients reports please"), true);
+  assert.equal(wantsAnyReports("pull 5 clients' reports"), true);
+  assert.equal(wantsAnyReports("send me the 407 report"), false);
+  assert.equal(wantsAnyReports("send any report for SoFlo Suds"), false);
+  assert.equal(wantsAnyReports("pull the SoFlo Suds report pdf"), false);
+  assert.equal(wantsReportPdf("Pull any 5 clients' reports"), false, "not a single-client PDF ask: reports_status goes first");
+  assert.equal(wantsReportPdf("pull the SoFlo Suds report pdf"), true);
+  reset();
+  openaiScript = [say("ok")];
+  await slackPost(mention("Pull any 5 clients' reports"));
+  assert.deepEqual(openaiCalls[0].tool_choice, { type: "function", function: { name: "reports_status" } } , "the first step reads which reports are approved");
+  assert.match(openaiCalls[0].messages[0].content, /APPROVED reports only, up to the number asked/);
+  assert.match(openaiCalls[0].messages[0].content, /never say it is "attached above"/);
+  const defs = Object.fromEntries(openaiCalls[0].tools.map((t) => [t.function.name, t.function.description]));
+  assert.match(defs.report_pdf, /reports_status first/);
+  assert.match(defs.reports_status, /approved ones \(up to N\)/);
+  ok("'any N clients' reports': reports_status is forced first; prompt and tool descriptions say send the approved ones, up to N, never drafts");
 }
 
 // ---- Slack's retries, event ids, bots --------------------------------------------------------------------------------------------
