@@ -13,6 +13,7 @@ import {campaignMonthOf} from '../pr/campaignMonth.ts';
 import { groupedCompletions, type CompletionEvent } from "./completionEvents.ts";
 import type { LinkPlanItem, PrRelease } from "../db.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
+import { internalWording } from "./clientCopy.ts";
 import { isoDay } from "../placement/results.ts";
 import { pointsToOf } from "../linkplan/gbpListing.ts";
 import { checkerStateOfRow, publicationStateOfRow, publicationObservationDay } from "../pr/syndicationRows.ts";
@@ -49,7 +50,7 @@ const MAX_LINE = 240;
 export function safeLine(text: unknown, fallback: string): string {
   const clean = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_LINE);
   const t = clean(text);
-  if (t && !ruleBrokenBy(t)) return t;
+  if (t && !ruleBrokenBy(t) && !internalWording(t)) return t;
   const f = clean(fallback);
   return f && !ruleBrokenBy(f) ? f : "Work completed.";
 }

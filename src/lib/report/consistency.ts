@@ -21,6 +21,7 @@ import type { ClientReport } from "./monthly.ts";
 import { presentedReport } from "./layoutV2.ts";
 import { WORK, promiseCovered } from "./numericResults.ts";
 import { heldSteady } from "./cards.ts";
+import { internalWording, isFinishedWork, sameTask, thirdPerson } from "./clientCopy.ts";
 
 /** Bumped when the checks change: a stored result of an older version is worked out again (the build keeps no stale "no findings"). */
 export const CONSISTENCY_VERSION = 1;
@@ -147,8 +148,17 @@ type Ctx = { L: string[]; T: string; head: string[]; /** the headline as stored 
 /** Rows of a table section as service → [Google cell, map cell] (the line after the name is Google, the one after that the map; the reference checker's rule). */
 function serviceRows(S: string[]): Map<string, [string, string]> {
   const out = new Map<string, [string, string]>();
+  // The table's columns are read from its header: a column with nothing to show is left out of the page (a service with no map reading has no "Google map"), and the
+  // cell after the Google rank is then NOT a map rank ("22 of 57 answers" is the AI column). "" means the table has no such column.
+  const KNOWN = new Set(["Service", "Google", "Google map", "AI answers", "Who leads on Google", "Based on"]);
+  const h = S.indexOf("Service");
+  const hdr: string[] = [];
+  for (let i = h; h >= 0 && i < S.length && KNOWN.has(S[i]); i++) hdr.push(S[i]);
+  const hasGoogle = h < 0 || hdr.includes("Google"), hasMap = h < 0 || hdr.includes("Google map");
   S.forEach((l, k) => {
-    if (k + 2 < S.length && /^(#\d+|Not)/.test(S[k + 1]) && !/^(#|Not|Service|Google|AI)/.test(l)) out.set(l, [S[k + 1], S[k + 2]]);
+    if (k + 1 >= S.length || !/^(#\d+|Not)/.test(S[k + 1]) || /^(#|Not|Service|Google|AI)/.test(l)) return;
+    const a = S[k + 1], b = S[k + 2] ?? "";
+    out.set(l, [hasGoogle ? a : "", hasMap ? (hasGoogle ? (/^(#\d+|Not)/.test(b) ? b : "") : a) : ""]);
   });
   return out;
 }
@@ -272,8 +282,8 @@ function serviceRanks({ L }: Ctx): ConsistencyFinding[] {
   for (const [svc, [g, m]] of core) {
     const keys = homeRows(res, svc);
     if (!keys.length) continue;
-    if (!keys.some((k) => res.get(k)![0] === g)) out.push({ where: `${SEC.core} and ${SEC.results}`, what: `${SEC.core} says ${svc} on Google ${g}; ${SEC.results} says "${keys[0]}" ${res.get(keys[0])![0]}.` });
-    if (!keys.some((k) => res.get(k)![1] === m)) out.push({ where: `${SEC.core} and ${SEC.results}`, what: `${SEC.core} says ${svc} map ${m}; ${SEC.results} says "${keys[0]}" map ${res.get(keys[0])![1]}.` });
+    if (g && keys.every((k) => res.get(k)![0]) && !keys.some((k) => res.get(k)![0] === g)) out.push({ where: `${SEC.core} and ${SEC.results}`, what: `${SEC.core} says ${svc} on Google ${g}; ${SEC.results} says "${keys[0]}" ${res.get(keys[0])![0]}.` });
+    if (m && keys.every((k) => res.get(k)![1]) && !keys.some((k) => res.get(k)![1] === m)) out.push({ where: `${SEC.core} and ${SEC.results}`, what: `${SEC.core} says ${svc} map ${m}; ${SEC.results} says "${keys[0]}" map ${res.get(keys[0])![1]}.` });
   }
   return out;
 }
@@ -296,7 +306,7 @@ function winsVsTables({ L }: Ctx): ConsistencyFinding[] {
       const service = name.split(" in ")[0];
       // a win that names its city is read against that city's row; a win with no city against any city row of the service
       const keys = [...D.keys()].filter((k) => (src === SEC.results && / in /.test(name) ? k.toLowerCase() === name : k.toLowerCase().startsWith(service) || service.startsWith(k.toLowerCase().split(" in ")[0])));
-      if (!keys.length || keys.some((k) => D.get(k)![col] === want)) continue;
+      if (!keys.length || keys.some((k) => D.get(k)![col] === want) || keys.every((k) => !D.get(k)![col])) continue;
       out.push({ where: `${SEC.wins} and ${src}`, what: `${SEC.wins} says ${shown.replace(/ \(search .*\)$/, "")} is ${want} ${place}; ${src} says "${keys[0]}" ${onMap ? "map " : ""}${D.get(keys[0])![col]}.` });
     }
   }
@@ -507,6 +517,33 @@ function honestPart({ L, head, r }: Ctx): ConsistencyFinding[] {
   return out;
 }
 
+/**
+ * Next priorities against the work list (FIX 17 stage 5): a priority says what is NEW and still to do. None is written as finished work, none has internal wording (the agency, a
+ * /blog/<slug>/ path, "301", "Person schema"), none talks about the shop in the third person, and none says what this month's work list already says. The work list has no
+ * internal wording either. The owner's own edited lines are read the same way: the page does not rewrite them, so a finding here is the owner's to fix.
+ */
+function priorityCopy({ L, r }: Ctx): ConsistencyFinding[] {
+  const out: ConsistencyFinding[] = [];
+  const next = sectionRange(L, /^\d+ · Next$/, [/^\d+ · /, /^Part 2/]).slice(1);
+  const workLines = sectionRange(L, /^\d+ · Our work$/, [/^\d+ · /, /^Part 2/]).slice(1).map((l) => l.replace(/\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)(?: to [A-Z][a-z]+)?(?: \d{4})?$/, "").trim()).filter((l) => l.length > 12 && !/^(?:Progress We Made For You)$/.test(l));
+  const skip = (l: string) => /^\d+$/.test(l) || /^(?:In [A-Z][a-z]+ \d{4}|Our next (?:\d+ )?priorities|Saved work plan\.|No new work is planned)/.test(l);
+  const name = r?.client?.name;
+  const seen = new Set<string>();
+  for (const line of next) {
+    if (skip(line)) continue;
+    for (const s of line.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean)) {
+      const say = (what: string) => { const k = `${what}|${s}`; if (!seen.has(k)) { seen.add(k); out.push({ where: `Next priorities`, what: `"${clip(s)}" ${what}` }); } };
+      const internal = internalWording(s);
+      if (internal) say(`has ${internal}, which never reaches a client.`);
+      else if (thirdPerson(s, name)) say("talks about the shop in the third person; a report says \"you\" and \"your shop\".");
+      else if (isFinishedWork(s)) say("is written as finished work. A priority says what is still to do; finished work belongs in the work list.");
+      else { const d = workLines.find((w) => sameTask(s, w)); if (d) say(`says what this month's work list already says ("${clip(d, 70)}"). A priority says what is new.`); }
+    }
+  }
+  for (const w of workLines) { const internal = internalWording(w); if (internal) out.push({ where: "Progress We Made For You", what: `"${clip(w)}" has ${internal}, which never reaches a client.` }); }
+  return out;
+}
+
 /** An AI line in a report whose package has no AI: the headline too, hand-written or not. The opening note (general news about ChatGPT) and the shop's own name are not read. */
 function aiInNoAiReport({ L, rawHead, r, aiOn }: Ctx): ConsistencyFinding[] {
   if (aiOn) return [];
@@ -567,6 +604,7 @@ const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
   ["listing", listing],
   ["tiny drop", tinyDrop],
   ["honest part", honestPart],
+  ["priority copy", priorityCopy],
   ["AI in a report without AI", aiInNoAiReport],
   ["wording", wording],
 ];

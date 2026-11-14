@@ -46,9 +46,9 @@ try {
     // Fix 13: an old agency line that says we replied to reviews must never print
     done("o-rep", "gmb-reviews", "Reply to reviews", { clientLine: "Replied to 4 customer reviews on Google in October." }),
     // planned for November: a blog, a location page (website priorities) and a Google listing job
-    { id: "n-blog", projectId: "c1", kind: "blog", title: "Plan a blog about wraps", status: "planned", plannedFor: "2026-11", createdAt: 1, updatedAt: 1 },
-    { id: "n-loc", projectId: "c1", kind: "location-page", title: "Location page for Bonita Springs", status: "planned", plannedFor: "2026-11", createdAt: 1, updatedAt: 1 },
-    { id: "n-pho", projectId: "c1", kind: "gmb-photos", title: "New photos of finished cars", status: "planned", plannedFor: "2026-11", createdAt: 1, updatedAt: 1 },
+    { id: "n-blog", projectId: "c1", kind: "blog", title: "Plan a blog about wraps", clientLine: "Plan a blog about wraps.", status: "planned", plannedFor: "2026-11", createdAt: 1, updatedAt: 1 },
+    { id: "n-loc", projectId: "c1", kind: "location-page", title: "Location page for Bonita Springs", clientLine: "Add a location page for Bonita Springs.", status: "planned", plannedFor: "2026-11", createdAt: 1, updatedAt: 1 },
+    { id: "n-pho", projectId: "c1", kind: "gmb-photos", title: "New photos of finished cars", clientLine: "Add new photos of finished cars.", status: "planned", plannedFor: "2026-11", createdAt: 1, updatedAt: 1 },
   ];
   assert.equal((await srv.putVault(v)).status, 200);
   const api = (m, p2, b) => srv.app(m, p2, b);

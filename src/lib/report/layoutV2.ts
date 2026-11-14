@@ -6,6 +6,7 @@ import { plainAttributeWords } from './gbpPart.ts';
 import { workMonthHtml, workDateLabel, dedupeWorkList } from './workDate.ts';
 import {lateTrackingLine,renderFirstLook} from './firstLook.ts';
 import {marketRank,basedOn,homeFirst} from './serviceRanks.ts';
+import {cleanPriorities,internalWording} from './clientCopy.ts';
 import {mapReadRows,mapTop3Reading} from './mapDefinition.ts';
 import {fitToTotals} from './leadPages.ts';
 import {positionText,uniqueRankRows,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,methodFreeText} from './numericResults.ts';
@@ -258,7 +259,12 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
   const trackingWork=startingMonth&&trackingRows.length?[{id:"tracking-setup",kind:"tracking-setup",line:TRACKING_LINE,doneOn:trackingRows.map(w=>w.doneOn).sort()[0],proven:true}]:[];
   const workWords=new Set<string>();
   // Cloud links, citations, press releases, page and schema work and Google listing work all stay here, once. The press section does not repeat them.
-  const work = [...trackingWork,...eligibleWork.filter(w=>!TRACKING_KINDS.has(w.kind??"")&&!internalSetupLine(w.line))].filter(w=>{const line=methodFreeText(E(cloudDone(w.line,w.kind)));if(workWords.has(line))return false;workWords.add(line);return true;});
+  const work = [...trackingWork,...eligibleWork.filter(w=>!TRACKING_KINDS.has(w.kind??"")&&!internalSetupLine(w.line))].filter(w=>{const line=methodFreeText(E(cloudDone(w.line,w.kind)));if(workWords.has(line))return false;workWords.add(line);return true;}).filter(w=>{
+    // FIX 17 stage 5: a finished-work line with internal wording is not printed (the Reports screen says which and why).
+    const bad=internalWording(cloudDone(w.line,w.kind)),why=bad?`it has ${bad}`:null;
+    if(why)left.push({id:"onpageWork",label:`Progress We Made For You: "${w.line.length>110?w.line.slice(0,109)+"…":w.line}"`,why:`left out because ${why}`,part:true});
+    return !why;
+  });
   const extraWork=(r.custom?.extraWork??[]).filter(x=>{const line=methodFreeText(E(x.text));if(workWords.has(line))return false;workWords.add(line);return true;});
   const workItems=work.map(w=>`<li data-report-key="work.${E(w.id)}">${E(cloudDone(w.line,w.kind))}<span class="work-date">${E(workDateLabel(w))}</span></li>`).concat(extraWork.map((x,i)=>`<li data-report-key="work.extra.${i}">${E(x.text)}<span class="work-date">${E(x.date)}</span></li>`));
   add("onpageWork","Our work","Progress We Made For You",workItems.length?`<ul class="check">${workItems.join("")}</ul>`:empty("No finished work was recorded for this month."));
@@ -269,11 +275,14 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
   add("wins","Wins",currentWins.length?"Where you are winning":"What got better",wins.length?`<div class="cards" data-n="${wins.length}">${wins.map((w,i)=>`<div class="win" data-report-key="win.${i}"><div class="big">${E(w.number)}</div><b>${E(w.title)}</b><p>${E(w.sentence)}</p></div>`).join("")}</div>`:empty(r.aiOff?"No leading positions are saved for your shop yet.":"No leading positions or AI mentions are saved for your shop yet."),"keep-source");
   const leadDrop=leadDropAction(a);
   const drops=leadDrop&&!cards.drops.some(d=>/\bleads?\b/i.test(d.title))?[...cards.drops,leadDrop]:cards.drops;
-  const honest=groupedHonest(r,drops,cards.priorities);
+  // FIX 17 stage 5: Next priorities say what is NEW and still to do: no finished work, no internal wording, no task this month's work list already says (the owner's own cards are left as written).
+  const cleaned=cleanPriorities(cards.priorities,{done:[...work.map(w=>cloudDone(w.line,w.kind)),...extraWork.map(x=>x.text)],clientName:r.client.name,owner:!!r.custom?.priorities}),priorities=cleaned.cards;
+  for(const x of cleaned.removed)left.push({id:"next",label:`Next priorities: "${x.text.length>110?x.text.slice(0,109)+"…":x.text}"`,why:`left out because ${x.why}`,part:true});
+  const honest=groupedHonest(r,drops,priorities);
   add("honest","The honest part","What went down, and what we are doing",honest?`<div class="down" data-report-key="drop.0"><h3>${E(honest.title)}</h3><ul>${[...new Set(drops.map(d=>d.title))].map(t=>`<li>${E(t)}</li>`).join('')}</ul><div class="row">${honest.why.trim()?`<b>Why</b><span>${E(honest.why)}</span>`:""}<b>What we do</b><span>${E(honest.whatWeDo)}</span></div></div>`:empty("No confirmed drop was found in the results for this month."));
   const shownHopes=new Set<string>();
   const hope=(text:string)=>{const line=priorityHope(text);if(!line||shownHopes.has(line))return '';shownHopes.add(line);return `<p class="hope">${E(line)}</p>`;};
-  add("next","Next",cards.priorities.length===3?"Our next 3 priorities":"Our next priorities",`${!cards.priorities.length?empty("No new work is planned for next month."):""}<div class="steps" data-n="${cards.priorities.length}">${cards.priorities.map((p,i)=>`<div class="step" data-report-key="priority.${i}"><div class="n">${i+1}</div><p${stablePriorities?' data-report-key="description"':''}>${E(cloudPriority(p.text,r.nextClientPackage??r.clientPackage)).replace(/\. (?=\()/g,' ')}</p>${p.text.includes("cloud")?"":hope(p.text)}<span class="d">${E(p.date)}</span></div>`).join("")}</div>${source(`Saved work plan. ${r.monthLabel}. Dates remain unset unless agreed.`)}`);
+  add("next","Next",priorities.length===3?"Our next 3 priorities":"Our next priorities",`${!priorities.length?empty("No new work is planned for next month."):""}<div class="steps" data-n="${priorities.length}">${priorities.map((p,i)=>`<div class="step" data-report-key="priority.${i}"><div class="n">${i+1}</div><p${stablePriorities?' data-report-key="description"':''}>${E(cloudPriority(p.text,r.nextClientPackage??r.clientPackage)).replace(/\. (?=\()/g,' ')}</p>${p.text.includes("cloud")?"":hope(p.text)}<span class="d">${E(p.date)}</span></div>`).join("")}</div>${source(`Saved work plan. ${r.monthLabel}. Dates remain unset unless agreed.`)}`);
   if(m){
     const services=homeFirst(r,[...m.markets].sort((a,b)=>marketWin(b)-marketWin(a)));
     const leader=(service:typeof services[number])=>{const lead=service.rows.find(x=>x.place==='organic')?.leader;return lead?.you?'':competingShop(lead?.name)??'';};

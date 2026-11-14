@@ -30,6 +30,7 @@ import { syncHeadlineNumbers, headlineNumberWarnings } from "../src/lib/report/h
 import { lineProblem } from "../src/lib/report/evidence.ts";
 import { CONSISTENCY_VERSION, consistencyOf, disagreementWhere } from "../src/lib/report/consistency.ts";
 import { renderReportHtml, renderReportCatalogHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections, reportLeftOut, reportStats } from "../src/lib/report/monthly.ts";
+import { progressLine } from "../src/lib/report/progressLines.ts";
 import { groupMarkets } from "../src/lib/market/markets.ts";
 import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
 import { PINNED, SECTION_IDS, applyPatch, editsOf, headingOf, layOut, normalisePrefs, prefsOf, resolveCustom } from "../src/lib/report/custom.ts";
@@ -738,6 +739,23 @@ export function createReportService({ store, vault, buildFor, available = null, 
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  /** A finished or planned work item the page prints with no client line of its own is refused (the plain kind label would stand in for what the owner never wrote). */
+  async function requireClientLines(p, built) {
+    const items = [
+      ...(built.workGroups ?? []).flatMap((g) => g.items.map((i) => ({ id: i.id, where: "Progress We Made For You" }))),
+      ...((built.next?.groups?.length ? built.next.groups.flatMap((g) => g.items) : (built.next?.items ?? []).slice(0, 3)).map((i) => ({ id: i.id, where: "Next priorities" }))),
+    ].filter((x) => x.id);
+    if (!items.length) return;
+    const table = (await vault.read(["workItem"]))?.tables?.workItem ?? [];
+    const byId = new Map(table.filter((w) => w.projectId === p.id).map((w) => [w.id, w]));
+    const seen = new Set();
+    // Finished work of a kind that has its own plain line (Fix 10: a blog, a location page, schema, redirects, listing posts …) may go without one; every other finished item, and every next priority, needs its own.
+    const plainLine = (w) => { try { return progressLine({ kind: w.kind, title: w.title, subjectKind: w.subjectKind, subjectValue: w.subjectValue, targetService: w.targetService }) !== null; } catch { return false; } };
+    const lacking = items.filter((x) => { const w = byId.get(x.id); return !!w && !String(w.clientLine ?? "").trim() && !(x.where === "Progress We Made For You" && plainLine(w)) && !seen.has(x.id) && seen.add(x.id); });
+    if (!lacking.length) return;
+    const names = lacking.slice(0, 6).map((x) => `"${String(byId.get(x.id).title ?? x.id).slice(0, 80)}" (${x.where})`).join("; ");
+    throw bad(422, "missing-client-line", `This report was not built: ${lacking.length} work item${lacking.length === 1 ? "" : "s"} for ${p.name} ${lacking.length === 1 ? "has" : "have"} no client line, and the client would read it: ${names}${lacking.length > 6 ? `; and ${lacking.length - 6} more` : ""}. Write the line in the Work Log (the item's client line), then rebuild.`);
+  }
   /** Build (or rebuild) a client's draft for a month. An approved report is refused. */
   async function build({ clientId, month, preparedBy, hidden: hide }) {
     if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
@@ -774,6 +792,8 @@ export function createReportService({ store, vault, buildFor, available = null, 
       // The stored Share of market snapshot of any month (a chart block reads two); only what is stored, never taken here.
       const shareAt = async (m) => { const one = await shareWithSettings(clientId, m, store.marketShare.get(clientId, m)?.snapshot ?? null); return aiInReport ? one : withoutPlaces(one, AI_PLACES); };
       const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden, selection: { ...resolved?.selection, rankings: { ...resolved?.selection?.rankings, devices: reportDevices(settingsOf(prefsFor(clientId))) } }, kpis: resolved?.kpis ?? [], shareAt, aiInReport });
+      // FIX 17 stage 5: every work item the client would read (finished this month, or a next priority) needs its own client line; the build says which and stops.
+      await requireClientLines(p, built);
       const contextTables=(await vault.read(["servicePage","trackedKeyword"]))?.tables??{};
       if(built.gbp)built.gbp=relevantProfileOpportunities(built.gbp,(contextTables.servicePage??[]).filter(s=>s.projectId===clientId),p.business);
       const candidates=await publicationOptions(clientId);if(candidates)built.publicationCandidates=candidates;

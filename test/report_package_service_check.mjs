@@ -8,7 +8,7 @@ const p={id:'c',name:'Client',createdAt:1,reportingClassification:{status:'seo'}
 const state={packages:[{id:'l1',name:'Level 1',scope:'maps-only',serviceCap:1,allowances:{gbpPostsPerWeek:1},technicalUnit:null,monthlyLinkBudget:null,linkHardCap:null,reportType:'full',reportSections:null}],assignments:{c:[{at:1,after:{packageId:'l1',startDate:'2026-11-11'}}]}};
 const peek=(id,name,month)=>resolvePackage(state,id,name,month);
 const packages={peek,get:async(id,month)=>peek(id,'Client',month)};
-const work=[{id:'s',projectId:'c',kind:'technical',title:'Fix website speed',status:'planned',plannedFor:'2026-11'}, {id:'g',projectId:'c',kind:'gmb-post',title:'Share listing posts',status:'planned',plannedFor:'2026-11'}];
+const work=[{id:'s',projectId:'c',kind:'technical',title:'Fix website speed',clientLine:'Make your website faster to open.',status:'planned',plannedFor:'2026-11'}, {id:'g',projectId:'c',kind:'gmb-post',title:'Share listing posts',clientLine:'Prepare a Google Business Profile post.',status:'planned',plannedFor:'2026-11'}];
 const {store}=await openReportStore(':memory:');
 try {
  const svc=createReportService({store,packages,vault:{read:async()=>({tables:{project:[p],workItem:work,servicePage:[],trackedKeyword:[]}})},available:async()=>({rankings:[],grid:[]}),buildFor:async()=>buildReport({client:p,month:'2026-10',today:'2026-11-12',gsc:null,work,links:[],prReleases:[],syndication:[],issues:[]}),now:()=>Date.parse('2026-11-12T12:00:00Z'),sendJson(){},log:{warn(){}}});
