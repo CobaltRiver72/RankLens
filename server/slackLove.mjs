@@ -208,4 +208,15 @@ export function sweetReply(text, asker = {}, pick = (n) => Math.floor(Math.rando
   return list[pick(list.length) % list.length].replaceAll("{n}", n).replaceAll("{maker}", maker);
 }
 
+/** The one extra reaction a canned reply gets, by its kind (no AI). All are on the bot's emoji allowlist. */
+export const SWEET_EMOJI = {
+  loveSeo: "heart", loveMost: "heart", loveMe: "heart", marry: "ring", google: "mag", rivals: "sunglasses", sleep: "zzz", favKeyword: "round_pushpin",
+  real: "robot_face", maker: "pray", hate: "face_with_monocle", joke: "joy", life: "sparkles", happy: "smile",
+  love: "heart", miss: "hugging_face", thanks: "raised_hands", praise: "raised_hands", morning: "sunny", night: "crescent_moon", hi: "wave", hello: "wave",
+};
+/** The reaction name for a sweet message, or null when it is not one. */
+export function sweetEmoji(text) {
+  return SWEET_EMOJI[sweetKind(text)] ?? null;
+}
+
 export const SWEET_LINES = LINES;

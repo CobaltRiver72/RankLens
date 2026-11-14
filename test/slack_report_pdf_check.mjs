@@ -107,7 +107,7 @@ async function ask(text, { user = "UCARLOS01", dm = false } = {}) {
   n++;
   await bot.processEvent({ authorizations: [{ user_id: "UBOT00001" }], event: dm ? { type: "message", channel_type: "im", user, channel: "D1", ts: `1700000${n}.000100`, text } : { type: "app_mention", user, channel: "C1", ts: `1700000${n}.000100`, text: `<@UBOT00001> ${text}` } });
 }
-const posts = () => slackCalls.filter((c) => c.method === "chat.postMessage").map((c) => c.params.text).filter((t) => !String(t).startsWith("⏳")); // the "On it…" line is replaced in real Slack
+const posts = () => slackCalls.filter((c) => c.method === "chat.postMessage").map((c) => c.params.text).filter((t) => !/^(⏳|📄 Pulling|📈 Checking|💸 Adding|📋 Looking|🗺️ Reading|🔎 Digging|👀 Looking)/.test(String(t))); // the "On it…" line is replaced in real Slack
 const reset = () => ((slackCalls.length = 0), (uploads.length = 0), (openaiCalls.length = 0), (openaiScript = []), (pdfCalls.length = 0), (pdfMode = "ok"), (scopeMissing = false), (uploadUrlStatus = 200), (completeError = null));
 const toolResult = (i = 1) => openaiCalls[i].messages.findLast((m) => m.role === "tool").content;
 const flow = () => slackCalls.map((c) => c.method).filter((m) => m.startsWith("files."));

@@ -25,7 +25,7 @@ import {settingsFor} from "./slackScheduler.mjs";
 import {safeText} from "./slackWorkflow.mjs";
 import crypto from "node:crypto";
 import { monthContext } from "./slackTools.mjs";
-import { sweetReply } from "./slackLove.mjs";
+import { sweetReply, sweetEmoji } from "./slackLove.mjs";
 
 export const DEFAULT_MODEL = "gpt-6-luna";
 /** The models the Settings page offers (any other model id can be typed). US dollars per million tokens: input, output. */
@@ -76,7 +76,41 @@ function modelOptions(model) {
 
 const MAX_BODY = 1024 * 1024;
 const HOLD_AFTER_MS = 4000;
-const HOLD_TEXT = "⏳ On it… give me a few seconds.";
+
+/** The extra reaction the AI may add after an answer: only these standard Slack emoji names, never anything else. */
+export const REACTION_ALLOW = new Set([
+  "fire", "tada", "confetti_ball", "trophy", "star", "sparkles", "100", "rocket", "muscle", "clap", "raised_hands", "thumbsup", "ok_hand", "handshake", "pray",
+  "heart", "blush", "hugging_face", "smile", "grin", "joy", "sweat_smile", "sunglasses", "thinking_face", "face_with_monocle", "saluting_face", "wave",
+  "chart_with_upwards_trend", "chart_with_downwards_trend", "bar_chart", "money_with_wings", "moneybag", "gem", "page_facing_up", "memo", "clipboard",
+  "mag", "world_map", "round_pushpin", "dart", "bulb", "calendar", "tools", "wrench", "rotating_light", "lock", "robot_face", "coffee", "zzz",
+  "crescent_moon", "sunny", "ring", "point_up",
+]);
+const REACTION_TAG = /[ \t]*\[\[\s*react[^\]\n]*(?:\]\]?|$)/gi;
+/**
+ * Pulls the hidden "[[react:fire]]" tag out of the AI's answer. The tag is ALWAYS removed from the text (even a broken one); the emoji is
+ * returned only when it is on the allowlist, else null (then no extra reaction is added).
+ */
+export function extractReaction(text) {
+  const raw = String(text ?? "");
+  let emoji = null;
+  for (const m of raw.matchAll(REACTION_TAG)) {
+    const name = m[0].replace(/^[ \t]*\[\[\s*react\s*:?/i, "").replace(/\]+\s*$/, "").replace(/[\s:]/g, "").toLowerCase();
+    if (REACTION_ALLOW.has(name)) emoji = name;
+  }
+  return { text: raw.replace(REACTION_TAG, "").trim(), emoji };
+}
+
+/** The "working on it" line, chosen from what was asked (no AI). `rand` picks among the general lines (tests). */
+const GENERAL_HOLDS = ["⏳ On it…", "🔎 Digging in…", "👀 Looking now…"];
+export function holdLine(text, rand = Math.random) {
+  const t = String(text ?? "").toLowerCase();
+  if (/\b(reports?|pdfs?)\b/.test(t)) return "📄 Pulling the report…";
+  if (/\b(spend|spent|spending|costs?|costing|bill|billed|budget|money|dollars?|cheap|expensive)\b|\$/.test(t)) return "💸 Adding up the spend…";
+  if (/\b(maps?|grids?|geo-?grid|scans?|map pack|3-?pack)\b/.test(t)) return "🗺️ Reading the map scans…";
+  if (/\b(tasks?|work|work ?plan|overdue|to-?do|plate|backlog|issues?)\b/.test(t)) return "📋 Looking at the tasks…";
+  if (/\b(ranks?|ranking|rankings|ranked|keywords?|positions?|serp)\b/.test(t)) return "📈 Checking the rankings…";
+  return GENERAL_HOLDS[Math.floor(rand() * GENERAL_HOLDS.length) % GENERAL_HOLDS.length];
+}
 /** A message cut off by a restart is answered again when the server is back, if it is this recent. */
 const RESUME_WITHIN_MS = 15 * 60_000;
 const TIMESTAMP_WINDOW_S = 300;
@@ -194,6 +228,7 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
     `MONTHS: when someone says "this month", they mean ${mc.thisMonthName} so far. A stored monthly report covers a FULL month, so the newest one is ${mc.lastMonthName}'s: say so ("${mc.lastMonthName} is the last full month: ...") and ALSO give ${mc.thisMonthName} to date (latest positions on computer and phone, and any change since ${mc.lastMonthName}, from tracked_keywords, rank_positions and rank_changes). Never present ${mc.lastMonthName} as this month. When they name a month, answer for that month only. Always say which month a figure belongs to.`,
     `CLIENTS: people name clients loosely ("407", "nvs", a domain). Pass the name exactly as they said it to the tool: it finds the client. If one client fits, just use it: do NOT ask "do you mean ...?". Ask only when a tool says several clients fit, and then list them.`,
     `REPORTS AS A FILE: when someone asks for a client's report, the PDF or the file, call report_pdf (client, and the month only if they named one; no month means the last full month). It attaches the PDF in this thread. The owner gets an unapproved report as a DRAFT-named PDF; the team gets one short line and one request. \"Any 5 reports\" / \"pull a few reports\" with no client named: call report_pdf with count (5) and NO project; it picks active clients, approved first. Off-boarded, website-only, paused and sample clients have no monthly report: say so in one line, never log a request for them, never answer with a list of refusals. If it says exactReply, post that. Never send the same reply twice in a thread: if nothing changed, say what is different or what to do next. Only refresh_report may rebuild a draft from stored data. You never approve a report or send it to a client.`,
+    `REACTION: end your FINAL answer (never a tool step) with ONE hidden tag [[react:name]] that picks a Slack emoji fitting the message and your answer; it is removed before posting. Examples: report PDF [[react:page_facing_up]], ranking win [[react:fire]] or [[react:tada]], drop [[react:chart_with_downwards_trend]], spend [[react:money_with_wings]], thanks [[react:raised_hands]], love [[react:heart]], joke [[react:joy]]. Allowed names only: ${[...REACTION_ALLOW].join(", ")}. If none fits, leave the tag out.`,
     `WORK AND TASKS: for "what's on <client>'s plate", "what's overdue", "check the work plan", "what did we finish this month" or "what should <person> do", call work_items. Give it the client when one is named; leave the client out to read every client. Tell the person how many there are and which are the most overdue first (client, task, how many days late). It shows a limited number and says how many more there are: say that, and offer to narrow it. Never make up a task or a due date; if work_items returns nothing, say there is no work like that. For "done this month" use show: done and finished_in: ${mc.thisMonth}. Most work has no assignee in RankLens: only say someone is assigned to a task when the tool shows an assignee.`,
     `Earlier answers in this thread may be out of date or wrong: for any question about data, call the tools again; never repeat an earlier answer without checking.`,
     `CHATGPT / OPENAI / GPT COST: when someone asks what ChatGPT, OpenAI, GPT or "the bot" / "you" cost or spent, they mean YOUR OWN answers in Slack (the OpenAI key): call bot_ai_spend. That is NOT the DataForSEO "ChatGPT" AI-visibility checks (those are part of costs_this_month): never answer a ChatGPT-cost question with DataForSEO figures, unless they ask for the AI visibility checks by name.`,
@@ -400,10 +435,12 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       const msg = r.message;
       const calls = msg.tool_calls ?? [];
       if (!calls.length) {
-        let text = exact.length ? exact.join("\n\n") : String(msg.content ?? "").trim() || "I don't have an answer for that.";
+        // The hidden [[react:name]] tag never reaches Slack, even when it is broken or its name is not allowed.
+        const tagged = extractReaction(msg.content);
+        let text = exact.length ? exact.join("\n\n") : tagged.text || "I don't have an answer for that.";
         // The number is always in the reply, whatever the AI wrote.
         for (const id of logged) if (!text.includes(`#${id}`)) text += `\n\nLogged for ${store.getRequest(id)?.for ?? "Kalraj"} (#${id})`;
-        return { text, logged };
+        return { text, logged, emoji: tagged.emoji };
       }
       messages.push({ role: "assistant", content: msg.content ?? null, tool_calls: calls });
       const results = [];
@@ -476,12 +513,12 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
         return false;
       }
     };
-    // "⏳ On it…" when the answer takes more than a few seconds (2026-11-13, Kalraj: the asker could not tell RankLens was working).
+    // A short "working on it" line (📄 Pulling the report…, 📈 Checking the rankings…, or a general one) when the answer takes more than a few seconds (2026-11-13, Kalraj: the asker could not tell RankLens was working).
     // The answer then replaces that message, so the thread does not keep a stale "working" line.
     let holdTimer = null, holding = null;
-    const startHolding = () => {
+    const startHolding = (asked) => {
       holdTimer = setTimeout(() => {
-        holding = slack("chat.postMessage", { channel, thread_ts: threadTs, text: HOLD_TEXT, unfurl_links: false, unfurl_media: false })
+        holding = slack("chat.postMessage", { channel, thread_ts: threadTs, text: holdLine(asked), unfurl_links: false, unfurl_media: false })
           .then((j) => j?.ts ?? null)
           .catch(() => null);
       }, holdAfterMs);
@@ -533,11 +570,11 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       const ownerLike = asker.role === "owner" || (noOwnerSet && first(asker.name) === first(store.ownerName()));
       const sweet = sweetReply(text, ownerLike ? { ...asker, role: "owner" } : asker);
       // Greetings and fun replies are instant: no 👀, but still a ✅ so every message shows it was handled.
-      if (sweet) return void (await post(channel, threadTs, sweet), await react("white_check_mark"));
+      if (sweet) return void (await post(channel, threadTs, sweet), await react("white_check_mark"), sweetEmoji(text) && await react(sweetEmoji(text)));
       if (!env.OPENAI_API_KEY) return void (await post(channel, threadTs, POLITE_NOT_READY));
       if (!text) return void (await post(channel, threadTs, "Hi! Ask me about a client's keywords, rankings, map grid, reports, costs or tracking. If you want something done, I'll log it for Kalraj."));
       seen = await react("eyes");
-      startHolding();
+      startHolding(text);
       const hist = await history(event, botId);
       const ctx = {
         signal:answerScope.getStore()?.signal,
@@ -564,10 +601,11 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
           log.warn?.(`[slack] ${state.lastError}`);
         },
       };
-      const { text: reply } = await answer({ asker: ownerLike ? { ...asker, role: "owner" } : asker, ctx, history: hist.length ? hist : [{ role: "user", content: `${asker.name}: ${text}` }] });
+      const { text: reply, emoji } = await answer({ asker: ownerLike ? { ...asker, role: "owner" } : asker, ctx, history: hist.length ? hist : [{ role: "user", content: `${asker.name}: ${text}` }] });
       const replyText = ownerLike ? reply : reply.replace(/https?:\/\/[^\s<>|)]+/g, url => publicUrl && url.startsWith(publicUrl) ? "[ask Kalraj for this item]" : url);
       await sendReply(replyText);
       await finish("white_check_mark");
+      if (emoji && REACTION_ALLOW.has(emoji)) await react(emoji); // ONE extra reaction that fits; a refused one never breaks the reply
     } catch (e) {
       checkDeadline();
       await finish("warning");
