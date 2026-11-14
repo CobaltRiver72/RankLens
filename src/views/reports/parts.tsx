@@ -151,21 +151,19 @@ export function ClientList({ rows, value, onPick, label, stars }: { rows: readon
           )}
         </div>
       )}
-      <div className="xl:hidden">
-        <Field label="Client">
-          <div className="flex items-center gap-2">
-            <Select className="w-full" value={value ?? ""} onChange={(e) => e.target.value && onPick(e.target.value)}>
-              {value == null && <option value="">Pick a client…</option>}
-              {shown.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {stars && r.starred ? "★ " : ""}
-                  {r.name} · {r.status.text}
-                </option>
-              ))}
-            </Select>
-            {stars && openRow && starButton(openRow, "border border-input")}
-          </div>
+      <div className="flex items-end gap-2 xl:hidden">
+        <Field label="Client" className="min-w-0 flex-1">
+          <Select className="w-full" value={value ?? ""} onChange={(e) => e.target.value && onPick(e.target.value)}>
+            {value == null && <option value="">Pick a client…</option>}
+            {shown.map((r) => (
+              <option key={r.id} value={r.id}>
+                {stars && r.starred ? "★ " : ""}
+                {r.name} · {r.status.text}
+              </option>
+            ))}
+          </Select>
         </Field>
+        {stars && openRow && starButton(openRow, "mb-0.5 border border-input")}
       </div>
       {onlyStarred && !needle && listed.length === 0 && <div className="space-y-1 px-1 py-2"><p className="text-sm text-muted-foreground" role="status">No starred reports this month.</p><Button variant="ghost" size="sm" onClick={() => stars?.onOnly(false)}>Show all clients</Button></div>}
       {needle && listed.length === 0 && <div className="space-y-1 px-1 py-2"><p className="text-sm text-muted-foreground" role="status">No {onlyStarred ? "starred " : ""}client matches “{q.trim()}”.</p><Button variant="ghost" size="sm" onClick={() => setQ("")}>Clear search</Button></div>}

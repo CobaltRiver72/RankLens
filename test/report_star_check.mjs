@@ -3,7 +3,9 @@
 // Run: node test/report_star_check.mjs        (mcp/node_modules installed)
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { Readable } from "node:stream";
 import { openReportStore } from "../server/reportStore.mjs";
+import { createReportService } from "../server/reportService.mjs";
 import { listedRow, starredCountText } from "../src/lib/reports/stars.ts";
 import { startThrowawayServer } from "./lib/throwawayServer.mjs";
 import { project, seedStores, vault } from "./lib/baselineSeed.mjs";
@@ -38,6 +40,21 @@ const ok = (m) => console.log(`  ✓ ${m}`);
   assert.throws(() => opened.store.db.exec("DELETE FROM report_star"), /never deleted/);
   assert.throws(() => opened.store.db.exec("UPDATE report_star SET starred = 1"), /frozen/);
   ok("toggle, per-month separation, history kept, no update or delete");
+}
+
+// --- a store without stars (an older or fake store): the list still works and the route answers 503, no crash ---
+{
+  const store = { list: () => [], months: () => [], get: () => null };
+  const vault = { read: async () => ({ tables: { project: [{ id: "a", name: "A", domain: "a.invalid" }] } }) };
+  const service = createReportService({ store, vault, ownerSession: () => true, now: () => Date.parse("2026-11-15T12:00:00Z"), sendJson(res, status, body) { res.status = status; res.body = body; } });
+  const rows = await service.list("2026-10");
+  assert.equal(rows[0].starred, false);
+  const req = Readable.from([Buffer.from(JSON.stringify({ starred: true }))]);
+  req.method = "POST";
+  const res = {};
+  await service.handle(req, res, new URL("/api/reports/star?client=a&month=2026-10", "http://fixture"));
+  assert.equal(res.status, 503, JSON.stringify(res.body));
+  ok("no stars on the store: list says false, the route answers 503");
 }
 
 // --- the filter and the count the sidebar shows ---
