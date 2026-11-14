@@ -39,7 +39,7 @@ try {
     done("n-map", "map-report", "Local area map report"),
     // A work item with the old-style AI line (live data has one), and one planned item that must never print as done
     done("n-old-ai", "audit", "AI review", { clientLine: "Tracked how often ChatGPT, Gemini and Google's AI recommend your shop.", dedupeKey: "2026-10-oct-work-ai-review" }),
-    { id: "n-plan", projectId: "c1", kind: "blog", title: "Plan a blog about wraps", status: "planned", plannedFor: NOV, createdAt: 1, updatedAt: 1 },
+    { id: "n-plan", projectId: "c1", kind: "blog", title: "Plan a blog about wraps", clientLine: "Add a post about vehicle wraps.", status: "planned", plannedFor: NOV, createdAt: 1, updatedAt: 1 },
     // October
     doneOct("o-ai", "audit", "AI review", { clientLine: "Tracked how often ChatGPT, Gemini and Google's AI recommend your shop.", dedupeKey: "2026-10-oct-work-ai-review" }),
     doneOct("o-sch", "schema", "Add schema"),

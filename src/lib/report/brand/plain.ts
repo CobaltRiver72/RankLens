@@ -144,6 +144,8 @@ const CLIENT_KIND: Record<string, string> = {
   "force-index": "Getting a link noticed by Google",
   pr: "Press release",
   "citations-campaign": "Business listings cleanup",
+  // FIX 16: no count and no promise; website links keep their own line ("Link placed on another website").
+  "gbp-links": "Built links and trusted profiles that point to your Google listing.",
   "gmb-categories": "Google Business Profile categories",
   "gmb-services": "Google Business Profile services",
   "gmb-post": "Google Business Profile post",

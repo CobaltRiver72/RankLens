@@ -5,7 +5,12 @@ import { comparableScans } from "./gridPicture.ts";
 import type { ClientReport } from "./monthly.ts";
 import type { ReportCards, DropCard, WinCard } from "./custom.ts";
 import {formatNumber} from './formatNumber.ts';
+import {mapTop3Reading} from './mapDefinition.ts';
 
+/** The counts a small move of is "held steady": clicks, times shown, visits and leads. */
+const COUNT_LABELS = new Set(["Clicks from Google", "Times shown in Google", "Visits from Google", "Leads from Google"]);
+/** Under 5% and under 10 of the count: the number held steady, not a rise or a dip. */
+export const heldSteady = (before: number, now: number): boolean => Math.abs(now - before) < 10 && Math.abs(now - before) / Math.max(Math.abs(before), 1) < 0.05;
 const pct = (n: number) => `${formatNumber(Math.round(Math.abs(n) * 10) / 10,1)}%`;
 /** Every comparison printed by the new layout has an honest, non-causal read. */
 export function autoCards(r: ClientReport): Required<ReportCards> {
@@ -16,9 +21,13 @@ export function autoCards(r: ClientReport): Required<ReportCards> {
     const delta = measuredChange ?? (now - before);
     // A smaller underlying change must not produce identical displayed percentages.
     if (delta === 0 || (unit === "%" && now === before)) return;
+    // FIX 17 stage 4: a point or less is not a dip (or a gain); a count that moved by under 5% and under 10 is "held steady" (Precision: clicks 137 to 136).
+    if (unit === "%" && Math.abs(now - before) <= 1) return;
+    if (label === "Search visibility" && Math.abs(now - before) <= 1) return;
+    if (COUNT_LABELS.has(label) && heldSteady(before, now)) return;
     const better = lower ? delta < 0 : delta > 0;
     const shownNow=formatNumber(now,1),shownBefore=formatNumber(before,1);
-    const title = measuredChange == null || unit === "%" ? `${label}: ${shownNow}${unit}, from ${shownBefore}${unit}` : `${label}: ${shownNow}${unit}, down ${lower ? `${formatNumber(Math.abs(measuredChange),1)} places` : pct(measuredChange)}`;
+    const title = measuredChange == null || unit === "%" ? `${label}: ${shownNow}${unit}, from ${shownBefore}${unit}` : `${label}: ${shownNow}${unit}, ${lower ? `${formatNumber(Math.abs(measuredChange),1)} places ${measuredChange > 0 ? "worse" : "better"} than before` : `down ${pct(measuredChange)}`}`;
     if (better && (section === "ai" || label === "Clicks from Google")) wins.push({number:section === "ai" ? `${shownBefore} to ${shownNow}` : measuredChange == null ? before ? pct((now - before) / before * 100) : shownNow : pct(measuredChange),title:label,sentence:section === "search" ? `${shownNow}${unit} this month. The change is shown in the Google details.` : `${shownNow}${unit} this month, from ${shownBefore}${unit} before.`});
     else if (!better) drops.push({title,why:"These readings do not tell us why this changed.",whatWeDo:"We will check the next reading and review the related work."});
   };
@@ -34,7 +43,11 @@ export function autoCards(r: ClientReport): Required<ReportCards> {
   if (rank) {
     compare("rankings","Page 1 on Google",rank.summary.googlePage1ComparableNow ?? rank.summary.googlePage1Now,rank.summary.comparable ? rank.summary.googlePage1Start : null);
     compare("rankings","Top 3 on Google",rank.summary.googleTop3ComparableNow ?? rank.summary.googleTop3Now,rank.summary.comparable ? rank.summary.googleTop3Start : null);
-    compare("rankings","Top 3 on the Google map",rank.summary.mapTop3ComparableNow,rank.summary.mapComparable ? rank.summary.mapTop3Start : null);
+    // FIX 17 stage 3: one definition of "top 3 on the Google map" (mapDefinition.ts). When every search with a map reading was also read at the start, N is the headline's and the
+    // card's N; when only some were, the card says how many searches the comparison is over, so it is never read as the same number.
+    const mapNow=mapTop3Reading(rank),both=rank.summary.mapComparable??0;
+    const sameCohort=!!mapNow&&mapNow.of===both&&rank.summary.mapTop3ComparableNow===mapNow.now;
+    compare("rankings",sameCohort||!both?"Top 3 on the Google map":`Top 3 on the Google map (of the ${both} searches read at both times)`,rank.summary.mapTop3ComparableNow,rank.summary.mapComparable ? rank.summary.mapTop3Start : null);
   }
   for (const picture of r.local?.grid?.pictures??[]) if (picture.now.day.slice(0,7)<=r.month && comparableScans(picture.before,picture.now)) compare("mapGrid",`${picture.keyword}, map top 3`,picture.now.shareTop3,picture.before.shareTop3,false,"%");
   const m = r.marketShare;
@@ -53,8 +66,9 @@ export function autoCards(r: ClientReport): Required<ReportCards> {
 export function resolvedCards(r: ClientReport): Required<ReportCards> {
   const auto = autoCards(r);
   const drops=(r.custom?.drops ?? auto.drops).filter(d=>{
-    const unchanged=/^Shown and clicked:\s*([\d,.]+)%, from ([\d,.]+)%\s*$/.exec(d.title);
-    return !unchanged || Number(unchanged[1].replaceAll(',',''))!==Number(unchanged[2].replaceAll(',',''));
+    // a card that says a percent moved by a point or less (or not at all) is not a dip, whoever wrote it (FIX 17 stage 4/6)
+    const small=/^(.+?):\s*([\d,.]+)%, from ([\d,.]+)%\s*$/.exec(d.title);
+    return !small || Math.abs(Number(small[2].replaceAll(',',''))-Number(small[3].replaceAll(',','')))>1;
   }).map(d=>{
     // Owner card source stays intact. Format only the numeric part of known result comparisons.
     const comparison=/^((?:Clicks from Google|Times shown in Google|Visits from Google|Leads from Google|Page 1 on Google|Top 3 on Google|Top 3 on the Google map):\s*)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(.*)$/.exec(d.title);

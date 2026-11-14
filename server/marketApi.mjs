@@ -33,6 +33,8 @@
 // GET  /api/market/grid/overview?client=      one row per keyword: its newest scan, the four numbers and the change, a thumbnail of the grid, who owns it
 // GET  /api/market/grid/businesses?client=&id=   where the businesses of a scan are (lat/lng) with their share of the top 3 and average rank, for "Show businesses"
 // POST /api/market/grid/delete?client=&id=&confirm=DELETE   DELETE a map grid scan (the owner's own exception, grid scans only, the app only: refused from the MCP). Logged.
+// GET  /api/market/grid/running?client=       every scan running for the client, each with its points answered of the grid's points (ONE light read: the Map grid table's per-row "Scanning 23/81" bars)
+// POST /api/market/grid/seen?client=&keywords=a|b (or &all=1)   the owner opened these keywords on the Map grid screen: their "New" light goes out (a scan that finished after this moment is New again). The app only: refused from the MCP.
 // POST /api/market/grid/aside?client=&id=&aside=1|0[&reason=]   set a scan aside (kept, hidden everywhere, with a reason) or bring it back. Never deletes. Logged in the Change Log.
 // GET  /api/market/grid/scan?client=&id=            one scan: every point's rank, the businesses ranked, who owns the map
 // Every shop in the area (phase L3; the monthly pull SPENDS, only for clients whose "All shops nearby" switch is on):
@@ -112,6 +114,7 @@ import { ownKeyOf } from "../src/lib/grid/compare.ts";
 import { createRecommend } from "./marketRecommend.mjs";
 import { pickService } from "../src/lib/market/recommend.ts";
 import { gridConfigOut, hasOwnGrid, keywordGridOf } from "../src/lib/grid/schedule.ts";
+import { isNewScan } from "../src/lib/grid/seen.ts";
 import { noResultsClaudeText, noResultsHold, noResultsPageText } from "../src/lib/grid/noResults.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
@@ -539,6 +542,13 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
             const bm = before && m ? clientMetrics(store.scanPoints(before.id).points) : null;
             return { ...sc, metrics: m, ...(m && bm ? { previousId: before.id, change: deltaOf(bm, m) } : {}) };
           });
+        /** A keyword's newest finished scan (never one set aside) and whether it is NEW (grid/seen.ts): finished after the owner last opened the keyword, within 7 days. An imported scan is never new. */
+        const freshOf = (list, seenAt) => {
+          const sc = list.find((x) => x.status === "done" || x.status === "partial");
+          return { finishedAt: sc?.finishedAt ?? null, seenAt: seenAt ?? null, isNew: !!sc && !sc.imported && isNewScan({ finishedAt: sc.finishedAt, seenAt, now: now() }) };
+        };
+        /** One running scan as the Map grid's row shows it. */
+        const runningOut = (sc) => ({ keyword: sc.keyword, scanId: sc.id, startedAt: sc.startedAt, answered: sc.progress?.answered ?? 0, failed: sc.progress?.failed ?? 0, total: sc.progress?.total ?? sc.size * sc.size, size: sc.size, spacingMiles: sc.spacingMiles, zoom: sc.zoom });
         if (req.method === "GET" && p === "/api/market/grid/plan") {
           if (!grid) return sendJson(res, 503, { ok: false, code: "grid-off", message: "Map grid scans aren't set up on this server." }), true;
           const pl = planAll();
@@ -591,6 +601,17 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           const r = store.importGridScan({ client, g, center, points, importedAt: now() });
           return sendJson(res, 200, { ...out, wrote: true, id: r.id, replaced: r.replaced }), true;
         }
+        // Every scan running for this client with its progress: one light read (the progress counts come from a COUNT per running scan, no points are read).
+        if (req.method === "GET" && p === "/api/market/grid/running") return sendJson(res, 200, { ok: true, running: store.runningScansOf(client).map(runningOut) }), true;
+        // The owner opened keywords on the Map grid screen: their "New" light goes out. Written by the app only; the MCP can read `isNew` but never changes it.
+        if (req.method === "POST" && p === "/api/market/grid/seen") {
+          if (fromMcp(req)) return sendJson(res, 403, { ok: false, code: "app-only", message: "Marking a map grid keyword as seen is the owner opening it in the app. Reading through the MCP never marks anything seen." }), true;
+          const all = q("all") === "1";
+          const names = (q("keywords") || "").split("|").map((k) => k.trim()).filter(Boolean).slice(0, 200);
+          if (!all && !names.length) return sendJson(res, 400, { ok: false, code: "no-keywords", message: "Say which keywords (keywords=a|b) or all=1." }), true;
+          const n = store.markSeen(client, all ? null : names, now());
+          return sendJson(res, 200, { ok: true, marked: n, seenAt: now() }), true;
+        }
         // Per keyword: its newest RankLens scan, how many, its newest imported one, whether one runs (the Map grid's keyword list).
         if (req.method === "GET" && p === "/api/market/grid/keywords") {
           // A scheduled keyword whose scans gave up (two failed in a row) says so, with the last error: nothing else on screen did.
@@ -610,13 +631,16 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           // read takes 400 (a person's list) and `limit` (up to 1,000) lets a report read what it needs; one keyword keeps 60.
           const limit = Number(q("limit")) > 0 ? Math.min(Math.floor(Number(q("limit"))), 1000) : q("keyword") ? 60 : 400;
           const list = store.scansOf(client, { keyword: q("keyword"), includeSetAside, limit });
-          return sendJson(res, 200, { ok: true, config: gridConfigOut(project.mapGrid), scans: withMetrics(list), setAsideCount: store.asideCount(client, q("keyword")), includesSetAside: includeSetAside }), true;
+          // For one keyword: its newest finished scan's time and whether it is NEW (the MCP's grid_results says so too). Read-only: never marks anything seen.
+          const fresh = q("keyword") ? freshOf(list.filter((x) => !x.setAside), store.seenOf(client)[rosterKey(q("keyword"))]) : null;
+          return sendJson(res, 200, { ok: true, config: gridConfigOut(project.mapGrid), scans: withMetrics(list), setAsideCount: store.asideCount(client, q("keyword")), includesSetAside: includeSetAside, ...(fresh ? { fresh } : {}) }), true;
         }
         // Every keyword at a glance: its newest finished scan (never one set aside), the four numbers and how they moved since the scan before on the
         // same grid, a thumbnail of the grid's ranks, and who owns the map. Reads each keyword's newest two scans only.
         if (req.method === "GET" && p === "/api/market/grid/overview") {
           const rows = [];
           const noResults = []; // keywords whose newest answer is "no businesses found on Maps": listed beside the table, with the day and the retry day
+          const seen = store.seenOf(client);
           for (const k of store.scanKeywords(client)) {
             const list = store.scansOf(client, { keyword: k.keyword, limit: 40 });
             const h = noResultsHold(store.recentScans(client, k.keyword), now());
@@ -647,6 +671,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
               zoom: sc.zoom,
               scans: list.filter((x) => x.status === "done" || x.status === "partial").length,
               running: k.running,
+              ...freshOf([sc], seen[k.keyword]),
               metrics: m,
               ...(before && bm ? { previousId: before.id, previousAt: before.startedAt, change: deltaOf(bm, m) } : {}),
               cells: Array.from({ length: sc.size * sc.size }, (_, i) => {

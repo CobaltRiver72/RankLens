@@ -1,4 +1,5 @@
 import { PUBLICATION_STATE_VERSION, publicationStateOfRow, publicationStatusLabel } from "../src/lib/pr/syndicationRows.ts";
+import { pointsToOf } from "../src/lib/linkplan/gbpListing.ts";
 import { eligibleLatest } from "./eligibleLatest.mjs";
 // ---------------------------------------------------------------------------
 // The read API (docs/LINKMAP-API-CONTRACT.md §3 and §7): everything LinkMap needs to read, scope `read`.
@@ -412,6 +413,8 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
         itemId: it.id,
         status: it.status,
         month: it.month,
+        // FIX 16 (added field): website | listing | both. For `listing` targetPage is the client's Google listing address, not a page of its site.
+        pointsTo: pointsToOf(it),
         targetPage: it.targetPage,
         anchor: it.anchorText ?? kit?.link?.anchorText ?? null,
         anchorType: it.anchorType,

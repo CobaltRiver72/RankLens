@@ -16,6 +16,10 @@ export interface ReportListRow {
   approvedAt?: number | null;
   headlineEdited?: boolean;
   hasShare?: boolean;
+  /** The owner's star ("good to send") for this client and month. Not an approval; nothing is sent. */
+  starred?: boolean;
+  /** FIX 17: where this draft's sections disagree (null: not checked yet). */
+  consistency?: import("@/lib/report/consistency").Consistency | null;
 }
 export interface ApprovedReportVersion {
   id: number;
@@ -92,6 +96,8 @@ export async function reportBuildBackground(client:string,month:string,preparedB
 export const reportHeadline = (client: string, month: string, lines: string[]) => call<{ report: StoredReport }>("POST", `/headline?client=${q(client)}&month=${q(month)}&slim=1`, { lines });
 /** `expectedBuiltAt`: the build time of the draft the owner reviewed; the server refuses to approve a draft that was rebuilt since. */
 export const reportApprove = (client: string, month: string, expectedBuiltAt?: number) => call<{ report: StoredReport }>("POST", `/approve?client=${q(client)}&month=${q(month)}&slim=1`, { confirm: true, ...(expectedBuiltAt !== undefined ? { expectedBuiltAt } : {}) });
+/** Star or un-star one client's report for one month (the owner's mark "good to send"; it is not an approval and sends nothing). */
+export const reportStar = (client: string, month: string, starred: boolean) => call<{ star: { clientId: string; month: string; starred: boolean; at: number | null; by: string | null } }>("POST", `/star?client=${q(client)}&month=${q(month)}`, { starred });
 export const reportReopen = (client: string, month: string) => call<{ report: StoredReport }>("POST", `/reopen?client=${q(client)}&month=${q(month)}&slim=1`, { confirm: true });
 export const reportVersion = (client: string, month: string, id: number) => call<{ version: ApprovedReportVersion & { html: string } }>("GET", `/version?client=${q(client)}&month=${q(month)}&id=${id}`);
 export const reportShare = (client: string, month: string, action: "new" | "revoke") => call<{ report: StoredReport }>("POST", `/share?client=${q(client)}&month=${q(month)}&slim=1`, { action });

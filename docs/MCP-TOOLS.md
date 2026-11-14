@@ -372,13 +372,14 @@ Set a Link Marketplace vendor's status (available, shortlisted, contacted, purch
 
 ### `create_link_plan_item`
 
-Plan a link for a client and month: target page, anchor type and text, vendor, price, status. Optionally creates and links a Work Plan item. Idempotent with dedupeKey. TRACKING FIRST: refused with "Tracking isn't ready for <client>: missing X, Y" until the client's tracking is set up (onboarding_status) or Kalraj unlocks it in the app.
+Plan a link for a client and month: what it points to (pointsTo: website, listing or both), target page (a website page; a Google listing link needs none), anchor type and text, vendor, price, status. Optionally creates and links a Work Plan item. Idempotent with dedupeKey. TRACKING FIRST: refused with "Tracking isn't ready for <client>: missing X, Y" until the client's tracking is set up (onboarding_status) or Kalraj unlocks it in the app.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `month` | string | yes | yyyy-mm |
-| `targetPage` | string | yes |  |
+| `pointsTo` | `website` \| `listing` \| `both` | yes | What the link points to: website (a page of the client's site), listing (the client's own Google listing, filled from Client → Location) or both. Items made before this field existed are website links. |
+| `targetPage` | string |  | The website page. Required for website and both; leave it out for a Google listing link (it is the client's own saved listing). |
 | `anchorType` | `branded` \| `partial` \| `exact` \| `naked` \| `generic` | yes |  |
 | `anchorText` | string |  |  |
 | `plannedPlacement` | `article` \| `sidebar` \| `footer` \| `author-bio` \| `other` |  | Where on the page the link is planned to sit (contract §15.2): article, sidebar, footer, author-bio or other. LinkMap reads it with the article. |
@@ -396,13 +397,16 @@ Plan a link for a client and month: target page, anchor type and text, vendor, p
 
 ### `update_link_plan_item`
 
-Change a planned link's status (planned, ordered, live, verified, lost, cancelled), live URL, price, anchor, planned placement (article, sidebar, footer, author-bio, other), vendor (a Marketplace vendor or any site's domain) or notes. Never deleted: cancel instead.
+Change a planned link's status (planned, ordered, live, verified, lost, cancelled), live URL, price, anchor, planned placement (article, sidebar, footer, author-bio, other), vendor (a Marketplace vendor or any site's domain), notes, what it points to (pointsTo: website, listing, both), its MONTH (month: yyyy-mm, to move it to another month) or its work item (workItemId; null unlinks it). Moving a link to another month: dry run first (dryRun: true), read the item back, and the answer re-checks the budget of BOTH months (packageBudget for the new month, packageBudgetFrom for the one it leaves, and monthBudgets with what each month has planned, committed and left). Never deleted: cancel instead.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | yes |  |
 | `vendor` | string |  | A Marketplace vendor (id or domain), or any site's domain (kept as the domain, like the app). |
 | `status` | `planned` \| `ordered` \| `live` \| `verified` \| `wrong-target` \| `lost` \| `cancelled` |  |  |
+| `month` | string |  | Move the link to this month (yyyy-mm). Its price counts against that month's budget from then on; the month it leaves gets it back. |
+| `workItemId` | string,null |  | Link the planned link to this work item (it must be the same client's). null unlinks it. |
+| `pointsTo` | `website` \| `listing` \| `both` |  | Change what the link points to. Listing and both need the client's own Google listing saved (Client → Location); a listing link's target becomes that listing. |
 | `liveUrl` | string |  |  |
 | `price` | number |  |  |
 | `anchorType` | `branded` \| `partial` \| `exact` \| `naked` \| `generic` |  |  |
@@ -1938,13 +1942,14 @@ One Link Marketplace vendor (by id or domain): metrics with dates, sellers/conta
 
 ### `link_plan`
 
-A client's planned and bought links for a month (or every month), with the month's budget, what is committed (ordered or later) and what is left. Each link carries its price, fees, paid date, invoice reference and its placement kit's status (get_placement_kit reads the kit).
+A client's planned and bought links for a month (or every month), with the month's budget, what each link points to (pointsTo) and the split counts, what is committed (ordered or later) and what is left. Each link carries its price, fees, paid date, invoice reference and its placement kit's status (get_placement_kit reads the kit).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `month` | string |  | yyyy-mm |
 | `includeCancelled` | boolean |  |  |
+| `pointsTo` | `website` \| `listing` \| `both` |  | Only links that point to this: website, listing (the client's Google listing) or both. The month's budget and counts stay the whole month's; `byPointsTo` splits the counts and `shown` says how many rows the filter kept. |
 
 ### `anchor_plan_check`
 
@@ -2167,6 +2172,8 @@ Read-only (apart from writing files, if you ask). One line per active client for
 | `month` | string |  | The report month (default: last month). |
 | `projects` | string[] |  | Only these clients (default: every client). |
 | `outDir` | string |  | An absolute local folder to write the HTML files into. |
+
+Each row also has `starred` (true/false): the owner's star "good to send" for that client and month. Read-only: no tool sets a star (the owner does that in the Reports sidebar). It is not an approval and never sends anything.
 
 ### `build_client_report`
 
@@ -2457,7 +2464,7 @@ Read-only. Dated changes found by GBP tracking in the client's and its competito
 
 ### `grid_results`
 
-Read-only. A keyword's map grid scan (the newest finished one, or the nearest on or before `date`): the client's four numbers (average rank over the points where it was found; average total rank with not-found counting as the scan depth + 1; the share of points in the top 3; the share of points where it is found at all), the change since the scan before, the ranks as a text map (north at the top, "." not found), and who owns the map (the businesses with the best share of top 3). Includes scans imported from another tool (`source` brightlocal: that tool's own grid, labelled, free): they are never comparable with a RankLens scan; ask for only RankLens's own with source: "ranklens". Without a scan it says how to start one (grid_scan).
+Read-only. A keyword's map grid scan (the newest finished one, or the nearest on or before `date`): the client's four numbers (average rank over the points where it was found; average total rank with not-found counting as the scan depth + 1; the share of points in the top 3; the share of points where it is found at all), the change since the scan before, the ranks as a text map (north at the top, "." not found), and who owns the map (the businesses with the best share of top 3). Includes scans imported from another tool (`source` brightlocal: that tool's own grid, labelled, free): they are never comparable with a RankLens scan; ask for only RankLens's own with source: "ranklens". Without a scan it says how to start one (grid_scan). Also says: `isNew` (true when the keyword's newest scan finished after the owner last opened that keyword on the Map grid screen, within the last 7 days; an imported scan is never new; reading it here never marks anything seen), `finishedAt` (when that newest scan finished) and `scanning` ({ answered, total, startedAt } while a scan of this keyword is running, else null).
 
 | Field | Type | Required | Description |
 |---|---|---|---|

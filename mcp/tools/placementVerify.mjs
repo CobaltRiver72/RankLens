@@ -10,7 +10,8 @@ import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { fileLink, uploadFile } from "../filesSource.mjs";
 import { authedFetch } from "../vaultSource.mjs";
 import { DEDUPE, DRY_RUN, EVIDENCE, allProjects, guarded, json, matchProject, projectRef, refuseTrashed, writeReport } from "../toolkit.mjs";
-import { showPlanItem } from "./marketplace.mjs";
+import { checkSaid, showPlanItem } from "./marketplace.mjs";
+import { ownListingOf, pointsToOf } from "../../src/lib/linkplan/gbpListing.ts";
 import { placementFetch } from "../placementFetch.mjs";
 
 const hostPath = (u) => {
@@ -64,7 +65,7 @@ export function registerPlacementVerifyTools(server) {
       const domain = projectDomain(p);
       if (!domain) throw new Error(`${p.name} has no domain on file.`);
 
-      const detailed = await checkPlacementDetailed(url, domain, { targetPage: item.targetPage, anchorText: item.anchorText, fetchImpl: placementFetch() });
+      const detailed = await checkPlacementDetailed(url, domain, { targetPage: item.targetPage, anchorText: item.anchorText, pointsTo: pointsToOf(item), ownListing: ownListingOf(p), fetchImpl: placementFetch() });
       const check = detailed.result;
       if (check.outcome === "unreachable") {
         return json({ project: projectRef(p), liveUrl: url, check, saved: false, note: `The page could not be fetched (${check.error}); nothing was recorded.` });
@@ -111,11 +112,7 @@ export function registerPlacementVerifyTools(server) {
       );
       const version = out.result.version;
       const flags = diffFlags(version.diff);
-      const said = {
-        verified: "the page links to the target page, dofollow",
-        "wrong-target": `the page links to the client, but to ${check.resolvedUrl ?? check.linkUrl}, not ${item.targetPage}`,
-        lost: check.found ? `the only link to the client is ${check.rel}` : "no link to the client on that page",
-      }[check.outcome];
+      const said = checkSaid(check, item);
       const link = ref && !dryRun ? await fileLink(ref.sha256).catch(() => null) : null;
       // Is the page in Google? Asked now, at verification, not at next week's re-check: one paid query through the server's ceiling,
       // only with confirm (it spends).

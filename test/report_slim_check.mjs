@@ -25,7 +25,7 @@ try {
 
   const r = slim.body.report;
   assert.equal(r.report.slim, true);
-  assert.deepEqual(Object.keys(r.report).sort(), ["client", "headline", "hidden", "identityReview", "leftOut", "month", "monthLabel", "policy", "readiness", "slim", "workGroups"].filter((k) => k in r.report).sort());
+  assert.deepEqual(Object.keys(r.report).sort(), ["client", "consistency", "headline", "hidden", "identityReview", "leftOut", "month", "monthLabel", "policy", "readiness", "slim", "workGroups"].filter((k) => k in r.report).sort());
   assert.ok(!("search" in r.report) && !("rankings" in r.report) && !("ai" in r.report) && !("gbp" in r.report), "no data behind the page");
   assert.ok(!r.html.includes("data:font/ttf") && r.assetsHash, "the fonts are not in the page; a hash says which");
   assert.ok(JSON.stringify(slim.body).length < JSON.stringify(whole.body).length / 5, "far smaller");

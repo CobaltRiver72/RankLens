@@ -13,6 +13,7 @@ import type { LinkVendor } from "@/lib/marketplace/types";
 import { PLACEMENT_LABEL, PLANNED_PLACEMENTS, PLAN_ANCHOR_TYPES, linkBudgetId, type PlanAnchorType, type PlannedPlacement } from "@/lib/linkplan/model";
 import { budgetCheck, vendorPrefill, type PriceKey } from "@/lib/linkplan/fromVendor";
 import { addLinkPlanItem } from "@/lib/linkplan/store";
+import { POINTS_TO, POINTS_TO_LABEL, hasOwnListing, listingTargetUrl, ownListingOf, type PointsTo } from "@/lib/linkplan/gbpListing";
 import { monthLabel } from "@/lib/work/store";
 import { fmtMoney } from "@/lib/ui/format";
 import { cn } from "@/lib/utils";
@@ -87,6 +88,11 @@ export function PlanLinkForm({
   bare?: boolean;
 }) {
   const pre = React.useMemo(() => (vendor ? vendorPrefill(vendor) : null), [vendor]);
+  // FIX 16: the first choice. Nothing is picked until the person picks: a link is never a website link by default.
+  const [pointsTo, setPointsTo] = React.useState<PointsTo | "">("");
+  const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
+  const own = React.useMemo(() => ownListingOf(project), [project]);
+  const listingSaved = hasOwnListing(own);
   const [target, setTarget] = React.useState("");
   const [anchorType, setAnchorType] = React.useState<PlanAnchorType>("partial");
   const [anchorText, setAnchorText] = React.useState("");
@@ -108,9 +114,35 @@ export function PlanLinkForm({
   const body = (
     <>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Target page" help="Pick the kind of page, then the page; or type its URL." className="sm:col-span-2">
-          <TargetPagePicker projectId={projectId} value={target} onChange={setTarget} autoFocus={bare} />
+        <Field label="Points to" help="Where the link leads: a page of the website, the client's Google listing, or both." className="sm:col-span-2">
+          <Select value={pointsTo} onChange={(e) => setPointsTo(e.target.value as PointsTo | "")} className="w-full" autoFocus={bare}>
+            <option value="">Choose…</option>
+            {POINTS_TO.map((k) => (
+              <option key={k} value={k}>
+                {POINTS_TO_LABEL[k]}
+              </option>
+            ))}
+          </Select>
         </Field>
+        {pointsTo === "listing" && (
+          <div className="sm:col-span-2">
+            {listingSaved ? (
+              <Note tone="info">This link points to the client's own saved Google listing{listingTargetUrl(own) ? `: ${listingTargetUrl(own)}` : ""}. No page to pick.</Note>
+            ) : (
+              <Note tone="bad">This client has no Google listing saved. Add its Maps link in Client → Location first.</Note>
+            )}
+          </div>
+        )}
+        {pointsTo === "both" && !listingSaved && (
+          <div className="sm:col-span-2">
+            <Note tone="bad">This client has no Google listing saved. Add its Maps link in Client → Location first.</Note>
+          </div>
+        )}
+        {(pointsTo === "website" || pointsTo === "both") && (
+          <Field label="Target page" help={pointsTo === "both" ? "The website page; the Google listing is the client's saved one. Pick the kind of page, then the page; or type its URL." : "Pick the kind of page, then the page; or type its URL."} className="sm:col-span-2">
+            <TargetPagePicker projectId={projectId} value={target} onChange={setTarget} />
+          </Field>
+        )}
         <Field label="Anchor type">
           <Select value={anchorType} onChange={(e) => setAnchorType(e.target.value as PlanAnchorType)} className="w-full">
             {PLAN_ANCHOR_TYPES.map((t) => (
@@ -183,12 +215,12 @@ export function PlanLinkForm({
           Cancel
         </Button>
         <Button
-          disabled={saving || tracking.locked || packageCheck.pending || !!packageCheck.error || !!packageCheck.budget?.hardBlocked || !target.trim() || !/^[A-Z]{3}$/.test(currency)}
+          disabled={saving || tracking.locked || packageCheck.pending || !!packageCheck.error || !!packageCheck.budget?.hardBlocked || !pointsTo || (pointsTo !== "listing" && !target.trim()) || (pointsTo !== "website" && !listingSaved) || !/^[A-Z]{3}$/.test(currency)}
           onClick={async () => {
             setSaving(true);
             setErr(null);
             try {
-              const id = await addLinkPlanItem({ projectId, month, targetPage: target, anchorType, anchorText, plannedPlacement: placement || undefined, vendorDomain: vendorDomain || undefined, price: priceNum, currency });
+              const id = await addLinkPlanItem({ projectId, month, pointsTo: pointsTo as PointsTo, ...(pointsTo === "listing" ? {} : { targetPage: target }), anchorType, anchorText, plannedPlacement: placement || undefined, vendorDomain: vendorDomain || undefined, price: priceNum, currency });
               if (onAdded) onAdded(id);
               else onDone();
             } catch (e) {

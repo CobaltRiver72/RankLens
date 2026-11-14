@@ -28,6 +28,7 @@ import {
   type LinkPlanStatus,
 } from "@/lib/linkplan/model";
 import { setLinkBudget, updateLinkPlanItem } from "@/lib/linkplan/store";
+import { POINTS_TO, POINTS_TO_LABEL, POINTS_TO_SHORT, pointsToOf, type PointsTo } from "@/lib/linkplan/gbpListing";
 import { horizonMonths, monthKey, monthLabel } from "@/lib/work/store";
 import { safeHref } from "@/lib/safeHref";
 import { useAppState, useScreenTab } from "@/store/appState";
@@ -89,7 +90,7 @@ const STATUS_TONE: Record<LinkPlanStatus, string> = {
 const pathOf = (url: string) => url.replace(/^https?:\/\/[^/]+/i, "") || "/";
 /** Checks stored before entities were decoded carry "&amp;" in their URLs and anchors. */
 const clean = (s: string | undefined) => (s ?? "").replace(/&amp;/g, "&");
-const searchTextOf = (r: LinkPlanItem) => `${r.targetPage} ${r.anchorText ?? ""} ${r.vendorDomain ?? ""} ${r.liveUrl ?? ""}`;
+const searchTextOf = (r: LinkPlanItem) => `${r.targetPage} ${POINTS_TO_LABEL[pointsToOf(r)]} ${r.anchorText ?? ""} ${r.vendorDomain ?? ""} ${r.liveUrl ?? ""}`;
 
 function LastCheck({ item }: { item: LinkPlanItem }) {
   const c = item.lastCheck;
@@ -100,6 +101,27 @@ function LastCheck({ item }: { item: LinkPlanItem }) {
       <div className="min-w-0 text-xs">
         <div className="truncate text-warning">Page unreachable</div>
         <div className="truncate text-[11px] text-muted-foreground">{when}</div>
+      </div>
+    );
+  }
+  const kind = pointsToOf(item);
+  // A link planned for the Google listing, or both: each side on its own line, and a listing link to another business flagged (FIX 16).
+  if (kind !== "website" && c.listing) {
+    const other = c.listing.otherBusiness?.length ?? 0;
+    return (
+      <div className="min-w-0 text-xs" title={`Checked ${when}`}>
+        {kind === "both" && (
+          <div className="truncate">
+            Website link: <span className={c.site?.found ? (c.site.ok ? "text-good" : "text-warning") : "text-bad"}>{c.site?.found ? (c.site.ok ? "yes" : "yes, not as planned") : "no"}</span>
+          </div>
+        )}
+        <div className="truncate">
+          Google listing link: <span className={c.listing.found ? "text-good" : "text-bad"}>{c.listing.found ? "yes" : "no"}</span>
+        </div>
+        <div className={cn("truncate text-[11px]", other ? "text-warning" : "text-muted-foreground")}>
+          {other ? `Links to another business's listing (${other}) · ` : ""}
+          {c.listing.note ?? when}
+        </div>
       </div>
     );
   }
@@ -139,13 +161,13 @@ function TargetCell({ item, onLinks }: { item: LinkPlanItem; onLinks: (page: str
         <button
           type="button"
           className="truncate text-left font-medium hover:text-primary hover:underline"
-          title={`${item.targetPage}: see every backlink to this page`}
+          title={pointsToOf(item) === "listing" ? "The client's own Google listing" : `${item.targetPage}: see every backlink to this page`}
           onClick={(e) => {
             e.stopPropagation();
-            onLinks(item.targetPage);
+            if (pointsToOf(item) !== "listing") onLinks(item.targetPage);
           }}
         >
-          {pathOf(item.targetPage)}
+          {pointsToOf(item) === "listing" ? "Google listing" : pathOf(item.targetPage)}
         </button>
         <ClaudeBadge row={item} />
       </div>
@@ -206,6 +228,7 @@ export function LinkPlan() {
   const [month, setMonth] = React.useState(monthKey(new Date()));
   const [by, setBy] = React.useState<ByFilter>("all");
   const [showCancelled, setShowCancelled] = React.useState(false);
+  const [pointsFilter, setPointsFilter] = React.useState<PointsTo | "all">("all");
   const [adding, setAdding] = React.useState(false);
   const tracking = useTrackingLock(projectId);
   const [cardSearch, setCardSearch] = React.useState("");
@@ -255,8 +278,8 @@ export function LinkPlan() {
   const budgetCurrency = budget?.currency ?? "USD";
   const totals = React.useMemo(() => linkPlanTotals(inMonth, budgetCurrency), [inMonth, budgetCurrency]);
   const rows = React.useMemo(
-    () => inMonth.filter((i) => (showCancelled || i.status !== "cancelled") && matchesBy(i, by)).sort((a, b) => a.createdAt - b.createdAt),
-    [inMonth, showCancelled, by],
+    () => inMonth.filter((i) => (showCancelled || i.status !== "cancelled") && matchesBy(i, by) && (pointsFilter === "all" || pointsToOf(i) === pointsFilter)).sort((a, b) => a.createdAt - b.createdAt),
+    [inMonth, showCancelled, by, pointsFilter],
   );
   const cardRows = React.useMemo(() => {
     const q = cardSearch.trim().toLowerCase();
@@ -288,6 +311,14 @@ export function LinkPlan() {
         accessorFn: (r) => r.targetPage,
         cell: ({ row }) => <TargetCell item={row.original} onLinks={openLinksToPage} />,
         meta: { label: "Target page", filterType: "text" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "pointsTo",
+        header: "Points to",
+        size: COL_W.status,
+        accessorFn: (r) => POINTS_TO_LABEL[pointsToOf(r)],
+        cell: ({ row }) => <span className="block truncate">{POINTS_TO_SHORT[pointsToOf(row.original)]}</span>,
+        meta: { label: "Points to", filterType: "text" } satisfies ColumnMetaRL,
       },
       {
         id: "anchor",
@@ -392,6 +423,14 @@ export function LinkPlan() {
   const filters = (
     <>
       <ByFilterSwitch value={by} onChange={setBy} counts={{ claude: claudeCount, total: inMonth.length }} size="default" />
+      <Select size="sm" value={pointsFilter} onChange={(e) => setPointsFilter(e.target.value as PointsTo | "all")} aria-label="Points to">
+        <option value="all">Points to: all</option>
+        {POINTS_TO.map((k) => (
+          <option key={k} value={k}>
+            {POINTS_TO_LABEL[k]} ({totals.byPointsTo[k]})
+          </option>
+        ))}
+      </Select>
       <CheckRow checked={showCancelled} onChange={setShowCancelled} label="Show cancelled" />
     </>
   );
@@ -443,6 +482,7 @@ export function LinkPlan() {
             committed={totals.committed}
             planned={totals.planned}
             otherCurrencies={totals.otherCurrencies ?? []}
+            byPointsTo={totals.byPointsTo}
             byClaude={budget?.updatedBy === "claude"}
             highlight={isFocus(linkBudgetId(projectId, month))}
           />
@@ -506,6 +546,7 @@ export function LinkPlan() {
                 getId={(r) => r.id}
                 title={(r) => <TargetCell item={r} onLinks={openLinksToPage} />}
                 stats={(r) => [
+                  { label: "Points to", value: <span className="block truncate">{POINTS_TO_SHORT[pointsToOf(r)]}</span> },
                   { label: "Anchor", value: <AnchorCell item={r} /> },
                   { label: "Vendor", value: <span className="block truncate">{r.vendorDomain ?? "—"}</span> },
                   { label: "Price", value: money(r.price, r.currency) },
@@ -544,6 +585,7 @@ function BudgetCard({
   committed,
   planned,
   otherCurrencies,
+  byPointsTo,
   byClaude,
   highlight,
   readOnly=false,
@@ -555,6 +597,8 @@ function BudgetCard({
   committed: number;
   planned: number;
   otherCurrencies: string[];
+  /** Links not cancelled, by what they point to (FIX 16). */
+  byPointsTo: Record<PointsTo, number>;
   byClaude: boolean;
   highlight: boolean;
   readOnly?:boolean;
@@ -607,6 +651,10 @@ function BudgetCard({
           Everything planned this month: {money(planned, currency)}
           {over ? " — more than the budget" : ""}
           {otherCurrencies.length > 0 && ` · links priced in ${otherCurrencies.join(", ")} aren't in these ${currency} totals`}
+        </div>
+        <div className="text-xs text-muted-foreground" data-testid="points-to-counts">
+          Links: Google listing <span className="font-semibold text-foreground">{byPointsTo.listing}</span> · Website <span className="font-semibold text-foreground">{byPointsTo.website}</span> · Both{" "}
+          <span className="font-semibold text-foreground">{byPointsTo.both}</span>
         </div>
       </div>
     </Card>

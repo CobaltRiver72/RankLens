@@ -71,7 +71,8 @@ export function createSlackCycle({store,listReports,listApprovedReports,readRepo
     const current=await readReport(action.client,action.month);
     if(current?.status==='approved')return {ok:true,text:'This report is already approved.'};
     if(!current || current.builtAt!==action.builtAt)return {ok:false,text:'The draft changed. Review the latest draft before you approve.'};
-    await approveReport(action.client,action.month,action.builtAt);
+    // FIX 17: a report whose numbers disagree cannot be approved (approveMonthly refuses); Kalraj reads why, not a crash.
+    try{await approveReport(action.client,action.month,action.builtAt);}catch(e){if(e?.code==='numbers-disagree')return {ok:false,text:`${current?.report?.client?.name||current?.name||'This report'}, ${monthName(action.month)}: not approved. ${e.message}`};throw e;}
     const label=current?.report?.client?.name||current?.name||'The report';
     return {ok:true,text:`${label}, ${monthName(action.month)}: approved. Ali will get the approved PDF and a message draft. Nothing was sent to the client.`};
   }

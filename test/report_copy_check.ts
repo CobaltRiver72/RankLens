@@ -8,7 +8,7 @@ import { reportCopy, numbersAllowed } from "../src/lib/report/content.ts";
 import { applyPatch, EMPTY_EDITS, normalisePrefs, resolveCustom } from "../src/lib/report/custom.ts";
 import { syncHeadlineNumbers, headlineNumberWarnings } from "../src/lib/report/headlineNumbers.ts";
 const report = buildReport(monthlyInput());
-report.local!.grid!.pictures = [{keyword:"ceramic coating naples",now:{day:"2026-10-28",size:2,spacingMiles:1,shareTop3:75,foundAt:100,cells:[[1,2],[3,4]]},before:null}];
+report.local!.grid!.pictures = [{keyword:"ceramic coating naples",now:{day:"2026-10-28",size:2,spacingMiles:1,shareTop3:75,foundAt:100,cells:[[1,2],[3,4]]},before:null},{keyword:"ppf naples",now:{day:"2026-10-28",size:2,spacingMiles:1,shareTop3:0,foundAt:null,cells:[[null,null],[null,null]]},before:null}]; // FIX 17: strongest and weakest need two grids that differ (a 0% grid counts)
 const fixture=JSON.parse(fs.readFileSync(new URL("./fixtures/market-overview.json",import.meta.url),"utf8"));
 report.marketShare=buildMarketShare(snapshotOf(fixture,{month:"2026-10",kind:"final"}),null)!;
 const original = renderReportHtml(report);
@@ -26,7 +26,7 @@ const targets = [
  // Fix 13/15: the Posts column is empty in every row on the finished page (the work-volume guard) and is not printed, so another listing column stands in.
  find(i=>i.id.startsWith("gbp/") && i.kind==="column" && i.auto==="Rating"),
  find(i=>i.id.startsWith("rankings/") && i.kind==="column" && i.auto === "Google map"),
- find(i=>i.id.startsWith("mapGrid/") && i.kind==="text" && i.auto==="Starting point"),
+ find(i=>i.id.startsWith("mapGrid/") && i.kind==="text" && /^(?:Starting point|First scan)$/.test(i.auto)),
  find(i=>i.id.includes("work.w4") && i.kind==="text" && i.auto.includes("Got a link")),
  find(i=>i.id.startsWith("gbp/") && i.kind==="text" && i.auto === "Rival One"),
  find(i=>i.id.startsWith("ai/") && i.kind==="text" && i.auto==="Other shops AI tools mention"),

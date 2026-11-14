@@ -19,7 +19,7 @@ export function PackageWarning({client,month,compact=false}:{client?:string|null
  if(data?.effective?.reportType==='none')return <Note tone="warning">This package has no report. Existing drafts remain available for internal review.</Note>;
  if(!data?.warnings.length)return null;
  // A package that starts after the report's month has no scope in that month: that is a fact, not something to review.
- if((data as {state?:string}).state==='not-started'&&compact)return <Note tone="info">{data.warnings[0]?.replace(/ No scope is assumed before then\.$/,'')}, after this report's month, so it sets no scope for this report. Internal only.</Note>;
+ if((data as {state?:string}).state==='not-started'&&compact)return <Note tone="info">{data.warnings[0]?.replace(/ No scope is assumed before then\.$/,'').replace(/\.$/,'')}, after this report's month, so it sets no scope for this report. Internal only.</Note>;
  if(compact)return <Note tone="warning"><details><summary className="cursor-pointer font-medium">{data.packageName}: {data.warnings.length} package detail{data.warnings.length===1?'':'s'} to review</summary><p className="mt-2 text-xs">Internal only. These setup notes are not included in the client’s report.</p><ul className="mt-2 list-disc space-y-1 pl-5">{data.warnings.map((warning,i)=><li key={i}>{warning}</li>)}</ul></details></Note>;
  return <Note tone="warning">Internal only: {data.packageName}. {data.warnings.join(' ')}</Note>;
 }

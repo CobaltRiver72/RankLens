@@ -75,3 +75,22 @@ export function leadSources(rows: readonly LeadPageRow[], max = 5): LeadSourceRo
     .slice(0, max);
   return formSent > 0 ? [...pages, { page: "", visits: null, leads: formSent, label: FORM_SENT }] : pages;
 }
+
+/**
+ * The page rows never add up to more than the total they are part of (FIX 17: Next Level showed 21 leads on its pages and 20 in total; 808 Shine 1,339 visits on pages
+ * and 1,176 in all). The total is the number that counts: the leads of the page rows are cut back to it (the last row takes what is left, rows after it go), and when the
+ * page visits add up to more than the visits from Google they are not printed at all. `note` says so in the owner's words for the page.
+ */
+export function fitToTotals(rows: readonly LeadSourceRow[], totals: { leads: number | null | undefined; visits: number | null | undefined }): { rows: LeadSourceRow[]; showVisits: boolean; note: string } {
+  let out = rows.map((r) => ({ ...r }));
+  const notes: string[] = [];
+  if (totals.leads != null && out.reduce((n, r) => n + r.leads, 0) > totals.leads) {
+    let left = totals.leads;
+    out = out.map((r) => { const take = Math.max(0, Math.min(r.leads, left)); left -= take; return { ...r, leads: take }; }).filter((r) => r.leads > 0);
+    notes.push("Pages are counted by the page each visit started on, so they can differ by a lead from the total above; the total above is the one that counts.");
+  }
+  const pageVisits = out.reduce((n, r) => n + (r.visits ?? 0), 0);
+  const showVisits = !(totals.visits != null && pageVisits > totals.visits);
+  if (!showVisits) notes.push("Visits per page are left out: they add up to more than your visits from Google.");
+  return { rows: out, showVisits, note: notes.join(" ") };
+}

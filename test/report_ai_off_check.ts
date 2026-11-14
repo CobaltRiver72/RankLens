@@ -97,7 +97,7 @@ assert.ok(hits(full).length > 3, "the fixture report has AI in it (sanity)");
 const clarity = renderReportHtml(withPkg(base, "b"));
 assert.match(text(clarity), /Do AI tools name your shop\?/);
 assert.match(text(clarity), /AI answers/);
-assert.match(text(clarity), /Blends your Google, map and AI results/);
+assert.match(text(clarity), /The average of .*AI answers \(\d+%\)/, "a Clarity score says it includes the AI answers (FIX 17 stage 7)");
 ok("a Clarity client keeps every AI part (October, before its start date)");
 
 // Level 2 in October: before the start date, AI rule only.
@@ -107,18 +107,20 @@ assert.deepEqual(hits(l2Html), [], `Level 2 report has no AI word: ${hits(l2Html
 for (const re of [/Do AI tools name your shop/, /AI answers for your main searches/, /named you in 4 of 9/, /Sample AI answers/, /AI search/, /Google's AI box/]) assert.doesNotMatch(text(l2Html), re);
 assert.match(noteOf(l2Html), /ChatGPT or Google(?:'|&#39;)s Gemini/, "the opening note may still say people use ChatGPT");
 assert.match(text(l2Html), /Search visibility/);
-assert.match(text(l2Html), /Blends your Google and map results/);
-assert.match(text(l2Html), /Search visibility 45 \/100/, "the tile shows the score worked out without AI (45), not the one with AI (47)");
-// A report built before this rule has a score with AI in it: the page waits for the rebuild instead of showing it.
+assert.match(text(l2Html), /The average of Google page 1 \(\d+%\)(?:,| and) map top 3/, "FIX 17 stage 7: the score is the average of the cards beside it");
+assert.doesNotMatch(/Search visibility \d+ \/100 [^.]*\./.exec(text(l2Html))?.[0] ?? "", /AI answers/, "and no AI card is in a Level 2 score");
+// A report built before the AI rule has a market-weighted score with AI in it. The score is now the average of the cards beside it, so it does not need the stored one: the
+// page shows it, worked out without the AI card (FIX 17 stage 7), instead of waiting for a rebuild.
 const stale = renderReportHtml(withPkg(base, "a"));
-assert.doesNotMatch(text(stale), /Search visibility \d|Not available yet/, "Fix 15: a score that is not ready is left out, not printed as 'Not available yet'");
+assert.match(text(stale), /Search visibility \d+ \/100/, "the score is shown");
+assert.doesNotMatch(/Search visibility \d+ \/100 [^.]*\./.exec(text(stale))?.[0] ?? "", /AI answers/, "and it has no AI card in it");
 assert.deepEqual(hits(stale), []);
 assert.doesNotMatch(text(l2Html), /map and AI/);
 assert.ok(!/<th[^>]*>AI answers/.test(l2Html), "no 'AI answers' column");
 assert.ok(!/id="ai"/.test(l2Html) && !/id="aiKeywords"/.test(l2Html));
 assert.doesNotMatch(l2Html, /Part 2[\s\S]{0,200}Google listing · AI/, "the contents line does not name AI");
 assert.doesNotMatch(l2Html, /<p><strong>(?:AI search|Google's AI box):/, "no AI words in the glossary");
-assert.match(l2Html, /A score out of 100 for how well your shop shows up\. It blends your Google and map results/, "the Search visibility glossary entry has no AI in it");
+assert.match(l2Html, /A score out of 100 for how well your shop shows up\. It is the average of the share of your searches on page 1 of Google, in the top 3 of the Google map and the map spots in the top 3\./, "the Search visibility glossary entry has no AI in it");
 assert.equal(base.ai !== null, true, "the stored report is not changed");
 ok("a Level 2 report: no ChatGPT, Gemini, AI answers, AI tools, AI box, AI Mode anywhere but the opening note; score line says 'Google and map'");
 

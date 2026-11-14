@@ -94,9 +94,10 @@ const piecesOf = (headline: string[]) => Number(/^(\d+) pieces? of work finished
   // The visibility tile says what changed once there is an earlier score; "Starting point" is only for the first one.
   const r = buildReport(nvsLikeInput());
   const tile = (was: number | null) => /data-visibility-tile[\s\S]*?<\/div><\/div>/.exec(renderReportHtml({ ...r, marketShare: { overall: { share: 41, was, move: "up", markets: 1 }, markets: [], more: 0 } } as never))![0].replace(/<[^>]+>/g, " ");
-  assert.match(tile(38), /3 points/);
-  assert.ok(!/Starting point/.test(tile(38)), "a later month does not say Starting point");
-  assert.match(tile(null), /Starting point/);
-  ok("the visibility tile shows the change from the earlier score, not Starting point every month");
+  // FIX 17 stage 7: the score is the average of the cards beside it, so a market-weighted share handed in is not shown; the tile says what it is made of. (The change from an
+  // earlier score is the cards' own earlier numbers: test/report_visibility_score_check.ts.)
+  assert.match(tile(38), /The average of /);
+  assert.doesNotMatch(tile(38), /\b41\b/, "the market-weighted share is not the score");
+  ok("the visibility tile says what the score is made of");
 }
 console.log("report_work_count_check: all passed");

@@ -278,14 +278,14 @@ const out = async (res) => {
 const api = async (method, pathAndQuery, body) => out(await authedFetch(`/api/reports${pathAndQuery}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined }));
 const q = encodeURIComponent;
 /** What a stored report says about itself (never its private link: that is the owner's to hand out). */
-const stateOf = (r) => ({ approvedVersions: (r.approvedVersions ?? []).map(v => ({ ...v, approvedAt: v.approvedAt == null ? null : new Date(v.approvedAt).toISOString(), reopenedAt: new Date(v.reopenedAt).toISOString() })), brand: r.brand ?? null, status: r.status, builtAt: new Date(r.builtAt).toISOString(), builds: r.builds, approvedAt: r.approvedAt ? new Date(r.approvedAt).toISOString() : null, preparedBy: r.preparedBy ?? null, headlineEdited: !!r.headlineEdited, hasPrivateLink: !!r.hasShare || !!r.share });
+const stateOf = (r) => ({ approvedVersions: (r.approvedVersions ?? []).map(v => ({ ...v, approvedAt: v.approvedAt == null ? null : new Date(v.approvedAt).toISOString(), reopenedAt: new Date(v.reopenedAt).toISOString() })), brand: r.brand ?? null, status: r.status, builtAt: new Date(r.builtAt).toISOString(), builds: r.builds, approvedAt: r.approvedAt ? new Date(r.approvedAt).toISOString() : null, preparedBy: r.preparedBy ?? null, headlineEdited: !!r.headlineEdited, hasPrivateLink: !!r.hasShare || !!r.share, consistency: r.report?.consistency ?? r.consistency ?? null });
 
 export function registerClientReportTools(server) {
   server.registerTool(
     "client_report",
     {
       title: "A client's stored monthly report",
-      description: "Read-only. Read a client's stored monthly draft or approved report, real data and optional HTML. Drafts use approved monthly layout v2: cover, CEO note, Part 1 overview/work/wins/honest cards/priorities, Part 2 details, final-text glossary, closing. Phone ranks and Google map badges share one table. Missing sections retain honest empty states; check-origin locations and new-review counts are not printed. Sent/published releases and live/verified links only, never sample rows. report_layout discovers all copy IDs and auto/effective wins, drops and priorities. Existing data, edits, settings, selections and owner headline are preserved. PDF downloads use headless Chrome on Letter paper. Never approve or send; only Kalraj can do that.",
+      description: "Read-only. Read a client's stored monthly draft or approved report, real data and optional HTML. Drafts use approved monthly layout v2: cover, CEO note, Part 1 overview/work/wins/honest cards/priorities, Part 2 details, final-text glossary, closing. Phone ranks and Google map badges share one table. Missing sections retain honest empty states; check-origin locations and new-review counts are not printed. Sent/published releases and live/verified links only, never sample rows. report_layout discovers all copy IDs and auto/effective wins, drops and priorities. Existing data, edits, settings, selections and owner headline are preserved. PDF downloads use headless Chrome on Letter paper. Also returns `consistency` ({version, findings:[{where, what}]}): where the draft's sections disagree (a number that differs between sections, a wrong rank, AI wording in a package without AI, banned wording). Approve is refused while `findings` lists anything. An optional `notes` list ({where, what}) holds things worth a look that do not stop Approve (a published release title that spells the shop's name differently; an owner's priority line that repeats this month's work). Never approve or send; only Kalraj can do that.",
       inputSchema: {
         project: PROJECT,
         month: MONTH.optional().describe("The report month (default: last month)."),
@@ -305,7 +305,7 @@ export function registerClientReportTools(server) {
     "client_reports",
     {
       title: "Every client's stored report for a month",
-      description: "Read-only apart from requested local exports. List active clients' monthly report states and headlines. With outDir, export self-contained stored pages as HTML by default. Optional formats:[html,pdf] exports both; pdf uses headless Chrome, Letter size, embedded fonts and approved print rules. Output rows retain file for HTML and add pdf for PDF. Draft exports use approved layout v2 with honest empty states and real sent/live publication data. No paid checks, approval, sending or email.",
+      description: "Read-only apart from requested local exports. List active clients' monthly report states and headlines. With outDir, export self-contained stored pages as HTML by default. Optional formats:[html,pdf] exports both; pdf uses headless Chrome, Letter size, embedded fonts and approved print rules. Output rows retain file for HTML and add pdf for PDF. Draft exports use approved layout v2 with honest empty states and real sent/live publication data. Each row also has `consistency` (where the draft's sections disagree). Each row also has `starred` (true/false): the owner's own mark, good to send, for that client and month. It is read-only here (there is no tool to set it), it is not an approval, and it stays through rebuilds, reopens and approval. No paid checks, approval, sending or email.",
       inputSchema: {
         month: MONTH.optional().describe("The report month (default: last month)."),
         projects: z.array(PROJECT).optional().describe("Only these clients (default: every client)."),
@@ -331,7 +331,7 @@ export function registerClientReportTools(server) {
       const rows = [];
       for (const r of list) {
         if (r.status === "none") {
-          rows.push({ project: { id: r.client, name: r.name }, status: "none" });
+          rows.push({ project: { id: r.client, name: r.name }, status: "none", starred: r.starred === true });
           continue;
         }
         const full = (await api("GET", `/one?client=${q(r.client)}&month=${q(m)}`)).report;
@@ -349,7 +349,7 @@ export function registerClientReportTools(server) {
           }
           if(!formats.includes("html"))file=undefined;
         }
-        rows.push({ project: { id: r.client, name: r.name }, ...(full ? stateOf(full) : { status: r.status }), headline: full?.report?.headline ?? [], ...(file ? { file } : {}), ...(pdf ? {pdf} : {}) });
+        rows.push({ project: { id: r.client, name: r.name }, ...(full ? stateOf(full) : { status: r.status }), starred: r.starred === true, headline: full?.report?.headline ?? [], ...(file ? { file } : {}), ...(pdf ? {pdf} : {}) });
       }
       const count = (s) => rows.filter((r) => r.status === s).length;
       return json({ month: m, clients: rows.length, notBuilt: count("none"), drafts: count("draft"), approved: count("approved"), written: outDir ? rows.filter((r) => r.file || r.pdf).length : 0, outDir: outDir ?? null, reports: rows, excluded, next: "Drafts are for the owner to review and approve in the Reports screen. Nothing was sent." });

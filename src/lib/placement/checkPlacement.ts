@@ -14,6 +14,7 @@
 import { normalizeDomain } from "../projectDomain.ts";
 import { pageKey } from "../rank/trackedPositions.ts";
 import type { PlacementCheck } from "../linkplan/model.ts";
+import { classifyListing, hasOwnListing, parseListingUrl, type ListingIds, type ListingLink, type ListingSide, type OwnListing, type PointsTo } from "../linkplan/gbpListing.ts";
 import { lowerKeepLength } from "./lowerHtml.ts";
 
 /** The part of a fetch Response the check reads. The server hands in a guarded one. */
@@ -229,6 +230,74 @@ export interface CheckOptions {
   anchorText?: string;
   fetchImpl?: PageFetcher;
   timeoutMs?: number;
+  /** What the link is planned to point to (FIX 16). Default: a website page, judged exactly as before. */
+  pointsTo?: PointsTo;
+  /** The client's own saved Google listing (ownListingOf). Without it a Google listing side cannot be judged. */
+  ownListing?: OwnListing | null;
+}
+
+const MAX_LISTING_LINKS = 12;
+
+/**
+ * The Google listing side of a check: every link on the page that is a Google listing address, short links followed, each judged against the client's
+ * own listing (cid, place id, ftid or kgmid). A listing link to ANOTHER business is kept and flagged; it never counts as the client's.
+ */
+async function checkListingSide(
+  html: string,
+  base: string,
+  own: OwnListing | null | undefined,
+  pageNofollow: boolean,
+  fetchImpl: PageFetcher,
+  timeoutMs: number,
+): Promise<{ side: ListingSide; links: ListingLink[] }> {
+  const none = (note: string): { side: ListingSide; links: ListingLink[] } => ({ side: { found: false, ok: false, matches: 0, note }, links: [] });
+  if (!own || !hasOwnListing(own)) return none("No Google listing is saved for this client (Client → Location).");
+  // A saved short link carries no id until it is followed: follow it once.
+  let ownIds: ListingIds = { ...own.ids };
+  if (!Object.keys(ownIds).length && own.saved) {
+    const r = await resolveLink(own.saved, fetchImpl, timeoutMs);
+    ownIds = parseListingUrl(r.url).ids;
+    if (!Object.keys(ownIds).length) return none("The saved Google listing link could not be read (a short link that did not resolve). Save the listing's full address in Client → Location.");
+  }
+  const links: ListingLink[] = [];
+  const followed = new Map<string, string>();
+  let seen = 0;
+  for (const l of scanAnchors(html)) {
+    let abs: string;
+    try {
+      abs = new URL(l.href, base).href;
+    } catch {
+      continue;
+    }
+    if (!/^https?:/i.test(abs)) continue;
+    const parsed = parseListingUrl(abs);
+    if (!parsed.isListing) continue;
+    if (++seen > MAX_LISTING_LINKS * 2) break;
+    let resolved = abs;
+    if (parsed.needsResolve) {
+      if (!followed.has(abs)) {
+        if (followed.size >= MAX_LISTING_LINKS) continue;
+        followed.set(abs, (await resolveLink(abs, fetchImpl, timeoutMs)).url);
+      }
+      resolved = followed.get(abs)!;
+    }
+    const c = classifyListing(abs, resolved, ownIds);
+    if (!c) continue;
+    links.push({ href: abs, resolved, ...c, rel: pageNofollow ? "nofollow" : relOf(l.rel), anchor: l.text });
+  }
+  const own1 = links.filter((x) => x.kind === "own");
+  const best = [...own1].sort((a, b) => (b.rel === "dofollow" ? 1 : 0) - (a.rel === "dofollow" ? 1 : 0))[0];
+  const other = links.filter((x) => x.kind === "other");
+  const unreadable = links.filter((x) => x.kind === "unknown").length;
+  const side: ListingSide = {
+    found: !!best,
+    ok: !!best,
+    matches: own1.length,
+    ...(best ? { linkUrl: best.href, ...(best.resolved !== best.href ? { resolvedUrl: best.resolved } : {}), matchedBy: best.matchedBy, rel: best.rel, anchor: best.anchor } : {}),
+    ...(other.length ? { otherBusiness: other.slice(0, 5).map((x) => ({ url: x.href, ...(x.resolved !== x.href ? { resolvedUrl: x.resolved } : {}), ...(x.name ? { name: x.name } : {}) })) } : {}),
+    ...(unreadable ? { unreadable } : {}),
+  };
+  return { side, links };
 }
 
 /** The check's result with what it was worked out from: the page, and every link to the client. */
@@ -287,38 +356,59 @@ export async function checkPlacementDetailed(liveUrl: string, clientDomain: stri
     if (!/^https?:/i.test(abs) || !isClient(abs)) continue;
     matches.push({ ...l, abs, relKind: pageNofollow ? "nofollow" : relOf(l.rel), relRaw: l.rel || undefined });
   }
-  // Follow each distinct link (a page rarely carries more than a few to one client).
-  const targetKey = targetPage ? pageKey(targetPage) : null;
+  const want: PointsTo = opts.pointsTo ?? "website";
+  // The website side. A listing-only link has no website page to judge, so its website links are counted, not followed.
+  const targetKey = want !== "listing" && targetPage ? pageKey(targetPage) : null;
   const seen = new Map<string, { url: string; status: number | null }>();
-  for (const m of matches.slice(0, 8)) {
-    if (!seen.has(m.abs)) seen.set(m.abs, await resolveLink(m.abs, fetchImpl, timeoutMs));
-    const r = seen.get(m.abs)!;
-    m.resolvedUrl = r.url;
-    m.pointsToTarget = targetKey ? pageKey(r.url) === targetKey || pageKey(m.abs) === targetKey : null;
+  if (want !== "listing") {
+    // Follow each distinct link (a page rarely carries more than a few to one client).
+    for (const m of matches.slice(0, 8)) {
+      if (!seen.has(m.abs)) seen.set(m.abs, await resolveLink(m.abs, fetchImpl, timeoutMs));
+      const r = seen.get(m.abs)!;
+      m.resolvedUrl = r.url;
+      m.pointsToTarget = targetKey ? pageKey(r.url) === targetKey || pageKey(m.abs) === targetKey : null;
+    }
   }
   const score = (m: PageLink) => (m.pointsToTarget ? 2 : 0) + (m.relKind === "dofollow" ? 1 : 0);
   const best = [...matches].sort((a, b) => score(b) - score(a))[0] ?? null;
-  const outcome = !best || best.relKind !== "dofollow" ? "lost" : targetKey && !best.pointsToTarget ? "wrong-target" : "verified";
+  const siteOutcome: "verified" | "wrong-target" | "lost" = !best || best.relKind !== "dofollow" ? "lost" : targetKey && !best.pointsToTarget ? "wrong-target" : "verified";
+  // The Google listing side: judged when planned for it, and always read when the client has a listing saved, so a page's real links are known.
+  const listing = want !== "website" || (opts.ownListing && hasOwnListing(opts.ownListing)) ? await checkListingSide(html, base, opts.ownListing, pageNofollow, fetchImpl, timeoutMs) : null;
+  const listingOutcome: "verified" | "lost" = listing?.side.found ? "verified" : "lost";
+  const outcome: "verified" | "wrong-target" | "lost" =
+    want === "website" ? siteOutcome : want === "listing" ? listingOutcome : siteOutcome === "verified" && listingOutcome === "verified" ? "verified" : !best && !listing?.side.found ? "lost" : "wrong-target";
+  const siteFields = best
+    ? {
+        linkUrl: best.abs,
+        resolvedUrl: best.resolvedUrl && best.resolvedUrl !== best.abs ? best.resolvedUrl : undefined,
+        pointsToTarget: best.pointsToTarget ?? undefined,
+        targetPage: targetPage ?? undefined,
+        rel: best.relKind,
+        relRaw: best.relRaw,
+        anchor: best.text,
+        anchorMatch: anchorMatch(best.text, anchorText),
+        matches: matches.length,
+      }
+    : {};
+  const ls = listing?.side;
+  const listingFields =
+    want === "listing" && ls?.found
+      ? { linkUrl: ls.linkUrl, resolvedUrl: ls.resolvedUrl, pointsToTarget: true, targetPage: targetPage ?? undefined, rel: ls.rel, anchor: ls.anchor, anchorMatch: anchorMatch(ls.anchor, anchorText), matches: ls.matches }
+      : {};
+  const detected = { site: matches.length > 0, listing: !!ls?.found };
   const result = {
     checkedAt,
     statusCode: res.status,
     finalUrl: res.url && res.url !== liveUrl ? res.url : undefined,
-    found: !!best,
+    found: want === "listing" ? !!ls?.found : want === "both" ? !!best && !!ls?.found : !!best,
     outcome,
-    ...(best
-      ? {
-          linkUrl: best.abs,
-          resolvedUrl: best.resolvedUrl && best.resolvedUrl !== best.abs ? best.resolvedUrl : undefined,
-          pointsToTarget: best.pointsToTarget ?? undefined,
-          targetPage: targetPage ?? undefined,
-          rel: best.relKind,
-          relRaw: best.relRaw,
-          anchor: best.text,
-          anchorMatch: anchorMatch(best.text, anchorText),
-          matches: matches.length,
-        }
-      : {}),
+    ...(want === "listing" ? listingFields : siteFields),
     ...(pageNofollow ? { pageNofollow: true as const } : {}),
+    // FIX 16: only what is new, and only when it says something, so a plain website check keeps its old shape.
+    ...(want !== "website" ? { pointsTo: want } : {}),
+    ...(want === "both" ? { site: { found: !!best, ok: siteOutcome === "verified", outcome: siteOutcome, linkUrl: best?.abs, rel: best?.relKind, pointsToTarget: best?.pointsToTarget ?? undefined } } : {}),
+    ...(ls && (want !== "website" || ls.found || ls.otherBusiness) ? { listing: ls } : {}),
+    ...(want !== "website" || detected.listing ? { detected: { ...detected, suggestedPointsTo: (detected.site && detected.listing ? "both" : detected.listing ? "listing" : detected.site ? "website" : undefined) as PointsTo | undefined } } : {}),
   } as DetailedCheck["result"];
   return { result, html, pageUrl: base, matches, best };
 }

@@ -13,7 +13,9 @@ import {campaignMonthOf} from '../pr/campaignMonth.ts';
 import { groupedCompletions, type CompletionEvent } from "./completionEvents.ts";
 import type { LinkPlanItem, PrRelease } from "../db.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
+import { internalWording } from "./clientCopy.ts";
 import { isoDay } from "../placement/results.ts";
+import { pointsToOf } from "../linkplan/gbpListing.ts";
 import { checkerStateOfRow, publicationStateOfRow, publicationObservationDay } from "../pr/syndicationRows.ts";
 import { pressClientLine } from "../pr/pressLine.ts";
 import { outletDisplayName } from "../pr/outletNames.ts";
@@ -48,7 +50,7 @@ const MAX_LINE = 240;
 export function safeLine(text: unknown, fallback: string): string {
   const clean = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_LINE);
   const t = clean(text);
-  if (t && !ruleBrokenBy(t)) return t;
+  if (t && !ruleBrokenBy(t) && !internalWording(t)) return t;
   const f = clean(fallback);
   return f && !ruleBrokenBy(f) ? f : "Work completed.";
 }
@@ -90,6 +92,8 @@ export const lines = {
   placement: (l: Pick<LinkPlanItem, "vendorDomain" | "targetPage">) => safeLine(`Got a link to your ${pageWords(l.targetPage)} from ${l.vendorDomain ? hostOf(`https://${l.vendorDomain}`) || l.vendorDomain : "another site"}.`, `Got a link to your ${pageWords(l.targetPage)} from another site.`),
   press: (headline: string, live: number) => safeLine(`Published a press release, "${headline}", and it is live on ${live} site${live === 1 ? "" : "s"}.`, `Published a press release, and it is live on ${live} site${live === 1 ? "" : "s"}.`),
   gbpCategory: (added?: string[]) => safeLine(added?.length ? `Added ${added.slice(0, 3).join(", ")} to your Google Business Profile categories.` : "Updated the categories on your Google Business Profile.", "Updated the categories on your Google Business Profile."),
+  /** A link to the client's own Google listing: never worded as a link to the website (FIX 16). */
+  listingPlacement: (l: Pick<LinkPlanItem, "vendorDomain">) => safeLine(`Got a link to your Google listing from ${l.vendorDomain ? hostOf(`https://${l.vendorDomain}`) || l.vendorDomain : "another site"}.`, "Got a link to your Google listing from another site."),
   gbpPost: () => "Posted an update on your Google Business Profile.",
   replies: (n: number, monthName: string) => `Replied to ${n} customer review${n === 1 ? "" : "s"} on Google in ${monthName}.`,
   redirect: (from: string, to: string) => safeLine(`Combined your ${pageWords(from)} into your ${pageWords(to)} and redirected it, so Google sees one strong page instead of two.`, "Redirected an old page to the page that replaces it."),
@@ -174,18 +178,27 @@ export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
     else create(`wi|ev|${i.projectId}|completion|${event.id}`,key,kind,event.line,{kind:event.subjectKind??"site",value:event.subjectValue},proof,safeLine(event.line,"Recorded completed work."),extra);
   }
 
-  // 1. A paid link the placement monitor verified live.
+  // 1. A paid link the placement monitor verified live. A link to the client's Google listing is its own kind of work (gbp-links, its own line): it never
+  //    shares a line or an item with a link to the website. A link planned for BOTH is verified only when both sides were found, and is two items.
   for (const lp of i.linkPlan.filter((x) => x.projectId === i.projectId && x.status !== "cancelled")) {
     const verified = lp.status === "verified" || lp.lastCheck?.outcome === "verified";
     if (!verified) continue;
     const recordedAt=lp.verifiedAt ?? lp.lastCheck?.checkedAt;
     if(!lp.liveAt && !recordedAt)continue;
     const at = lp.liveAt ?? isoDay(recordedAt!);
-    const proof: WorkProof = { source: "placement", at, ...(lp.liveUrl ? { url: lp.liveUrl } : {}), after: `link to ${lp.targetPage}${lp.anchorText ? ` worded "${lp.anchorText}"` : ""}` };
-    const line = lines.placement(lp);
+    const kind = pointsToOf(lp);
     const linked = lp.workItemId ? current(lp.workItemId) : undefined;
-    if (linked) done(linked, proof, line);
-    else if (!byKey.has(`ev:lp:${lp.id}`)) create(`wi|ev|${i.projectId}|lp|${lp.id}`, `ev:lp:${lp.id}`, "link-purchase", `Link placed: ${lp.vendorDomain ?? "another site"}`, { kind: "page", value: lp.targetPage }, proof, line);
+    const sides: ("website" | "listing")[] = kind === "both" ? ["website", "listing"] : [kind];
+    // The linked work item takes the side its own kind says (a Google listing links item the listing side); otherwise the first side.
+    const linkedSide = linked ? (linked.kind === "gbp-links" && sides.includes("listing") ? "listing" : sides.includes("website") && linked.kind !== "gbp-links" ? "website" : sides[0]) : null;
+    for (const side of sides) {
+      const proof: WorkProof = { source: "placement", at, ...(lp.liveUrl ? { url: lp.liveUrl } : {}), after: side === "listing" ? `link to the client's Google listing${lp.anchorText ? ` worded "${lp.anchorText}"` : ""}` : `link to ${lp.targetPage}${lp.anchorText ? ` worded "${lp.anchorText}"` : ""}` };
+      const line = side === "listing" ? lines.listingPlacement(lp) : lines.placement(lp);
+      if (linked && side === linkedSide) done(linked, proof, line);
+      else if (side === "listing") {
+        if (!byKey.has(`ev:lpg:${lp.id}`)) create(`wi|ev|${i.projectId}|lpg|${lp.id}`, `ev:lpg:${lp.id}`, "gbp-links", `Google listing link: ${lp.vendorDomain ?? "another site"}`, { kind: "site" }, proof, line);
+      } else if (!byKey.has(`ev:lp:${lp.id}`)) create(`wi|ev|${i.projectId}|lp|${lp.id}`, `ev:lp:${lp.id}`, "link-purchase", `Link placed: ${lp.vendorDomain ?? "another site"}`, { kind: "page", value: lp.targetPage }, proof, line);
+    }
   }
 
   // 2. A press release whose copies are live.

@@ -40,9 +40,14 @@ export function pressTopic(rel: { focusService?: string; focusCity?: string }): 
   return service ? service.toLowerCase() : city ? `your shop in ${city}` : "your business";
 }
 
-/** The default client line for a release that is live. */
+/** Names joined for a sentence: "A", "A and B", "A, B and C". */
+const andList = (xs: readonly string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+/** The default client line for a release that is live. "local TV news sites" is said only when two or more TV stations carried it (FIX 17 stage 6). */
 export function pressClientLine(rel: { focusService?: string; focusCity?: string }, placements: readonly { url?: string; outlet?: string }[]): string {
   const outlets = topOutlets(placements);
-  const where = outlets.length ? `${outlets.join(", ")} and local TV news sites` : "local TV news sites";
+  const named = new Set(outlets.map((n) => n.toLowerCase()));
+  const tv = new Set(placements.filter((p) => !isDistributor(p) && looksLikeTv(p)).map((p) => outletDisplayName(p.outlet, p.url).toLowerCase()).filter((n) => n && !named.has(n)));
+  const tail = tv.size >= 2 ? "local TV news sites" : tv.size === 1 ? "a local TV news site" : "";
+  const where = andList([...outlets, ...(tail ? [tail] : [])]) || "news websites";
   return `Wrote and sent your press release about ${pressTopic(rel)}. It went live on ${where}.`;
 }

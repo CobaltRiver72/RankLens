@@ -20,6 +20,8 @@ export interface PicScan {
   device?: string;
   /** Only on a scan imported from another tool: its spots are laid out its own way, so it is labelled and never compared like for like. */
   source?: string;
+  /** How many spots the share is out of (the scan's measured spots). */
+  spots?: number;
   /** 0–100. */
   shareTop3: number | null;
   /** 0–100. */
@@ -60,7 +62,7 @@ export interface GridDetailIn {
 }
 
 const picScan = (s: GridDetailIn["scan"], m: GridDetailIn["metrics"], points: GridDetailIn["points"]): PicScan | null =>
-  m.points > 0 && points.length ? { day: dayOf(s.finishedAt ?? s.startedAt), size: s.size, spacingMiles: s.spacingMiles, ...(s.depth === 100 ? { depth: 100 } : {}), ...(s.center && Number.isFinite(s.center.lat) && Number.isFinite(s.center.lng) ? { center: { lat: s.center.lat, lng: s.center.lng } } : {}), ...(s.zoom != null ? { zoom: s.zoom } : {}), ...(s.device ? { device: s.device } : {}), ...(s.source && s.source !== "manual" && s.source !== "schedule" && s.source !== "claude" ? { source: s.source } : {}), shareTop3: m.shareTop3, foundAt: m.foundAt, cells: cellsOf(s.size, points) } : null;
+  m.points > 0 && points.length ? { day: dayOf(s.finishedAt ?? s.startedAt), size: s.size, spacingMiles: s.spacingMiles, ...(s.depth === 100 ? { depth: 100 } : {}), ...(s.center && Number.isFinite(s.center.lat) && Number.isFinite(s.center.lng) ? { center: { lat: s.center.lat, lng: s.center.lng } } : {}), ...(s.zoom != null ? { zoom: s.zoom } : {}), ...(s.device ? { device: s.device } : {}), ...(s.source && s.source !== "manual" && s.source !== "schedule" && s.source !== "claude" ? { source: s.source } : {}), spots: m.points, shareTop3: m.shareTop3, foundAt: m.foundAt, cells: cellsOf(s.size, points) } : null;
 
 /** One scan's own picture (the "before" a report's choices name): its day, layout and cells. Null when it has no usable spots. */
 export const scanOfDetail = (d: GridDetailIn | null | undefined): PicScan | null => (d?.scan ? picScan(d.scan, d.metrics, d.points) : null);
@@ -121,3 +123,6 @@ export function renderGridPictures(pics: readonly ReportGridPicture[], size: "sm
     .join("");
   return `<h3>Where the shop shows around the area</h3><p class="sub">${esc(GRID_LEGEND)}</p>${sizeStyle}<div class="gpics ${size === "small" ? "gsmall" : ""}">${body}</div>`;
 }
+
+/** The spots of a scan that show the shop in the top 3, counted from the cells that are drawn. */
+export const top3Spots = (s: Pick<PicScan, "cells">): number => s.cells.flat().filter((n) => n != null && n <= 3).length;

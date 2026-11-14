@@ -28,7 +28,11 @@ import { reportMetricAllowed } from "../src/lib/report/sources.ts";
 import { reportCopy, clientCopyItems, numbersAllowed, copyText, priorityDescriptionEdits, priorityDescriptionTarget } from "../src/lib/report/content.ts";
 import { syncHeadlineNumbers, headlineNumberWarnings } from "../src/lib/report/headlineNumbers.ts";
 import { lineProblem } from "../src/lib/report/evidence.ts";
+import { cardScored } from "../src/lib/report/layoutV2.ts";
+import { CONSISTENCY_VERSION, consistencyOf, disagreementWhere } from "../src/lib/report/consistency.ts";
 import { renderReportHtml, renderReportCatalogHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections, reportLeftOut, reportStats } from "../src/lib/report/monthly.ts";
+import { hasAiTrace } from "../src/lib/report/aiOff.ts";
+import { INTERNAL_KINDS, knownKind } from "../src/lib/work/kindLines.ts";
 import { groupMarkets } from "../src/lib/market/markets.ts";
 import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
 import { PINNED, SECTION_IDS, applyPatch, editsOf, headingOf, layOut, normalisePrefs, prefsOf, resolveCustom } from "../src/lib/report/custom.ts";
@@ -66,6 +70,9 @@ function guardedHtml(report, preparedBy, brand = SP_BRAND) {
   const html = renderReportHtml(report, brand);
   const broken = htmlRuleProblem(html, preparedBy);
   if (broken) throw bad(422, "rule-broken", `This report was not saved: a line in it ${broken === "disavow" ? 'mentions "disavow"' : "names the agency"}, which never goes in a client's report. Fix the text in the Work Log (a work item's client line, a link's vendor or anchor, a press headline), then rebuild.`);
+  // FIX 17: the page and its data are compared before they are stored; the result is saved with the draft (report.consistency), the Reports screen shows it and
+  // Approve is refused while it lists anything. The callers store `report` after this returns, so the result goes in with it.
+  report.consistency = consistencyOf(report, html);
   return html;
 }
 
@@ -353,7 +360,9 @@ export function createReportService({ store, vault, buildFor, available = null, 
   }
   /** The report with this client's preferences, this draft's edits and its goals laid on (stored in the report, so the page and an approved report keep what they were made with). */
   function decorate(report, clientId, month,ownerHeadline=false) {
-    const { custom: _c, goals: _g, ...base } = report;
+    const { custom: _c, goals: _g, ...base0 } = report;
+    // FIX 17 stage 7: the score is the average of the cards beside it (its line, the headline and the goals' starting number follow).
+    const base = cardScored(base0);
     // Repair only the recognized legacy generated comparison; saved owner headlines retain their words.
     if(!ownerHeadline&&!base.builtHeadline && base.rankings?.summary.comparable!==base.rankings?.summary.tracked)base.headline=base.headline.map(line=>line.replace(/^(\d+ of the \d+ searches we track are on page 1 of Google(?: \((?:phone|computer)\))?), against \d+ of \d+ at the start of the month\.$/,'$1.'));
     const custom = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
@@ -748,6 +757,45 @@ export function createReportService({ store, vault, buildFor, available = null, 
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  /**
+   * FIX 17 stage 5 follow-up: a work item says what it is in its own client line; one without (a standard plan item, a package item) says what its KIND says (src/lib/work/kindLines.ts,
+   * future tense for a priority), and its internal title is never printed. Only a CUSTOM item (a kind this tool does not know) with no client line has nothing to say: it is refused.
+   */
+  const lacksLine = (w) => !String(w.clientLine ?? "").trim() && !knownKind(w.kind) && !INTERNAL_KINDS.has(w.kind);
+  async function requireClientLines(p, built) {
+    const items = [
+      ...(built.workGroups ?? []).flatMap((g) => g.items.map((i) => ({ id: i.id, where: "Progress We Made For You" }))),
+      ...((built.next?.groups?.length ? built.next.groups.flatMap((g) => g.items) : (built.next?.items ?? []).slice(0, 3)).map((i) => ({ id: i.id, where: "Next priorities" }))),
+    ].filter((x) => x.id);
+    if (!items.length) return;
+    const table = (await vault.read(["workItem"]))?.tables?.workItem ?? [];
+    const byId = new Map(table.filter((w) => w.projectId === p.id).map((w) => [w.id, w]));
+    const seen = new Set();
+    const lacking = items.filter((x) => { const w = byId.get(x.id); return !!w && lacksLine(w) && !seen.has(x.id) && seen.add(x.id); });
+    if (!lacking.length) return;
+    const names = lacking.slice(0, 6).map((x) => `"${String(byId.get(x.id).title ?? x.id).slice(0, 80)}" (${x.where})`).join("; ");
+    throw bad(422, "missing-client-line", `This report was not built: ${lacking.length} custom work item${lacking.length === 1 ? "" : "s"} for ${p.name} ${lacking.length === 1 ? "has" : "have"} no client line and no known kind to say it for them, and the client would read ${lacking.length === 1 ? "it" : "them"}: ${names}${lacking.length > 6 ? `; and ${lacking.length - 6} more` : ""}. Write the line in the Work Log (the item's client line), then rebuild.`);
+  }
+  /** Read only: the custom work items a month's report would stop on, per client (finished in the month, or planned up to the next month), from the saved Work Log. Builds, writes and spends nothing. */
+  async function missingClientLines(month) {
+    if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
+    const snap = await vault.read(["project", "workItem"]);
+    const next = nextMonthOf(month);
+    const items = snap?.tables?.workItem ?? [];
+    const rows = await list(month);
+    const out = [];
+    for (const row of rows.filter((r) => r.eligibility?.included)) {
+      const mine = items.filter((w) => w && w.projectId === row.client && !w.deletedAt && !w.archivedAt && w.reportEligible !== false && lacksLine(w));
+      const found = [];
+      for (const w of mine) {
+        const doneIn = w.status === "done" ? String(w.reportMonth || w.doneMonth || w.doneOn || "").slice(0, 7) : "";
+        if (doneIn === month) found.push({ id: w.id, title: w.title, kind: w.kind, where: "Progress We Made For You" });
+        else if ((w.status === "planned" || w.status === "doing") && w.plannedFor && w.plannedFor <= next) found.push({ id: w.id, title: w.title, kind: w.kind, where: "Next priorities" });
+      }
+      if (found.length) out.push({ client: row.client, name: row.name, items: found });
+    }
+    return { month, clients: out, total: out.reduce((n, c) => n + c.items.length, 0) };
+  }
   /** Build (or rebuild) a client's draft for a month. An approved report is refused. */
   async function build({ clientId, month, preparedBy, hidden: hide }) {
     if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
@@ -784,6 +832,8 @@ export function createReportService({ store, vault, buildFor, available = null, 
       // The stored Share of market snapshot of any month (a chart block reads two); only what is stored, never taken here.
       const shareAt = async (m) => { const one = await shareWithSettings(clientId, m, store.marketShare.get(clientId, m)?.snapshot ?? null); return aiInReport ? one : withoutPlaces(one, AI_PLACES); };
       const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden, selection: { ...resolved?.selection, rankings: { ...resolved?.selection?.rankings, devices: reportDevices(settingsOf(prefsFor(clientId))) } }, kpis: resolved?.kpis ?? [], shareAt, aiInReport });
+      // FIX 17 stage 5: every work item the client would read (finished this month, or a next priority) needs its own client line; the build says which and stops.
+      await requireClientLines(p, built);
       const contextTables=(await vault.read(["servicePage","trackedKeyword"]))?.tables??{};
       if(built.gbp)built.gbp=relevantProfileOpportunities(built.gbp,(contextTables.servicePage??[]).filter(s=>s.projectId===clientId),p.business);
       const candidates=await publicationOptions(clientId);if(candidates)built.publicationCandidates=candidates;
@@ -800,8 +850,10 @@ export function createReportService({ store, vault, buildFor, available = null, 
       const report = decorate({ ...plain, ...(hidden.length && hidden.length !== kept.length ? { hiddenByOwner: kept } : {}) }, clientId, month);
       const fingerprintOf=r=>{const {builtOn:_b,sourceFingerprint:_f,...data}=r;if(data.setup)data.setup={...data.setup,asOf:"current configuration"};return createHash('sha256').update(JSON.stringify(data)).digest('hex');};
       report.sourceFingerprint=fingerprintOf(report);
-      if(cur?.report?.sourceFingerprint===report.sourceFingerprint && cur.preparedBy===prepared && markOf(cur.html).key===brandKey(await brandOf(clientId)))return cur;
-      return store.saveDraft({ client: clientId, month, report, html: guardedHtml(report, prepared, await brandOf(clientId)), preparedBy: prepared, headlineEdit: edit, now: now() });
+      const html = guardedHtml(report, prepared, await brandOf(clientId));
+      // Nothing to write only when the data, the page and the gate's result are all what is stored (a rebuild after the page or the gate changed is stored again: it gets a new build time).
+      if(cur?.report?.sourceFingerprint===report.sourceFingerprint && cur.preparedBy===prepared && cur.html===html && JSON.stringify(cur.report.consistency)===JSON.stringify(report.consistency))return cur;
+      return store.saveDraft({ client: clientId, month, report, html, preparedBy: prepared, headlineEdit: edit, now: now() });
       });
       });
     }).finally(() => building.delete(key));
@@ -834,9 +886,13 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if (Array.isArray(lines) && lines.length) {
       if (lines.length > 5) throw bad(400, "bad-request", "A headline is at most 5 lines.");
       edit = lines.map((l) => String(l ?? "").trim());
+      // FIX 17 stage 6: a client whose package shows no AI never has an AI line in the headline, hand-written or not: the line is refused when it is saved.
+      const noAi = packages ? !aiInReportOf(packages.peek(clientId, cur.report?.client?.name, month)) : false;
+      const shop = cur.report?.client?.name;
       for (const l of edit) {
         const why = lineProblem(l);
         if (why) throw bad(400, "bad-line", why);
+        if (noAi && hasAiTrace(shop ? l.split(shop).join(" ") : l)) throw bad(400, "bad-line", "This client's package has no AI, so its headline can't mention AI (ChatGPT, Gemini, AI answers or AI tools). Take that sentence out.");
       }
     }
     // The built headline is whatever the first build gave; keep it in `builtHeadline` so "back to the built one" works after an edit.
@@ -1183,10 +1239,11 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
     const snap = await vault.read(["project"]);
     const have = new Map(store.list(month).map((r) => [r.client, r]));
+    const stars = store.stars?.forMonth?.(month) ?? new Map();
     const resolvePackage = packages?.snapshotResolver ? await packages.snapshotResolver() : null;
     const rows = await Promise.all((snap?.tables.project ?? []).filter(p => p && !p.trashedAt && !p.deletedAt).map(async p => {
       const r = have.get(p.id), decision = await eligibility(p, month, resolvePackage);
-      return { client:p.id, name:p.name, month, status:r?.status ?? 'none', eligibility:decision, ...(r ? {builtAt:r.builtAt, approvedAt:r.approvedAt, headlineEdited:r.headlineEdited, hasShare:r.hasShare, approvedVersions:r.approvedVersions} : {}) };
+      return { client:p.id, name:p.name, month, status:r?.status ?? 'none', starred:stars.get(p.id)?.starred===true, eligibility:decision, ...(r ? {builtAt:r.builtAt, approvedAt:r.approvedAt, headlineEdited:r.headlineEdited, hasShare:r.hasShare, approvedVersions:r.approvedVersions, consistency:r.consistency??null} : {}) };
     }));
     return rows.sort((a,b) => a.name.localeCompare(b.name));
   }
@@ -1273,7 +1330,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const rows = unclassifiedRows(r);
     return {
       client: r.client, month: r.month, monthLabel: r.monthLabel, headline: r.headline, ...(r.builtHeadline ? { builtHeadline: r.builtHeadline } : {}),
-      workGroups: r.workGroups, hidden: r.hidden, ...(r.hiddenByOwner ? { hiddenByOwner: r.hiddenByOwner } : {}), readiness: r.readiness, ...(r.leftOut ? { leftOut: r.leftOut } : {}),
+      workGroups: r.workGroups, hidden: r.hidden, ...(r.hiddenByOwner ? { hiddenByOwner: r.hiddenByOwner } : {}), readiness: r.readiness, ...(r.consistency ? { consistency: r.consistency } : {}), ...(r.leftOut ? { leftOut: r.leftOut } : {}),
       ...(r.policy ? { policy: { name: r.policy.name, version: r.policy.version } } : {}),
       ...(r.marketShare ? { marketShare: { present: true } } : {}),
       identityReview: { total: rows.length, rows: rows.slice(0, IDENTITY_FIRST) },
@@ -1356,6 +1413,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if (p === '/api/reports/classification' && req.method === 'GET' && client) return sendJson(res,200,{ok:true,...await clientStatusOf(client)}),true;
       if (p === '/api/reports/classification' && req.method === 'GET') return sendJson(res,200,{ok:true,...await classificationMigration()}),true;
       if (p === '/api/reports/classification' && req.method === 'POST') { const body=await readJsonBody(req,4000); const result=client ? await setClassification({clientId:client,status:body.status,kind:body.kind,reason:body.reason,dryRun:body.dryRun!==false,reviewToken:body.reviewToken}) : await classificationMigration({dryRun:body.dryRun!==false,reviewToken:body.reviewToken}); return sendJson(res,200,{ok:true,...result}),true; }
+      if (req.method === "GET" && p === "/api/reports/missing-lines") return sendJson(res, 200, { ok: true, ...(await missingClientLines(month)) }), true;
       if (req.method === "GET" && p === "/api/reports") { const rows=await list(month); return sendJson(res, 200, { ok:true, featureVersion:"2026-11-11-roster-r2", month, reports:rows.filter(r=>r.eligibility.included), excluded:rows.filter(r=>!r.eligibility.included), months:store.months(), auto:{...state} }),true; }
       if (req.method === 'POST' && p === '/api/reports/send-ready-policy') {
         const b=await readJsonBody(req);return sendJson(res,200,{ok:true,...await sendReadyMigration(b)}),true;
@@ -1478,6 +1536,16 @@ export function createReportService({ store, vault, buildFor, available = null, 
         const b = await readJsonBody(req, 20_000);
         return sendJson(res, 200, { ok: true, report: monthlyOut(await present("monthly", await editHeadline({ clientId: client, month, lines: b.lines }))) }), true;
       }
+      if (req.method === "POST" && p === "/api/reports/star") {
+        // The star is the owner's ("good to send"): only the signed-in owner in the app sets it, never an MCP tool. It is not an approval and sends nothing.
+        if (!ownerSession(req)) throw bad(403, "owner-session-required", "Star reports in RankLens while signed in as the owner.");
+        if (!client || !MONTH_RE.test(month)) throw bad(400, "bad-request", "client and month=yyyy-mm are required.");
+        if (!store.stars?.set) throw bad(503, "unavailable", "Stars are not available on this server right now.");
+        await project(client);
+        const b = await readJsonBody(req, 2_000);
+        if (typeof b.starred !== "boolean") throw bad(400, "bad-request", "starred must be true or false.");
+        return sendJson(res, 200, { ok: true, star: store.stars.set({ client, month, starred: b.starred, by: "owner", now: now() }) }), true;
+      }
       if (req.method === "POST" && p === "/api/reports/reopen") {
         if (!ownerSession(req)) throw bad(403, "owner-session-required", "Reopen this report in RankLens while signed in as the owner.");
         if (!client || !MONTH_RE.test(month)) throw bad(400, "bad-request", "client and month=yyyy-mm are required.");
@@ -1594,6 +1662,9 @@ export function createReportService({ store, vault, buildFor, available = null, 
     // The draft was just redrawn from the evidence above (syncPublicationDraft), so its stored readiness is current: no third render to read it again.
     const readiness=synced?.redrawn?current?.report?.readiness:current?.report&&decorate(current.report,client,month).readiness;
     if(readiness?.state==="invalid")throw bad(422,"report-invalid","Resolve invalid report measurements before approval.");
+    // FIX 17: a report whose sections disagree is never approved (app, Slack's button, anything that comes through here). Worked out again from the page being approved.
+    const gate=current?.report&&current.html?consistencyOf(current.report,current.html).findings:[];
+    if(gate.length)throw Object.assign(bad(422,"numbers-disagree",`Numbers disagree: ${disagreementWhere(gate)}. Fix them, rebuild the draft, then approve.`),{findings:gate});
     return store.approve({client,month,by:"owner",now:now()});
   }
 
@@ -1611,6 +1682,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
 
   return {
     approveMonthly,
+    missingClientLines,
     build,
     fleetMigration,
     classificationMigration,
