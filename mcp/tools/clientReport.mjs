@@ -305,7 +305,7 @@ export function registerClientReportTools(server) {
     "client_reports",
     {
       title: "Every client's stored report for a month",
-      description: "Read-only apart from requested local exports. List active clients' monthly report states and headlines. With outDir, export self-contained stored pages as HTML by default. Optional formats:[html,pdf] exports both; pdf uses headless Chrome, Letter size, embedded fonts and approved print rules. Output rows retain file for HTML and add pdf for PDF. Draft exports use approved layout v2 with honest empty states and real sent/live publication data. Each row also has `consistency` (where the draft's sections disagree). No paid checks, approval, sending or email.",
+      description: "Read-only apart from requested local exports. List active clients' monthly report states and headlines. With outDir, export self-contained stored pages as HTML by default. Optional formats:[html,pdf] exports both; pdf uses headless Chrome, Letter size, embedded fonts and approved print rules. Output rows retain file for HTML and add pdf for PDF. Draft exports use approved layout v2 with honest empty states and real sent/live publication data. Each row also has `consistency` (where the draft's sections disagree). Each row also has `starred` (true/false): the owner's own mark, good to send, for that client and month. It is read-only here (there is no tool to set it), it is not an approval, and it stays through rebuilds, reopens and approval. No paid checks, approval, sending or email.",
       inputSchema: {
         month: MONTH.optional().describe("The report month (default: last month)."),
         projects: z.array(PROJECT).optional().describe("Only these clients (default: every client)."),
@@ -331,7 +331,7 @@ export function registerClientReportTools(server) {
       const rows = [];
       for (const r of list) {
         if (r.status === "none") {
-          rows.push({ project: { id: r.client, name: r.name }, status: "none" });
+          rows.push({ project: { id: r.client, name: r.name }, status: "none", starred: r.starred === true });
           continue;
         }
         const full = (await api("GET", `/one?client=${q(r.client)}&month=${q(m)}`)).report;
@@ -349,7 +349,7 @@ export function registerClientReportTools(server) {
           }
           if(!formats.includes("html"))file=undefined;
         }
-        rows.push({ project: { id: r.client, name: r.name }, ...(full ? stateOf(full) : { status: r.status }), headline: full?.report?.headline ?? [], ...(file ? { file } : {}), ...(pdf ? {pdf} : {}) });
+        rows.push({ project: { id: r.client, name: r.name }, ...(full ? stateOf(full) : { status: r.status }), starred: r.starred === true, headline: full?.report?.headline ?? [], ...(file ? { file } : {}), ...(pdf ? {pdf} : {}) });
       }
       const count = (s) => rows.filter((r) => r.status === s).length;
       return json({ month: m, clients: rows.length, notBuilt: count("none"), drafts: count("draft"), approved: count("approved"), written: outDir ? rows.filter((r) => r.file || r.pdf).length : 0, outDir: outDir ?? null, reports: rows, excluded, next: "Drafts are for the owner to review and approve in the Reports screen. Nothing was sent." });

@@ -2164,6 +2164,8 @@ Read-only (apart from writing files, if you ask). One line per active client for
 | `projects` | string[] |  | Only these clients (default: every client). |
 | `outDir` | string |  | An absolute local folder to write the HTML files into. |
 
+Each row also has `starred` (true/false): the owner's star "good to send" for that client and month. Read-only: no tool sets a star (the owner does that in the Reports sidebar). It is not an approval and never sends anything.
+
 ### `build_client_report`
 
 Builds (or rebuilds) a client's monthly report as a DRAFT, from today's numbers (it also brings the Work Log up to date with what RankLens can prove first). The server does this by itself on the 4th of each month; use this only when asked for one now. The owner's own headline edits stay on a rebuild. Refused for a report the owner has approved (approved reports are locked). Costs nothing. It does NOT approve or send anything: approving is the owner's click in the Reports screen. dryRun says what it would do.

@@ -2,7 +2,7 @@
 // picker, the report preview frame, the private-link card, the copy button's state and the one way an error is shown.
 
 import * as React from "react";
-import { Copy, Download, Loader2, Maximize2 } from "lucide-react";
+import { Copy, Download, Loader2, Maximize2, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Chip, type ChipProps } from "@/components/ui/chip";
@@ -14,6 +14,7 @@ import { Note } from "@/components/ui/note";
 import { SearchInput } from "@/components/ui/toolbar";
 import { cn } from "@/lib/utils";
 import { PREPARED_KEY } from "@/lib/reports/client";
+import { listedRow } from "@/lib/reports/stars";
 import { attachPreviewLinks } from "./previewLinks";
 
 /** The words and the colour of a status, said once for the list and the header. */
@@ -90,51 +91,120 @@ export interface ClientRow {
   /** A second line under the name, when there is one. */
   sub?: string;
   status: StatusSpec;
+  /** The owner's star ("good to send"), when the list has stars at all. */
+  starred?: boolean;
 }
+
+/** The star on a client row: its toggle and the "Starred only" filter. A star is the owner's mark; it is not an approval and sends nothing. */
+export interface ClientStars {
+  onToggle: (id: string) => void;
+  only: boolean;
+  onOnly: (only: boolean) => void;
+}
+
+export const STAR_TIP = "Star: good to send";
 
 /**
  * Which client's report to open. From 1280 px it is a list beside the report (the whole list, the page scrolls); below that a
  * client picker above it, so a long list never pushes the report off the screen.
  */
-export function ClientList({ rows, value, onPick, label }: { rows: readonly ClientRow[]; value: string | null; onPick: (id: string) => void; label: string }) {
+export function ClientList({ rows, value, onPick, label, stars }: { rows: readonly ClientRow[]; value: string | null; onPick: (id: string) => void; label: string; stars?: ClientStars }) {
   // A search over the client names (40+ clients): the open client stays in the phone picker even when the search leaves it out.
   const [q, setQ] = React.useState("");
   const needle = q.trim().toLowerCase();
-  const shown = needle ? rows.filter((r) => r.name.toLowerCase().includes(needle) || r.id === value) : rows;
-  const listed = needle ? shown.filter((r) => r.name.toLowerCase().includes(needle)) : rows;
+  const onlyStarred = !!stars?.only;
+  const keep = (r: ClientRow) => listedRow(r, { needle, onlyStarred });
+  const shown = needle || onlyStarred ? rows.filter((r) => keep(r) || r.id === value) : rows;
+  const listed = needle || onlyStarred ? rows.filter(keep) : rows;
+  const openRow = rows.find((r) => r.id === value);
+  const starButton = (r: ClientRow, className?: string) => (
+    <button
+      type="button"
+      title={STAR_TIP}
+      aria-label={`${STAR_TIP}: ${r.name}`}
+      aria-pressed={r.starred === true}
+      onClick={(e) => {
+        e.stopPropagation();
+        stars?.onToggle(r.id);
+      }}
+      className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", r.starred && "text-yellow-500 hover:text-yellow-600", className)}
+    >
+      <Star className={cn("h-4 w-4", r.starred && "fill-yellow-400")} aria-hidden />
+    </button>
+  );
   return (
     <>
-      {rows.length > 6 && <SearchInput value={q} onChange={setQ} placeholder="Find a client…" label="Find a client" className="mb-2 sm:max-w-none" />}
-      <div className="xl:hidden">
-        <Field label="Client">
+      {(rows.length > 6 || stars) && (
+        <div className="mb-2 flex items-center gap-2">
+          {rows.length > 6 ? <SearchInput value={q} onChange={setQ} placeholder="Find a client…" label="Find a client" className="sm:max-w-none" /> : <span className="flex-1" />}
+          {stars && (
+            <button
+              type="button"
+              aria-pressed={onlyStarred}
+              title="Show only the starred reports"
+              onClick={() => stars.onOnly(!onlyStarred)}
+              className={cn("inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-input bg-card px-2.5 text-sm shadow-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", onlyStarred && "border-yellow-400 bg-yellow-50 text-foreground")}
+            >
+              <Star className={cn("h-4 w-4", onlyStarred ? "fill-yellow-400 text-yellow-500" : "text-muted-foreground")} aria-hidden />
+              Starred
+            </button>
+          )}
+        </div>
+      )}
+      <div className="flex items-end gap-2 xl:hidden">
+        <Field label="Client" className="min-w-0 flex-1">
           <Select className="w-full" value={value ?? ""} onChange={(e) => e.target.value && onPick(e.target.value)}>
             {value == null && <option value="">Pick a client…</option>}
             {shown.map((r) => (
               <option key={r.id} value={r.id}>
+                {stars && r.starred ? "★ " : ""}
                 {r.name} · {r.status.text}
               </option>
             ))}
           </Select>
         </Field>
+        {stars && openRow && starButton(openRow, "mb-0.5 border border-input")}
       </div>
-      {needle && listed.length === 0 && <div className="space-y-1 px-1 py-2"><p className="text-sm text-muted-foreground" role="status">No client matches “{q.trim()}”.</p><Button variant="ghost" size="sm" onClick={() => setQ("")}>Clear search</Button></div>}
+      {onlyStarred && !needle && listed.length === 0 && <div className="space-y-1 px-1 py-2"><p className="text-sm text-muted-foreground" role="status">No starred reports this month.</p><Button variant="ghost" size="sm" onClick={() => stars?.onOnly(false)}>Show all clients</Button></div>}
+      {needle && listed.length === 0 && <div className="space-y-1 px-1 py-2"><p className="text-sm text-muted-foreground" role="status">No {onlyStarred ? "starred " : ""}client matches “{q.trim()}”.</p><Button variant="ghost" size="sm" onClick={() => setQ("")}>Clear search</Button></div>}
       <ul className={cn("hidden max-h-[min(65vh,40rem)] divide-y overflow-y-auto rounded-xl border bg-card shadow-soft scrollbar-thin xl:block", listed.length === 0 && "xl:hidden")} aria-label={label}>
         {listed.map((r) => (
           <li key={r.id}>
-            <button
-              type="button"
-              onClick={() => onPick(r.id)}
-              aria-current={value === r.id ? "true" : undefined}
-              className={cn("flex min-h-11 w-full items-center justify-between gap-2 border-l-2 border-transparent px-3 py-2 text-left text-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", value === r.id && "border-primary bg-primary/5 font-medium")}
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block truncate" title={r.name}>
-                  {r.name}
+            {stars ? (
+              // The star is its own button beside the row, so a click on it never also opens the row (and no button sits inside a button).
+              <div
+                onClick={() => onPick(r.id)}
+                className={cn("flex min-h-11 w-full cursor-pointer items-center gap-2 border-l-2 border-transparent px-3 py-2 text-left text-sm transition-colors hover:bg-muted", value === r.id && "border-primary bg-primary/5 font-medium")}
+              >
+                <button
+                  type="button"
+                  aria-current={value === r.id ? "true" : undefined}
+                  className="min-w-0 flex-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span className="block truncate" title={r.name}>
+                    {r.name}
+                  </span>
+                  {r.sub && <span className="block truncate text-[11px] font-normal text-muted-foreground">{r.sub}</span>}
+                </button>
+                {starButton(r)}
+                <Chip variant={r.status.variant}>{r.status.text}</Chip>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onPick(r.id)}
+                aria-current={value === r.id ? "true" : undefined}
+                className={cn("flex min-h-11 w-full items-center justify-between gap-2 border-l-2 border-transparent px-3 py-2 text-left text-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", value === r.id && "border-primary bg-primary/5 font-medium")}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate" title={r.name}>
+                    {r.name}
+                  </span>
+                  {r.sub && <span className="block truncate text-[11px] font-normal text-muted-foreground">{r.sub}</span>}
                 </span>
-                {r.sub && <span className="block truncate text-[11px] font-normal text-muted-foreground">{r.sub}</span>}
-              </span>
-              <Chip variant={r.status.variant}>{r.status.text}</Chip>
-            </button>
+                <Chip variant={r.status.variant}>{r.status.text}</Chip>
+              </button>
+            )}
           </li>
         ))}
       </ul>
