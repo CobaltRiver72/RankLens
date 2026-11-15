@@ -23,7 +23,7 @@ import { effectiveDue } from "../src/lib/work/board.ts";
 import { inScopeRow, leftOutLine, reportableRow, statusOfRow } from "./clientStatus.mjs";
 import { createJobs } from "./jobs.mjs";
 import { registerPdfJob } from "./jobKinds.mjs";
-import { builtText, whenPt } from "./slackTrace.mjs";
+import { builtShort, builtText, whenPt } from "./slackTrace.mjs";
 
 /** The tools that DO something. Each returns a `proof` ({ action, happened, ... }) and an exactReply: the bot may claim an action only from these. */
 export const ACTION_TOOLS = new Set(["refresh_report", "report_pdf", "log_request", "close_work", "client_document", "request_info"]);
@@ -216,6 +216,143 @@ export const BOT_TOOLS = [
     parameters: { type: "object", properties: {}, additionalProperties: false },
     pick: [],
   },
+  // ---- Bot v2 (2026-11-15): more READS for the team's day-to-day questions. Every one is a stored, free MCP read (no confirm, dryRun or price in it). ----
+  {
+    name: "rank_history",
+    mcp: "rank_history",
+    fixed: { summary: true },
+    description: "How one keyword's Google position moved over time (Search Console and stored checks), by week or month, with the ranking page and the client's map position. Give start and end for a range; day by day only when summary is false.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP, keyword: { type: "string" }, start: { type: "string", description: "yyyy-mm-dd" }, end: { type: "string", description: "yyyy-mm-dd" }, device: { type: "string", enum: ["desktop", "mobile"] }, summary: { type: "boolean", description: "Default true: one row per week or month." } }, required: ["project", "keyword"], additionalProperties: false },
+    pick: ["project", "keyword", "start", "end", "device", "summary"],
+  },
+  {
+    name: "serp_changes",
+    mcp: "serp_changes",
+    description: "The dated changes in the stored Google results: who entered or left the top 10 and the map pack, big moves, the client's own moves, features appearing, a Google update day. Newest first.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP, from: { type: "string", description: "yyyy-mm-dd" }, to: { type: "string", description: "yyyy-mm-dd" }, keyword: { type: "string" }, onlyImportant: { type: "boolean" } }, required: ["project"], additionalProperties: false },
+    pick: ["project", "from", "to", "keyword", "onlyImportant"],
+  },
+  {
+    name: "competitor_positions",
+    mcp: "competitor_positions",
+    description: "For one keyword: the client's position and each chosen competitor's in every stored check over the last days, and who holds the top 4 in the latest check.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP, keyword: { type: "string" }, days: { type: "integer", description: "Default 90." } }, required: ["project", "keyword"], additionalProperties: false },
+    pick: ["project", "keyword", "days"],
+  },
+  {
+    name: "map_grid_competitors",
+    mcp: "grid_competitors",
+    description: "For a keyword's newest map grid scan: each competitor's average rank, share of top 3 and found-at, how many grid points they beat the client on and in which direction. Who owns the map.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP, keyword: { type: "string" }, limit: { type: "integer" } }, required: ["project", "keyword"], additionalProperties: false },
+    pick: ["project", "keyword", "limit"],
+  },
+  {
+    name: "gbp_reviews",
+    mcp: "gbp_reviews",
+    description: "The client's stored Google reviews, newest first, with rating, text and the owner's reply; reviews in the last 30 and 90 days, reply rate, median time to reply, how many are unanswered. unansweredOnly lists the ones to reply to.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP, unansweredOnly: { type: "boolean" }, limit: { type: "integer" } }, required: ["project"], additionalProperties: false },
+    pick: ["project", "unansweredOnly", "limit"],
+  },
+  {
+    name: "gbp_posts_photos",
+    mcp: "gbp_posts_photos",
+    description: "Google posts a month and photos added: the client against the 3 businesses at the top of its Maps results, with plain headlines (\"Rival posted 12 times in October, you 0\").",
+    parameters: { type: "object", properties: { project: PROJECT_PROP }, required: ["project"], additionalProperties: false },
+    pick: ["project"],
+  },
+  {
+    name: "gbp_profile_checklist",
+    mcp: "gbp_profile_checklist",
+    description: "What the top Maps rivals have on their Google Business Profile that the client's lacks (categories, services, attributes, photos, hours, description), as a checklist with the owner's ticks. openOnly lists only what is still open.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP, openOnly: { type: "boolean" } }, required: ["project"], additionalProperties: false },
+    pick: ["project", "openOnly"],
+  },
+  {
+    name: "gbp_changes",
+    mcp: "gbp_changes",
+    description: "Dated changes found in the client's and its competitors' Google profiles: a category, name or hours changed, a photo jump, a rating drop, a burst of reviews, a new post.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP, from: { type: "string", description: "yyyy-mm-dd" }, to: { type: "string", description: "yyyy-mm-dd" } }, required: ["project"], additionalProperties: false },
+    pick: ["project", "from", "to"],
+  },
+  {
+    name: "ai_visibility",
+    mcp: "ai_visibility",
+    description: "AI visibility, newest round: per platform (ChatGPT, Gemini, AI Overview, AI Mode ...) in how many answers the client was named, the share against competitors, the trend, what was lost or gained. Empty until AI tracking is on.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP }, required: ["project"], additionalProperties: false },
+    pick: ["project"],
+  },
+  {
+    name: "ai_competitors",
+    mcp: "ai_competitors",
+    description: "AI visibility, newest round: each competitor's share of the AI answers per platform, the prompts where a competitor is named and the client is not, and other businesses the AIs named.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP }, required: ["project"], additionalProperties: false },
+    pick: ["project"],
+  },
+  {
+    name: "search_console_status",
+    mcp: "gsc_status",
+    description: "Is Search Console connected and syncing for a client (or every client): last sync, how far the stored data goes, days missing, last error. Use it before trusting a Search Console figure.",
+    parameters: { type: "object", properties: { project: { ...PROJECT_PROP, description: "One client. Leave out for every client." } }, additionalProperties: false },
+    pick: ["project"],
+  },
+  {
+    name: "search_opportunities",
+    mcp: "opportunities",
+    fixed: { limit: 15 },
+    description: "Search Console keyword or page opportunities for one client: clicks, impressions, CTR and position, the extra clicks a month from reaching the target (quick wins, low CTR, decaying ...). level keywords or pages.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP, level: { type: "string", enum: ["keywords", "pages"] }, preset: { type: "string", enum: ["quickwins", "lowctr", "zeroclick", "branded", "nearme", "decaying", "all"] }, sort: { type: "string", enum: ["score", "ctrgap", "clicks", "impressions", "decline"] }, start: { type: "string", description: "yyyy-mm-dd" }, end: { type: "string", description: "yyyy-mm-dd" }, limit: { type: "integer" } }, required: ["project"], additionalProperties: false },
+    pick: ["project", "level", "preset", "sort", "start", "end", "limit"],
+  },
+  {
+    name: "monthly_summaries",
+    mcp: "client_monthly_summaries",
+    description: "The month-by-month numbers RankLens froze for each completed month since the client's start (Search Console, keyword and map positions, AI visibility, reviews, links, work). Use it for how a client did in a past month, or for a trend.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP, month: MONTH_PROP }, required: ["project"], additionalProperties: false },
+    pick: ["project", "month"],
+  },
+  {
+    name: "alerts",
+    mcp: "alerts",
+    description: "What needs attention, across every client or one: clicks or impressions down, top-10 keywords that slipped, pages that lost clicks, wins worth telling the client, failing Search Console syncs, links that went missing.",
+    parameters: { type: "object", properties: { project: { ...PROJECT_PROP, description: "One client. Leave out for every client." } }, additionalProperties: false },
+    pick: ["project"],
+  },
+  {
+    name: "link_plan",
+    mcp: "link_plan",
+    description: "A client's planned and bought links for a month (or every month): what each points to, price, status, the month's budget, what is committed and what is left.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP, month: MONTH_PROP }, required: ["project"], additionalProperties: false },
+    pick: ["project", "month"],
+  },
+  {
+    name: "link_results",
+    mcp: "placement_report",
+    description: "What a client's links and press releases cost and did, for a month or a range: spend against budget, links verified live, cost per verified link, and the target pages' clicks and position before and after each link went live.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP, month: MONTH_PROP, from: { type: "string", description: "yyyy-mm" }, to: { type: "string", description: "yyyy-mm" } }, required: ["project"], additionalProperties: false },
+    pick: ["project", "month", "from", "to"],
+  },
+  {
+    name: "issue_summary",
+    mcp: "issue_summary",
+    description: "Open issues by severity, category and status for one client, or for every client (worst first).",
+    parameters: { type: "object", properties: { project: { ...PROJECT_PROP, description: "One client. Leave out for every client." } }, additionalProperties: false },
+    pick: ["project"],
+  },
+  {
+    name: "ga4_summary",
+    mcp: "ga4_summary",
+    description: "Website visits, share that stayed, and leads (the client's lead events) for a period against the period before. channel google = from Google search, profile = from the Business Profile. A client with no Analytics says so.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP, start: { type: "string", description: "yyyy-mm-dd" }, end: { type: "string", description: "yyyy-mm-dd" }, channel: { type: "string", enum: ["google", "profile", "otherSearch", "ai", "paid", "social", "email", "referral", "direct", "other", "all"] } }, required: ["project"], additionalProperties: false },
+    pick: ["project", "start", "end", "channel"],
+  },
+  {
+    name: "change_log",
+    mcp: "change_log",
+    fixed: { limit: 25 },
+    description: "Everything done and seen on one client, newest first: profile and site changes, links, rankings and checks, map scans, settings, work and notes, with who did it and what changed (before → after). Use it for \"what did we do for X lately\".",
+    parameters: { type: "object", properties: { project: PROJECT_PROP, since: { type: "string", description: "yyyy-mm-dd" }, until: { type: "string", description: "yyyy-mm-dd" }, kind: { type: "string", enum: ["gbp", "site", "links", "checks", "imports", "settings", "spend", "notes"] }, limit: { type: "integer" } }, required: ["project"], additionalProperties: false },
+    pick: ["project", "since", "until", "kind", "limit"],
+  },
   {
     name: "work_items",
     mcp: null,
@@ -290,7 +427,7 @@ function picked(def, args) {
 export async function captureMcpReads() {
   const handlers = new Map();
   const fake = {
-    registerTool: (name, _config, handler) => void handlers.set(name, handler),
+    registerTool: (name, config, handler) => (handlers.set(name, handler), configs.set(name, config)),
     tool: (name, ...rest) => void handlers.set(name, rest[rest.length - 1]),
   };
   const mods = [
@@ -303,11 +440,31 @@ export async function captureMcpReads() {
     ["site.mjs", "registerSiteTools"],
     ["trackingHealthCheck.mjs", "registerTrackingHealthCheckTools"],
     ["work.mjs", "registerWorkTools"],
+    ["serpChanges.mjs", "registerSerpChangeTools"],
+    ["competitors.mjs", "registerCompetitorTools"],
+    ["gbp.mjs", "registerGbpTools"],
+    ["gbpExtras.mjs", "registerGbpExtrasTools"],
+    ["ai.mjs", "registerAiTools"],
+    ["reportAdmin.mjs", "registerReportAdminTools"],
+    ["gscControl.mjs", "registerGscControlTools"],
+    ["reportSnapshots.mjs", "registerReportSnapshotTools"],
+    ["marketplace.mjs", "registerMarketplaceTools"],
+    ["placementReport.mjs", "registerPlacementReportTools"],
+    ["issues.mjs", "registerIssueTools"],
+    ["ga4.mjs", "registerGa4Tools"],
+    ["changeLog.mjs", "registerChangeLogTool"],
   ];
   for (const [file, fn] of mods) (await import(`../mcp/tools/${file}`))[fn](fake);
-  // Keep only what the bot may reach: the write tools registered beside them are dropped here, not just left unlisted.
-  return new Map([...handlers].filter(([name]) => ALLOWED_MCP_READS.has(name)));
+  // Keep only what the bot may reach: the write tools registered beside them are dropped here, not just left unlisted. A tool whose inputs include
+  // a switch for doing or paying for something (dryRun, confirm, confirmToken, force) is never kept, even if its name was allowed by mistake.
+  return new Map([...handlers].filter(([name]) => ALLOWED_MCP_READS.has(name) && !writeInputsOf(name)));
 }
+/** Inputs that mark a tool as one that writes, spends or runs something. The captured config of each allowed read is held against this. */
+export const WRITE_INPUTS = ["dryRun", "confirm", "confirmToken", "force", "jobId", "outDir", "includeHtml"];
+const configs = new Map();
+const writeInputsOf = (name) => Object.keys(configs.get(name)?.inputSchema ?? {}).filter((k) => WRITE_INPUTS.includes(k)).length > 0;
+/** The inputs each captured read declares (for the test that holds every allowed read to "no write switch"). */
+export const capturedInputs = () => new Map([...configs].map(([n, c]) => [n, Object.keys(c?.inputSchema ?? {})]));
 
 /** A tool handler's { content: [{ text }] } as one string. */
 function textOf(res) {
@@ -512,11 +669,12 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
    * The reply says what was done then and what is stored now; it is never the same words again.
    */
   async function recheckLast(ctx) {
-    const rows = store.traces?.({ channel: ctx?.channel, threadTs: ctx?.threadTs, limit: 25 })?.traces ?? [];
+    // Only the answer just before this question counts ("are you sure?" is about what I just said): an older action in the thread is not dragged in.
+    const prev = (store.traces?.({ channel: ctx?.channel, threadTs: ctx?.threadTs, limit: 25 })?.traces ?? []).find((t) => t.messageTs !== ctx?.messageTs);
     let last = null;
-    outer: for (const t of rows) for (const c of [...t.tools].reverse()) if (c.proof?.action && ACTION_TOOLS.has(c.proof.action)) { last = c; break outer; }
+    for (const c of [...(prev?.tools ?? [])].reverse()) if (c.proof?.action && ACTION_TOOLS.has(c.proof.action)) { last = c; break; }
     const done = (o) => ({ text: JSON.stringify(o), isError: false, wrote: false, ...(o.exactReply ? { exactReply: o.exactReply } : {}) });
-    if (!last) return done({ noAction: true, instruction: "No refresh, PDF, request or task change is logged in this thread, so there is nothing of mine to re-check: say that plainly. If they are asking about figures you gave, call the read tools again now and answer from what they return." });
+    if (!last) return done({ noAction: true, instruction: "My last answer in this thread did not run a refresh, PDF, request or task change, so there is no action of mine to re-check: say that plainly. If they are asking about figures you gave, call the read tools again now and answer from what they return." });
     const p = last.proof;
     const then = `At ${whenPt(last.at)} I ran ${last.name}`;
     if (p.action === "log_request" && p.requestId) {
@@ -829,7 +987,7 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         const approvedNow = row.status === "approved";
         const filename = `${approvedNow ? "" : "DRAFT-"}${reportFileName({ kind: "monthly", client: row.report?.client?.name || c.name, month })}.pdf`;
         // Never "same as above": a queued PDF is a fact about a job (its id and state), said every time with the stored report it is made from.
-        const text = `${queued.line} (job ${queued.job.id.slice(0, 8)}${approvedNow ? "" : ", DRAFT"}; the stored report is ${row.status}, ${builtText(row)}).`;
+        const text = `${queued.line} (job ${queued.job.id.slice(0, 8)}${approvedNow ? "" : ", DRAFT"}; ${approvedNow ? "approved report" : "stored draft"} ${builtShort(row)}).`;
         return exactResult(text, { queued: true, jobId: queued.job.id, ahead: queued.ahead, status: approvedNow ? "approved" : "draft", approvedVersions: row.approvedVersions ?? [], filename, proof: pf(true, null, { state: queued.joined ? "joined" : "queued", jobId: queued.job.id, jobState: queued.job.state, ahead: queued.ahead, status: approvedNow ? "approved" : "draft", builtAt: row.builtAt ?? null, builds: row.builds ?? null, filename }) });
       }
       if (name === "reports_status") {

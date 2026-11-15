@@ -133,7 +133,7 @@ const flow = () => slackCalls.map((c) => c.method).filter((m) => m.startsWith("f
   assert.equal(done.params.initial_comment, "SoFlo Suds, October 2026 report (approved).");
   assert.ok(!/DRAFT/.test(JSON.stringify(slackCalls.filter((c) => c.method.startsWith("files.")))), "an approved report is not marked draft");
   assert.equal(allPosts().length, 1);
-  assert.match(allPosts()[0], /^📄 Pulling the report… SoFlo Suds, October 2026\. \(job [0-9a-f]{8}; the stored report is approved, built .* PT/, "the reply is at once: the hold line, what is being made (nobody ahead), its job and the stored report it is made from");
+  assert.match(allPosts()[0], /^📄 Pulling the report… SoFlo Suds, October 2026\. \(job [0-9a-f]{8}; approved report built .* PT/, "the reply is at once: the hold line, what is being made (nobody ahead), its job and the stored report it is made from");
   assert.equal(bot.status().lastError, null);
   ok("approved: an at-once hold line, then the PDF is rendered by the job and uploaded in three steps to the same thread as SoFlo-Suds-October-2026-SEO-Report.pdf, with the approved comment");
 }

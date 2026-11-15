@@ -23,6 +23,9 @@ export const timesWord = (n) => (Number.isFinite(Number(n)) && n != null ? (Numb
 /** "built Sun 15 Nov 5:11 AM PT (built 61 times)" from a stored report row's { builtAt, builds }. */
 export const builtText = (st) => (st ? `${st.builtAt ? `built ${whenPt(st.builtAt)}` : "build time not on record"}${timesWord(st.builds) ? ` (${timesWord(st.builds)})` : ""}` : "no report stored yet");
 
+/** The short form inside a sentence that already has brackets: "built Sun 15 Nov 5:11 AM PT, build 61". */
+export const builtShort = (st) => (st ? `${st.builtAt ? `built ${whenPt(st.builtAt)}` : "build time not on record"}${Number.isFinite(Number(st.builds)) && st.builds != null ? `, build ${st.builds}` : ""}` : "no report stored yet");
+
 // ---- the claim guard --------------------------------------------------------------------------------------------------------------
 /**
  * What the AI may not say it did unless a tool result of this turn shows it. `actions` are the tools whose proof (happened: true) backs the claim.
