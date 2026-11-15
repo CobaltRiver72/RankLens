@@ -23,6 +23,10 @@ import { effectiveDue } from "../src/lib/work/board.ts";
 import { inScopeRow, leftOutLine, reportableRow, statusOfRow } from "./clientStatus.mjs";
 import { createJobs } from "./jobs.mjs";
 import { registerPdfJob } from "./jobKinds.mjs";
+import { builtText, whenPt } from "./slackTrace.mjs";
+
+/** The tools that DO something. Each returns a `proof` ({ action, happened, ... }) and an exactReply: the bot may claim an action only from these. */
+export const ACTION_TOOLS = new Set(["refresh_report", "report_pdf", "log_request", "close_work", "client_document", "request_info"]);
 
 /** The "working on it" line for a report ask. The bot's own hold line (slackBot.mjs holdLine) is this too, so the two never drift apart. */
 export const REPORT_HOLD = "📄 Pulling the report…";
@@ -98,6 +102,7 @@ export const BOT_TOOLS = [
   {name: "waiting_for_me", mcp: null, description: "My own open requests and tasks: use for what is waiting for me.", parameters: {type:"object",properties:{},additionalProperties:false},pick:[]},
   {name: "client_document", mcp: null, description: "Make and attach a document from stored client data. Types: client snapshot, audit summary, action plan, web task sheet, content brief, client update, free-form. Dates and facts come only from stored data. PDF by default; md when asked.", parameters:{type:"object",properties:{project:PROJECT_PROP,type:{type:"string"},topic:{type:"string"},format:{type:"string",enum:["pdf","md"]}},required:["project"],additionalProperties:false},pick:["project","type","topic","format"]},
   {name: "refresh_report", mcp: null, description: "Refresh a monthly DRAFT from stored data using the free app build; attach its DRAFT PDF. Never touches approved reports.", parameters:{type:"object",properties:{project:PROJECT_PROP,month:MONTH_PROP},required:["project"],additionalProperties:false},pick:["project","month"]},
+  {name: "recheck_last_action", mcp: null, description: "Read-only. Use it FIRST when someone asks \"are you sure?\", \"did you really do that?\", \"double check\" or \"can you confirm\": it re-reads the STORED state of the last thing I did in this thread (a report rebuild: its build time and build count; the PDF job's state; a request's status) and returns exactReply to post. Never answer \"are you sure\" from memory.", parameters: { type: "object", properties: {}, additionalProperties: false }, pick: [] },
   { name: "list_clients", mcp: null, description: "Every client RankLens tracks: name, domain, id and status (Active SEO, Website only, Off-boarded, Paused, Sample). Start here when someone names a client loosely.", parameters: { type: "object", properties: {}, additionalProperties: false }, pick: [] },
   {
     name: "all_clients_snapshot",
@@ -316,6 +321,7 @@ const exactResult = (exactReply, extra = {}) => ({
   isError: false,
   wrote: !!extra.requestId,
   exactReply,
+  ...(extra.proof ? { proof: extra.proof } : {}),
   ...(extra.requestId ? { requestId: extra.requestId } : {}),
 });
 /** The most reports one "any N reports" ask sends: each is a PDF made one at a time. */
@@ -501,6 +507,46 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
     return again ? next : text;
   }
 
+  /**
+   * "Are you sure?": the last action of this thread from the trace, and the state stored RIGHT NOW (the report row, the PDF job, the request).
+   * The reply says what was done then and what is stored now; it is never the same words again.
+   */
+  async function recheckLast(ctx) {
+    const rows = store.traces?.({ channel: ctx?.channel, threadTs: ctx?.threadTs, limit: 25 })?.traces ?? [];
+    let last = null;
+    outer: for (const t of rows) for (const c of [...t.tools].reverse()) if (c.proof?.action && ACTION_TOOLS.has(c.proof.action)) { last = c; break outer; }
+    const done = (o) => ({ text: JSON.stringify(o), isError: false, wrote: false, ...(o.exactReply ? { exactReply: o.exactReply } : {}) });
+    if (!last) return done({ noAction: true, instruction: "No refresh, PDF, request or task change is logged in this thread, so there is nothing of mine to re-check: say that plainly. If they are asking about figures you gave, call the read tools again now and answer from what they return." });
+    const p = last.proof;
+    const then = `At ${whenPt(last.at)} I ran ${last.name}`;
+    if (p.action === "log_request" && p.requestId) {
+      const r = store.getRequest(p.requestId);
+      return done({ exactReply: r ? `Checking: request #${r.id} is stored, status ${r.status} (for ${r.for}). ${then}: ${p.created === false ? "it was already logged" : "I logged it"}. Nothing has been done on it by me.` : `Checking: I can't find request #${p.requestId} now.`, stored: { requestId: p.requestId, status: r?.status ?? null } });
+    }
+    if (p.action === "close_work") {
+      return done({ instruction: `${then}: ${p.happened ? `I marked "${p.title}" done` : `it did not close anything (${p.reason})`}. To re-check, call work_items for that client (show: done) and quote the task's status and done date.` });
+    }
+    if (p.action === "client_document") {
+      return done({ exactReply: `${then}: ${p.happened ? `I attached ${p.filename ?? "the draft"} to the thread` : `it did not attach anything (${p.reason})`}. Slack's own thread shows whether the file is there.`, stored: { filename: p.filename ?? null } });
+    }
+    if (p.action === "request_info") return done({ exactReply: `${then}: ${p.happened ? `I saved the detail on #${p.requestId}` : `it saved nothing (${p.reason})`}.` });
+    // A report: the stored row and the PDF job, as they are now.
+    const label = `${p.clientName ?? p.client} ${monthName(p.month)}`;
+    const row = p.client && p.month ? await readReport(p.client, p.month) : null;
+    const job = p.client && p.month ? jobsOf()?.latestFor("pdf", p.client, p.month) ?? null : null;
+    const stored = { status: row?.status ?? null, builtAt: row?.builtAt ?? null, builds: row?.builds ?? null };
+    const lines = [`Checking the stored report now: ${label} is ${row ? `${row.status}, ${builtText(row)}` : "not built yet"}.`];
+    if (p.action === "refresh_report") {
+      const afterAt = p.after?.builtAt ?? null;
+      const moved = afterAt && row?.builtAt && row.builtAt !== afterAt;
+      lines.push(p.happened
+        ? `${then}: it rebuilt the draft and ${p.changed === false ? `nothing in its data had changed, so the draft was the same (${builtText(p.after)})` : p.changed === true ? `its data changed (it was ${builtText(p.before)}, then ${builtText(p.after)})` : "I could not tell whether anything changed"}.${moved ? " It has been rebuilt again since then." : ""}`
+        : `${then}: it did NOT rebuild (${p.reason}${p.error ? `: ${p.error}` : ""}).`);
+    } else lines.push(`${then}: ${p.happened ? `it queued the PDF${p.jobId ? ` (job ${String(p.jobId).slice(0, 8)})` : ""}` : `it sent no PDF (${p.reason})`}.`);
+    if (job) lines.push(`The PDF job (${job.id.slice(0, 8)}) is ${job.state === "done" ? "done" : job.state}${job.state === "failed" || job.state === "timed_out" ? `: ${job.error?.plain ?? "it did not finish"}` : ""}.`);
+    return done({ exactReply: lines.join("\n"), stored, ...(job ? { job: { id: job.id, state: job.state } } : {}) });
+  }
+
   /** Adds a Request for the owner (the one write there is). Returns the tool result; `client` is a client row or null. */
   function addRequestFor(ctx, { summary, client, clientName = null, forName = null }) {
     const { request, created } = store.addRequest({
@@ -536,7 +582,7 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         ? `${REPORT_HOLD} ${label} is already on its way to this thread.`
         : `${REPORT_HOLD} ${label} is already being made for someone else; it will come to this thread too.`
       : `${REPORT_HOLD} ${label}.${r.ahead ? ` ${r.ahead} ahead of it.` : ""}`;
-    return { ok: true, job: r.job, ahead: r.ahead, line };
+    return { ok: true, job: r.job, ahead: r.ahead, line, joined: !!r.joined, alreadyAsked: !!r.alreadyAsked };
   }
 
   /**
@@ -576,7 +622,8 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
    */
   async function reportBatch(args, ctx, month, owner, asOwner) {
     const asked = Math.round(Number(args.count));
-    const say = (text, again, extra = {}) => exactResult(noRepeat(ctx, text, again), extra);
+    // Said once per thread only when nothing was queued: a "same as above, already on its way" line about jobs would be a claim about state, not a fact.
+    const say = (text, again, extra = {}) => exactResult(extra.sentCount > 0 ? text : noRepeat(ctx, text, again), { ...extra, proof: { action: "report_pdf", happened: !!extra.sent, sentCount: extra.sentCount ?? 0, ...(extra.jobIds?.length ? { jobIds: extra.jobIds } : {}), ...(extra.sent ? {} : { reason: "nothing-queued" }) } });
     if (!Number.isFinite(asked) || asked < 1) return say('Which client? Name one, or ask for "any 5 reports" and I\'ll pick active clients.', "Still need a client name, or a number: \"any 5 reports\".");
     const n = Math.min(asked, MAX_BATCH);
     const all = await clients();
@@ -603,9 +650,11 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
     const sentDrafts = [];
     let problem = null;
     let ahead = 0;
+    const jobIds = [];
     for (const x of picks) {
       const r = queuePdf(x.c, month, ctx, asOwner);
       if (!r.ok) { problem = r.line; break; }
+      jobIds.push(r.job.id);
       ahead = Math.max(ahead, r.ahead);
       (x.kind === "approved" ? sentApproved : sentDrafts).push(x.c.name);
     }
@@ -625,7 +674,7 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
     if (asked > MAX_BATCH) parts.push(`I send at most ${MAX_BATCH} at a time; ask again for more.`);
     if (leftOut) parts.push(`${leftOut} client${leftOut === 1 ? " was" : "s were"} left out (off-boarded, website only, paused or a sample).`);
     const text = parts.join(" ");
-    return say(text, `Same ask as above, so same result: ${sent ? `those ${sent} are already on their way to this thread` : "nothing new is ready"}. ${sent < n ? `What's missing: ${asOwner ? "approve the drafts in RankLens → Reports" : `${owner} has to approve the drafts`}, then ask again.` : "Ask for a different number, or name a client."}`, { sent: sent > 0, sentCount: sent });
+    return say(text, `Same ask as above, so same result: ${sent ? `those ${sent} are already on their way to this thread` : "nothing new is ready"}. ${sent < n ? `What's missing: ${asOwner ? "approve the drafts in RankLens → Reports" : `${owner} has to approve the drafts`}, then ask again.` : "Ask for a different number, or name a client."}`, { sent: sent > 0, sentCount: sent, jobIds });
   }
 
   /**
@@ -635,10 +684,25 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
    *           noteError?: (message: string) => void }} ctx the Slack message being answered (uploadFile and noteError are the bot's)
    */
   async function run(name, rawArgs, ctx) {
+    const out = await runInner(name, rawArgs, ctx);
+    if (ACTION_TOOLS.has(name) && out) {
+      // An action tool without a proof did nothing the bot may claim: the default proof says so.
+      out.proof ??= { action: name, happened: false, reason: out.isError ? "error" : "no-action" };
+      try {
+        const o = JSON.parse(out.text);
+        if (o && typeof o === "object" && !Array.isArray(o) && !o.proof) out.text = JSON.stringify({ ...o, proof: out.proof });
+      } catch {
+        /* the text is not JSON: the proof travels beside it */
+      }
+    }
+    return out;
+  }
+  async function runInner(name, rawArgs, ctx) {
     const def = BOT_TOOLS.find((t) => t.name === name);
     if (!def) return { text: JSON.stringify({ error: `There is no tool called ${clip(name, 60)}. I can only read data and log requests.` }), isError: true, wrote: false };
     const args = picked(def, rawArgs && typeof rawArgs === "object" ? rawArgs : {});
     try {
+      if (name === "recheck_last_action") return await recheckLast(ctx);
       // A client named loosely ("407", "nvs") is looked up here, so the tool gets its exact id and the person is not asked to confirm it.
       if (def.parameters.properties.project && args.project && !(def.name === "tracking_health" && args.project.trim().toLowerCase() === "all")) {
         const r = await oneClient(args.project);
@@ -659,7 +723,11 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
       if (workflow && ["request_info", "log_request", "waiting_for_me", "client_document", "refresh_report"].includes(name)) {
         const result = await workflow.run(name,args,ctx);
         if (!result?.reportReady) return result;
-        return await run("report_pdf",{project:result.client,month:result.month},ctx);
+        // The rebuild and its proof first (what changed, before → after), then the PDF job's own line. Both are facts read back, never assumed.
+        const pdf = await run("report_pdf",{project:result.client,month:result.month},ctx);
+        const exactReply = [result.proofText, pdf?.exactReply ?? (pdf?.isError ? "I couldn't queue the PDF just now." : "")].filter(Boolean).join("\n");
+        const proof = { ...result.proof, pdf: pdf?.proof ?? null };
+        return { text: JSON.stringify({ exactReply, proof, instruction: "Post exactReply as your answer." }), exactReply, proof, isError: false, wrote: true, ...(pdf?.requestId ? { requestId: pdf.requestId } : {}) };
       }
       if (def.mcp) {
         if (!ALLOWED_MCP_READS.has(def.mcp)) throw new Error("not a read tool");
@@ -726,7 +794,8 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         const c = (await clients()).find((x) => x.id === args.project);
         const label = `${c.name}, ${monthName(month)}`;
         // Said once per thread: a repeat gets `again` (what is different or what to do next).
-        const reply = (exactReply, extra = {}, again = null) => exactResult(noRepeat(ctx, exactReply, again ?? `Same answer as above, nothing has changed. If it keeps happening, tag ${owner}.`), extra);
+        const pf = (happened, reason, more = {}) => ({ action: "report_pdf", client: c.id, clientName: c.name, month, happened, ...(reason ? { reason } : {}), ...more });
+        const reply = (exactReply, extra = {}, again = null) => exactResult(noRepeat(ctx, exactReply, again ?? `Same answer as above (I checked again just now). If it keeps happening, tag ${owner}.`), extra);
         // The same ask (approve / build this client's month) is logged once: a second ask points at the open request instead of adding #7, #8…
         const logIt = (summary) => {
           const open = store.listRequests({ status: ["new", "accepted"], limit: 500 }).requests.find((r) => r.summary === summary && (r.client?.id ?? null) === c.id);
@@ -734,9 +803,9 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         };
         const noReport = () => {
           const what = `There is no ${monthName(month)} report for ${c.name} yet, so there is no PDF to send.`;
-          if (asOwner || ctx?.quiet) return reply(`${what}${asOwner ? " Build it in RankLens → Reports." : ""}`, {}, `Still no ${monthName(month)} report for ${c.name}: ${asOwner ? "build it in RankLens → Reports, then ask me again." : `${owner}'s request is open.`}`);
+          if (asOwner || ctx?.quiet) return reply(`${what}${asOwner ? " Build it in RankLens → Reports." : ""}`, { proof: pf(false, "no-report") }, `Still no ${monthName(month)} report for ${c.name} (I just looked): ${asOwner ? "build it in RankLens → Reports, then ask me again." : `${owner}'s request is open.`}`);
           const id = logIt(`Build the ${monthName(month)} report for ${c.name}: the team asked for its PDF and none is built yet.`);
-          return reply(`${what} I've logged a request for ${owner} to build it (#${id}).`, { requestId: id }, `Still no ${monthName(month)} report for ${c.name}. ${owner}'s request is open (#${id}); ask me again once it's built.`);
+          return reply(`${what} I've logged a request for ${owner} to build it (#${id}).`, { requestId: id, proof: pf(false, "no-report", { requestId: id }) }, `Still no ${monthName(month)} report for ${c.name} (I just looked). ${owner}'s request is open (#${id}); ask me again once it's built.`);
         };
         // A draft is held back from the team in ONE short line (2026-11-13: the whole readiness list was pasted into Slack), with one request, never a
         // duplicate. The owner gets the DRAFT PDF itself (below), and no request.
@@ -744,9 +813,9 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
           const readiness = row?.report?.readiness ?? row?.readiness;
           // The same count the Reports screen shows ("3 things to review"): one wording for the screen and the bot.
           const n = readinessCount(readiness);
-          if (ctx?.quiet) return reply(`The ${monthName(month)} report for ${c.name} isn't approved yet, so I can't send it.`, { status: "draft" });
+          if (ctx?.quiet) return reply(`The ${monthName(month)} report for ${c.name} isn't approved yet, so I can't send it.`, { status: "draft", proof: pf(false, "draft-held", { status: "draft", builtAt: row?.builtAt ?? null, builds: row?.builds ?? null }) });
           const id = logIt(`Approve the ${monthName(month)} report for ${c.name}: the team asked for its PDF but it is still a draft.`);
-          return reply(`The ${monthName(month)} report for ${c.name} isn't approved yet${n ? ` (${n}, for ${owner})` : ""}, so I can't send it. I've asked ${owner} to approve it (#${id}).`, { requestId: id, status: "draft", approvedVersions: row?.approvedVersions ?? [] }, `Still a draft: nothing has changed since I last checked. ${owner} has the request open (#${id}); once it's approved, ask me again and I'll send the PDF.`);
+          return reply(`The ${monthName(month)} report for ${c.name} isn't approved yet${n ? ` (${n}, for ${owner})` : ""}, so I can't send it. I've asked ${owner} to approve it (#${id}).`, { requestId: id, status: "draft", approvedVersions: row?.approvedVersions ?? [], proof: pf(false, "draft-held", { status: "draft", requestId: id, builtAt: row?.builtAt ?? null, builds: row?.builds ?? null }) }, `Still a draft (I just looked: ${builtText(row)}). ${owner} has the request open (#${id}); once it's approved, ask me again and I'll send the PDF.`);
         };
         // Cheap look first: no report, or a draft held back from the team, needs no PDF at all.
         const row = await readReport(c.id, month);
@@ -756,10 +825,12 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         // Everything a person is told is checked now; the PDF itself is a job (jobs.mjs): the reply is at once, the file follows in this thread.
         // An owner's ask for a draft is the DRAFT PDF; a draft held back from the team never becomes a job.
         const queued = queuePdf(c, month, ctx, asOwner);
-        if (!queued.ok) return reply(queued.line, {}, queued.again ?? `Still the same: ${queued.line}`);
+        if (!queued.ok) return reply(queued.line, { proof: pf(false, "previous-still-stopping") }, queued.again ?? `Still the same: ${queued.line}`);
         const approvedNow = row.status === "approved";
         const filename = `${approvedNow ? "" : "DRAFT-"}${reportFileName({ kind: "monthly", client: row.report?.client?.name || c.name, month })}.pdf`;
-        return reply(queued.line, { queued: true, jobId: queued.job.id, ahead: queued.ahead, status: approvedNow ? "approved" : "draft", approvedVersions: row.approvedVersions ?? [], filename }, `Same ask as above: ${label} is already on its way to this thread.`);
+        // Never "same as above": a queued PDF is a fact about a job (its id and state), said every time with the stored report it is made from.
+        const text = `${queued.line} (job ${queued.job.id.slice(0, 8)}${approvedNow ? "" : ", DRAFT"}; the stored report is ${row.status}, ${builtText(row)}).`;
+        return exactResult(text, { queued: true, jobId: queued.job.id, ahead: queued.ahead, status: approvedNow ? "approved" : "draft", approvedVersions: row.approvedVersions ?? [], filename, proof: pf(true, null, { state: queued.joined ? "joined" : "queued", jobId: queued.job.id, jobState: queued.job.state, ahead: queued.ahead, status: approvedNow ? "approved" : "draft", builtAt: row.builtAt ?? null, builds: row.builds ?? null, filename }) });
       }
       if (name === "reports_status") {
         if (!listReports) return { text: JSON.stringify({ error: "Reports are starting up. Try again in a minute." }), isError: true, wrote: false };
@@ -828,11 +899,15 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         const owner = store.ownerName();
         const named = args.for_person ? store.team().find((m) => m.name.toLowerCase() === args.for_person.trim().toLowerCase()) : null;
         const { request, created } = addRequestFor(ctx, { summary, client, clientName: args.client ? clip(args.client, 120) : null, forName: named?.name ?? owner });
+        const proof = { action: "log_request", happened: true, created, requestId: request.id, for: request.for, status: request.status, client: client?.id ?? null };
+        const exactReply = `${created ? "Logged" : "Already logged"} for ${request.for} (#${request.id})${created ? "" : ": I did not add a second one"}. Nothing has been done yet: it waits for ${request.for}.`;
         return {
-          text: JSON.stringify({ ok: true, requestId: request.id, alreadyLogged: !created, reply: `Logged for ${request.for} (#${request.id})`, note: "Nothing has been done. Tell the person it is logged; do not say it is done." }),
+          text: JSON.stringify({ ok: true, requestId: request.id, alreadyLogged: !created, reply: `Logged for ${request.for} (#${request.id})`, note: "Nothing has been done. Tell the person it is logged; do not say it is done.", exactReply, proof }),
           isError: false,
           wrote: true,
           requestId: request.id,
+          exactReply,
+          proof,
         };
       }
       return { text: JSON.stringify({ error: "not available" }), isError: true, wrote: false };

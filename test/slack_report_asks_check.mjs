@@ -343,15 +343,17 @@ const reset = () => ((uploads = []), (pdfCalls.length = 0));
   const d1 = parse(await tools.run("report_pdf", { project: "delta" }, ctxFor({ owner: false, thread })));
   const d2 = parse(await tools.run("report_pdf", { project: "delta" }, ctxFor({ owner: false, thread })));
   assert.notEqual(d1.exactReply, d2.exactReply);
-  assert.match(d2.exactReply, /Still a draft: nothing has changed/);
+  assert.match(d2.exactReply, /Still a draft \(I just looked: built /);
   assert.equal(requests() > 0, true);
   const other = parse(await tools.run("report_pdf", { project: "407 sunset" }, ctxFor({ owner: false })));
   assert.equal(other.exactReply, a.exactReply, "another thread gets the plain line again");
   const b1 = parse(await tools.run("report_pdf", { count: 5 }, ctxFor({ owner: false, thread: "1788888888.000100" })));
   const b2 = parse(await tools.run("report_pdf", { count: 5 }, ctxFor({ owner: false, thread: "1788888888.000100" })));
-  assert.notEqual(b1.exactReply, b2.exactReply, "the same 'any 5' summary is not sent twice either");
-  assert.match(b2.exactReply, /same ask as above/i);
-  ok("E: the same reply is never sent twice in one thread: the second says what is different or what to do next");
+  // Queued jobs are a fact (their ids are in the proof), not "same as above": the second ask says what is queued NOW. A nothing-queued reply is still not repeated.
+  assert.equal(b1.proof.happened, true);
+  assert.equal(b2.proof.happened, true);
+  assert.equal(b2.proof.jobIds.length, b2.proof.sentCount, "every queued report has its job id in the proof");
+  ok("E: a refusal is never sent twice in one thread (the second says what to do next); a queued batch is stated from its jobs, never as 'same as above'");
 }
 
 console.log("slack_report_asks_check: all passed (owner drafts anywhere, client status, status obeyed, any N reports, no repeats)");

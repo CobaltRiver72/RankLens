@@ -105,10 +105,11 @@ const ask = async (w, text, { user = "UCARLOS01", channel = "C1", thread, dm = f
   held = new Set(["p-suds", "p-deco"]);
   openaiScript = [callTool("report_pdf", { project: "soflo" }), say("x"), callTool("report_pdf", { project: "deco" }), say("x")];
   const t1 = await ask(w, "pull the SoFlo Suds report PDF");
-  assert.deepEqual(posts().map((p) => p.text), ["📄 Pulling the report… SoFlo Suds, October 2026."], "the reply came at once, with nothing ahead");
+  assert.equal(posts().length, 1);
+  assert.match(posts()[0].text, /^📄 Pulling the report… SoFlo Suds, October 2026\. \(job [0-9a-f]{8}; the stored report is approved, built .* PT/, "the reply came at once, with nothing ahead, and says which job and which stored report");
   assert.equal(files().length, 0, "the file is not here yet: the maker is still working");
   const t2 = await ask(w, "and the Deco Tinting report pdf", { user: "UALI00001" });
-  assert.equal(posts().at(-1).text, "📄 Pulling the report… Deco Tinting, October 2026. 1 ahead of it.", "the second report waits for the first: the queue position is said");
+  assert.match(posts().at(-1).text, /^📄 Pulling the report… Deco Tinting, October 2026\. 1 ahead of it\. \(job [0-9a-f]{8}/, "the second report waits for the first: the queue position is said");
   assert.deepEqual(pdfCalls, ["p-suds"], "one PDF at a time: Deco is not started");
   await release("p-suds");
   await release("p-deco");
