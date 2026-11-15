@@ -424,7 +424,8 @@ export function dropDeadReferences(html:string,shown:ReadonlySet<string>):string
   return html.replace(/<p(\b[^>]*)>([^<]*)<\/p>/g,(m:string,attrs:string,text:string,at:number)=>{
     if(/OWNERHEADLINE\d+TOKEN/.test(text))return m;
     if(!/\bbaseline near the top\b|\b(?:map|press|AI|listing) section (?:below|above)\b/i.test(text))return m;
-    const above=/\bbaseline near the top\b/i.test(text)?html.slice(0,at).replace(/<[^>]+>/g," "):"";
+    // Only a baseline SECTION HEADING above counts ("Your October baseline…" as an <h2>); the words alone elsewhere above (a contents list, a data label) do not.
+    const above=/\bbaseline near the top\b/i.test(text)?(html.slice(0,at).match(/<h2\b[^>]*>\s*Your \w+ baseline\b[^<]*<\/h2>/gi)??[]).join(" "):"";
     const parts=text.split(/(?<=[.!?])\s+/);
     const keep=parts.filter(x=>!GONE.some(([re,id])=>re.test(x)&&!shown.has(id))&&!(/\bbaseline near the top\b/i.test(x)&&!/\bYour \w+ baseline\b/.test(above)));
     if(keep.length===parts.length)return m;
@@ -583,7 +584,9 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   const finished=internalCatalog ? part2Toc(catalogHtml).replace("<!--report:glossary-->",glossary) : clientPresentationHtml(workMonthHtml(dedupeWorkList(clientWorkVolumeHtml(result))),r.startedOn,r.month,gone.includes('search')?undefined:r.search?.period,leadDropAction(gone.includes('analytics')?null:r.analytics)?.whatWeDo,!gone.includes('marketShare')&&!!r.marketShare&&!r.marketShare.scorePending,!gone.includes('ai')&&!!r.ai,!gone.includes('analytics')&&r.analytics&&((r.analytics.leadEvents?.length??0)>0||r.analytics.leads!=null)?leadRateWords(r.analytics).detail:undefined,page1Words(r.rankings?.summary),r.publicationCampaigns?.some(c=>c.campaignMonth===r.month&&c.placements.length>0),!!r.aiOff);
   const aiClean=r.aiOff&&!internalCatalog?stripAiHtml(finished,t=>hasAiTrace(r.client?.name?t.split(r.client.name).join(' '):t)):finished;
   // The last pass: inside one card or section a sentence that repeats an earlier one exactly is left out (never reworded; the owner headline is still a token here).
-  const clientPage=internalCatalog?aiClean:dropRepeatedSentences(aiClean);
+  // Pointers to parts of the page are checked again here: the AI guard above can remove a part (an AI-off client's "Your October baseline in AI answers") that a
+  // pointer sentence relied on (Eclipse Auto Pros, 2026-11-13). The owner headline is still a token, so it is never touched.
+  const clientPage=internalCatalog?aiClean:dropRepeatedSentences(dropDeadReferences(aiClean,new Set(laid.filter(numbered).map(s=>s.id))));
   // Fix 15: the guards above blank some cells on purpose (work volumes); a column that ends up empty in every row is not printed.
   return putBack(internalCatalog?clientPage:dropEmptyColumns(clientPage));
 }

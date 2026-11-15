@@ -13,7 +13,7 @@ import { Readable } from "node:stream";
 process.env.MAX_OPENAI_USD_PER_DAY = "0.1"; // read when the guard is created
 const { createSpendGuard } = await import("../server/companionMount.mjs");
 const { openSlackStore } = await import("../server/slackStore.mjs");
-const { createSlackBot, verifySlackSignature, costOf, MODEL_PRICES, extractReaction, holdLine, REACTION_ALLOW } = await import("../server/slackBot.mjs");
+const { createSlackBot, verifySlackSignature, costOf, MODEL_PRICES, extractReaction, holdLine, REACTION_ALLOW, wantsReportPdf } = await import("../server/slackBot.mjs");
 const { createSlackTools, BOT_TOOLS, ALLOWED_MCP_READS, captureMcpReads } = await import("../server/slackTools.mjs");
 const { SWEET_EMOJI } = await import("../server/slackLove.mjs");
 const { createSlackApi } = await import("../server/slackApi.mjs");
@@ -463,6 +463,15 @@ async function apiCall(method, pathname, body) {
   assert.equal(posts().length, 0, "nothing posted for a self-logged request");
   assert.equal(store.pendingNotices().filter((r) => r.id === id3).length, 0, "and nothing left to retry");
   ok("self-logged request: closed quietly, no Slack ping, nothing pending");
+}
+
+{
+  // "give me a link to the reports" is not a PDF ask: the owner gets the approved report's private link from monthly_report.
+  assert.equal(wantsReportPdf("can you give me a link to the reports you gave me earlier?"), false);
+  assert.equal(wantsReportPdf("good but I want Link"), false);
+  assert.equal(wantsReportPdf("send me the SoFlo report pdf link"), true, "a PDF named outright is still the file");
+  assert.equal(wantsReportPdf("pull the SoFlo report"), true);
+  ok("a link ask goes to monthly_report's private link, not the PDF again");
 }
 
 // ---- Team ---------------------------------------------------------------------------------------------------------------------------
