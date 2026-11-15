@@ -634,6 +634,7 @@ function honestPart({ L, head, r }: Ctx): ConsistencyFinding[] {
     // "What we do" is a promise of work, whoever wrote it (a hand-written drop card too): each sentence of work must be named in Next priorities. The owner's words are not rewritten here:
     // the finding names the line and the two ways to fix it.
     const sentences = doing.split(/(?<=[.!?])\s+/).filter(Boolean);
+    for (const x of [...why.split(/(?<=[.!?])\s+/), ...sentences]) if (/^[a-z]/.test(x) && x.split(/\s+/).length >= 3) out.push({ where: SEC.honest, what: `"${clip(x)}" starts with a lowercase letter. Capitalise the sentence.` });
     sentences.forEach((x, k) => {
       if (!PROMISE.test(x) || /^This is in Next priorities:/.test(x) || x.trim() === "We will check the next results.") return;
       if (!promiseNamed(x, next, [...sentences.filter((_, j) => j !== k), ...(why ? [why] : [])])) {
@@ -684,9 +685,18 @@ function priorityCopy({ L, r }: Ctx): ConsistencyFinding[] {
   const skip = (l: string) => /^\d+$/.test(l) || /^(?:In [A-Z][a-z]+ \d{4}|Our next (?:\d+ )?priorities|Saved work plan\.|No new work is planned)/.test(l);
   const name = r?.client?.name;
   const seen = new Set<string>();
+  // the same step in two cards (batch 9): each sentence of a card is compared with the sentences of the cards before it
+  const earlier: { s: string; card: number }[] = [];
+  let card = 0;
   for (const line of next) {
+    if (/^\d+$/.test(line)) card = Number(line);
     if (skip(line)) continue;
     for (const s of line.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean)) {
+      const flat = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, "");
+      const dup = earlier.find((e) => e.card !== card && (flat(e.s) === flat(s) || (Math.min(flat(e.s).length, flat(s).length) >= 30 && (flat(e.s).includes(flat(s)) || flat(s).includes(flat(e.s))))));
+      if (dup && !seen.has(`twice|${s}`)) { seen.add(`twice|${s}`); out.push({ where: `Next priorities`, what: `"${clip(s)}" is the same step as "${clip(dup.s)}" in priority ${dup.card}. Say each step once.` }); }
+      earlier.push({ s, card });
+      if (/^[a-z]/.test(s) && !/^(?:iPhone|iOS|eBay|e\.g\.)\b/.test(s)) { const k = `lower|${s}`; if (!seen.has(k)) { seen.add(k); out.push({ where: `Next priorities`, what: `"${clip(s)}" starts with a lowercase letter. Capitalise the sentence.` }); } }
       const say = (what: string) => { const k = `${what}|${s}`; if (!seen.has(k)) { seen.add(k); out.push({ where: `Next priorities`, what: `"${clip(s)}" ${what}` }); } };
       const internal = internalWording(s);
       if (internal) say(`has ${internal}, which never reaches a client.`);
@@ -696,6 +706,7 @@ function priorityCopy({ L, r }: Ctx): ConsistencyFinding[] {
       else { const d = workLines.find((w) => sameTask(s, w)); if (d) { const k = `dup|${s}`; if (!seen.has(k)) { seen.add(k); out.push({ where: `Next priorities`, note: true, what: `"${clip(s)}" repeats what this month's work list already says ("${clip(d, 70)}"). A priority says what is new; the line is the owner's, so it is kept as written.` }); } } }
     }
   }
+  for (const w of workLines) if (/^[a-z]/.test(w) && w.split(/\s+/).length >= 4) out.push({ where: "Progress We Made For You", what: `"${clip(w)}" starts with a lowercase letter. Capitalise the sentence.` });
   for (const w of workLines) { const internal = internalWording(w); if (internal) out.push({ where: "Progress We Made For You", what: `"${clip(w)}" has ${internal}, which never reaches a client.` }); }
   return out;
 }
@@ -919,6 +930,7 @@ function smallThings({ L }: Ctx): ConsistencyFinding[] {
     const win = /^(\d[\d,]*) of (\d[\d,]*) .*? answers name your shop .*? named your shop in (\d[\d,]*) of (\d[\d,]*) answers\.?$/.exec(l);
     if (win && (win[1] !== win[3] || win[2] !== win[4])) out.push({ where: w, what: `The AI win says ${win[1]} of ${win[2]} in its title and ${win[3]} of ${win[4]} in its sentence.` });
     if (/(?:^|\s)\d[\d,]* of \d[\d,]* AI tools mention your shop\b/.test(l)) out.push({ where: w, what: `"${clip(l, 90)}" counts answers of one AI tool as "AI tools". Say which tool and that they are answers.` });
+    if (/(?:^|[\s.])[A-Z][A-Za-z]+: \d+ (?:[a-z]+ )?per (?:month|week|year)\b|\b(?:Foundation|Clarity|Growth)\s+(?:package|plan|tier)\b/.test(l)) out.push({ where: w, what: `"${clip(l, 120)}" shows the agency's package name or its allowance to the client. Take it out.` });
     if (/^Form sent$/.test(l)) out.push({ where: w, what: `"Form sent" is listed as if it were a page. Say that no page was recorded.` });
   });
   return out;

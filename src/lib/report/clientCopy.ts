@@ -27,6 +27,8 @@ const INTERNAL: [RegExp, string][] = [
   [/\bPerson schema\b|\bsameAs\b|\bJSON-?LD\b|\bnoindex\b|\bhreflang\b|\brobots\.txt\b|\bwp-admin\b/i, "technical jargon"],
   [/\bdead (?:blog )?URLs?\b/i, "internal wording"],
   [/\bUnassigned\b|\bTODO\b|\bTBD\b/, "an internal marker"],
+  // a package name or its allowance is the agency's own terms ("Foundation: 1 per month"), never client copy (FIX 18 batch 9)
+  [/(?:^|[\s.])[A-Z][A-Za-z]+: \d+ (?:[a-z]+ )?per (?:month|week|year)\b|\b\d+ per (?:month|week|year)\b|\b(?:Foundation|Clarity|Growth)\s+(?:package|plan|tier)\b|\b(?:Foundation|Clarity|Growth):/, "package terms (a package name or its allowance)"],
 ];
 /** Why a line must not reach a client, or null. */
 export function internalWording(text: string): string | null {
@@ -96,6 +98,7 @@ export function plainStep(sentence: string): string {
   let t = sentence.trim();
   for (const [re, say] of PLAIN_STEPS) { const m = re.exec(t); if (m) return say(m); }
   for (const [re, to] of PLAIN_WORDS) t = t.replace(re, to);
+  t = t.replace(/^[a-z]/, (c) => c.toUpperCase());
   return /[.!?]$/.test(t) ? t : `${t}.`;
 }
 /** A priority card's text with run-on sentences split where a new step begins ("…before making fixes Prepare…"). */
@@ -152,6 +155,7 @@ export function cleanPriorities<T extends PriorityCardLike>(cards: readonly T[],
   if (o.owner) return { cards: [...cards], removed: [] };
   const removed: { text: string; why: string }[] = [];
   const out: T[] = [];
+  const said = new Set<string>();
   for (const c of cards) {
     const keep: string[] = [];
     for (const s0 of sentences(splitRunOns(c.text))) {
@@ -165,7 +169,9 @@ export function cleanPriorities<T extends PriorityCardLike>(cards: readonly T[],
       if (bad) removed.push({ text: s, why: bad });
       else keep.push(s);
     }
-    if (keep.length) out.push({ ...c, text: keep.join(" ") });
+    // the same step in two cards is said once (the first card keeps it); a card with nothing left is dropped
+    const fresh = keep.filter((x) => { const k = x.toLowerCase().replace(/[^a-z0-9]+/g, ""); if (said.has(k)) { removed.push({ text: x, why: "an earlier priority already says it" }); return false; } said.add(k); return true; });
+    if (fresh.length) out.push({ ...c, text: fresh.join(" ") });
   }
   return { cards: out, removed };
 }

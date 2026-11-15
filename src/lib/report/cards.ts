@@ -1,3 +1,4 @@
+import {internalWording} from './clientCopy.ts';
 import { packagePlan, packageAllowsWebsite } from '../packages/model.ts';
 import { mapsOnlyNextText } from '../packages/report.ts';
 import { priorityGroupCards } from './priorityGroups.ts';
@@ -59,11 +60,32 @@ export function autoCards(r: ClientReport): Required<ReportCards> {
   if (r.ai) for (const p of r.ai.platforms.filter(p=>p.named.of>=10 && (p.namedBefore?.of??0)>=10 && p.changePoints!=null)) compare("ai",`${p.label} answers naming you`,p.named.hits,p.namedBefore?.hits);
   if (!gone.has("ai")) for (const question of r.ai?.lost ?? []) drops.push({title:`No longer named: ${question.prompt}`,why:"AI answers can change between checks. The cause is not recorded.",whatWeDo:"We will check this question again and review the related page."});
   const items = r.next.items.slice(0,3);
-  const priorities = (r.next.groups?.length===3 ? priorityGroupCards(r.next.groups,r.next.month) : undefined) ?? items.map(p=>{
-    const why=p.why?.startsWith('Carried from the saved report priority')?'':p.why?.startsWith('Keep the listing accurate for')?'Keep the listing accurate for your confirmed services. Existing categories stay unchanged until you decide.':p.why??'';
-    return {text:`${p.title}${why?` ${why}`:""}`,date:`In ${r.next.monthLabel}`};
-  });
+  const priorities = (r.next.groups?.length===3 ? priorityGroupCards(r.next.groups,r.next.month) : undefined) ?? flatPriorities(items,r.next.monthLabel);
   return {wins:wins.slice(0,3),drops,priorities};
+}
+/**
+ * A plan with no groups (a package plan only) as cards in the usual plain "area. step." style: the steps of one area are ONE card, the same step is said once, and the agency's own
+ * terms ("Foundation: 1 per month") never reach the card (FIX 18 batch 9).
+ */
+const AREA:[RegExp,string][]=[
+ [/^(?:blog|location-page|content|page)\b/,'New website content'],
+ [/^gmb\b|^listing\b|^google-profile\b/,'Google listing and posts'],
+ [/^(?:schema|technical|canonical|indexing|sitemap|speed|redirect)/,'Website technical work'],
+ [/^(?:citation|cloud-links|links?)\b/,'Stronger trust signals for your shop'],
+];
+export function flatPriorities(items:readonly {title:string;why?:string;kind?:string}[],monthLabel:string):{text:string;date:string}[]{
+ const cards:{area:string|null;lines:string[]}[]=[];
+ const seen=new Set<string>();
+ for(const p of items){
+  const why=p.why?.startsWith('Carried from the saved report priority')||(p.why&&internalWording(p.why))?'':p.why?.startsWith('Keep the listing accurate for')?'Keep the listing accurate for your confirmed services. Existing categories stay unchanged until you decide.':p.why??'';
+  const line=`${p.title}${why?` ${why}`:""}`.trim(),key=line.toLowerCase().replace(/[^a-z0-9]+/g,'');
+  if(!key||seen.has(key))continue;
+  seen.add(key);
+  const area=AREA.find(([re])=>re.test(p.kind??''))?.[1]??null;
+  const card=area?cards.find(c=>c.area===area):undefined;
+  if(card)card.lines.push(line);else cards.push({area,lines:[line]});
+ }
+ return cards.slice(0,3).map(c=>({text:`${c.area?`${c.area}. `:''}${c.lines.join(' ')}`,date:`In ${monthLabel}`}));
 }
 export function resolvedCards(r: ClientReport): Required<ReportCards> {
   const auto = autoCards(r);
@@ -82,8 +104,11 @@ export function resolvedCards(r: ClientReport): Required<ReportCards> {
   if(pkg?.state==='set' && pkg.effective) {
     const drafts=packagePlan(pkg,r.next.month).drafts;
     const content=drafts.filter(d=>d.key==='blogs'||d.key==='locationPages');
-    if(content.length){
-      const names=content.map(d=>d.key==='blogs'?(d.quantity===1?'a new blog post':'new blog posts'):(d.quantity===1?'a page for a nearby area you serve':'pages for nearby areas you serve'));
+    // the package's content work is added only where the priorities do not already say it (a plan whose items are the package's own blog and page says it already)
+    const says=(key:string)=>priorities.some(p=>p.text.split(/(?<=[.!?])\s+/).some(x=>key==='blogs'?/\b(?:write|prepare|publish)\b[^.]*\bblog/i.test(x):/\b(?:add|write|prepare)\b[^.]*(?:location pages?|\bpages? for a nearby area)/i.test(x)));
+    const missing=content.filter(d=>!says(d.key));
+    if(missing.length){
+      const names=missing.map(d=>d.key==='blogs'?(d.quantity===1?'a new blog post':'new blog posts'):(d.quantity===1?'a page for a nearby area you serve':'pages for nearby areas you serve'));
       const text=`Write ${names.join(' and ')} for your website.`;
       if(!priorities.some(p=>p.text.includes(text))){
         const site=priorities.findIndex(p=>/\b(?:website|web pages?|blogs?|schema|technical|location pages?)\b/i.test(p.text));

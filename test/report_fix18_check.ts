@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { buildReport, renderReportHtml } from "../src/lib/report/monthly.ts";
 import { monthlyInput } from "./lib/brandFixture.ts";
 import { consistencyFindings, printedLines, storyFindings } from "../src/lib/report/consistency.ts";
-import { cleanPriorities, plainStep, taskOf, stageOf, repeatsFinishedWork } from "../src/lib/report/clientCopy.ts";
+import { cleanPriorities, internalWording, plainStep, taskOf, stageOf, repeatsFinishedWork } from "../src/lib/report/clientCopy.ts";
 import { visitsUp, searchDecline, groupedHonest, unknownCause } from "../src/lib/report/numericResults.ts";
-import { autoCards } from "../src/lib/report/cards.ts";
+import { autoCards, flatPriorities } from "../src/lib/report/cards.ts";
 import { mergeRivals, sameShop, notACompetitor, brandWords } from "../src/lib/report/rivalNames.ts";
 import { isOwnServiceIdea, isOffTradeCategory, isAttributeIdea } from "../src/lib/report/gbpPart.ts";
 import { isSystemPage, pageLabels } from "../src/lib/report/pageUrl.ts";
@@ -337,6 +337,35 @@ const has = (fs: { where: string; what: string }[], re: RegExp) => fs.some((f) =
   const lines = printedLines(renderReportHtml(withAi));
   if (lines.some((l) => /AI tools mention your shop/.test(l))) assert.ok(consistencyFindings(withAi, renderReportHtml(withAi)).some((x) => /counts answers of one AI tool as "AI tools"/.test(x.what)));
   ok("batch 8: a hand-written rank win is read against the Google results table; a hand-written AI win with the wrong wording is flagged");
+}
+
+// --- batch 9: no package terms in client copy, one step once, every sentence capitalised ---
+{
+  // a package-only plan: "Prepare 1 SEO blog." / "Prepare 1 location page." with the allowance as the why
+  const items = [{ title: "Prepare 1 SEO blog.", why: "Foundation: 1 per month", kind: "blog" }, { title: "Prepare 1 location page.", why: "Foundation: 1 per month", kind: "location-page" }];
+  const cards = flatPriorities(items, "November 2026");
+  assert.equal(cards.length, 1, "the steps of one area are one card");
+  const clean = cleanPriorities(cards, { done: [], clientName: "Eclipse Auto Spas" }).cards;
+  assert.equal(clean[0].text, "New website content. Write a new blog post for your website. Add a page for a nearby area you serve.");
+  assert.doesNotMatch(clean[0].text, /Foundation|per month/);
+  assert.ok(internalWording("Write a new blog post for your website. Foundation: 1 per month."), "package terms are internal wording");
+  assert.ok(internalWording("Clarity: 4 posts per week"), "any package name with an allowance");
+  assert.equal(internalWording("Publish a new post on your Google listing every week."), null);
+  // the same step in two cards is said once
+  const twice = cleanPriorities([{ text: "Website technical work. Write a new blog post for your website." }, { text: "More content. Write a new blog post for your website. Add a page for a nearby area you serve." }], { done: [] }).cards;
+  assert.deepEqual(twice.map((c) => c.text), ["Website technical work. Write a new blog post for your website.", "More content. Add a page for a nearby area you serve."]);
+  // a sentence the engine joins starts with a capital
+  assert.match(plainStep("Add suitable hidden website information and fix technical issues for your services and point your old blog addresses to the new ones."), /^[A-Z]/);
+  assert.equal(plainStep("point your old blog addresses to the new ones"), "Make sure links to your old blog posts reach the right pages.");
+  // the gate
+  const base = buildReport(monthlyInput());
+  const owner = (text: string) => ({ ...base, custom: { ...(base.custom ?? { order: [], notes: {}, charts: { donut: true, bars: true } }), priorities: [{ text, date: "November" }] } }) as never;
+  const f = (text: string) => { const r = owner(text); return consistencyFindings(r, renderReportHtml(r)).map((x) => x.what); };
+  assert.ok(f("Website content. Write a new blog post for your website. Foundation: 1 per month.").some((w) => /package terms|package name or its allowance/.test(w)), JSON.stringify(f("Website content. Write a new blog post for your website. Foundation: 1 per month.")));
+  assert.ok(f("Fix the technical problems we found. make sure links to your old blog posts reach the right pages.").some((w) => /starts with a lowercase letter/.test(w)));
+  const two = { ...base, custom: { ...(base.custom ?? { order: [], notes: {}, charts: { donut: true, bars: true } }), priorities: [{ text: "Website content. Write a new blog post for your website.", date: "November" }, { text: "Google listing. Write a new blog post for your website.", date: "November" }] } } as never;
+  assert.ok(consistencyFindings(two, renderReportHtml(two)).some((x) => /is the same step as/.test(x.what) && /Say each step once/.test(x.what)));
+  ok("batch 9: package name and allowance never in client copy; the same step is said once; every sentence the engine joins is capitalised; the gate checks all three");
 }
 
 // --- batch 8: a same-name or different-trade business is not a competitor row ---
