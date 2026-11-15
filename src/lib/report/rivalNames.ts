@@ -24,3 +24,25 @@ export function mergeRivals<T extends { name: string; named: { hits: number; of:
   }
   return out;
 }
+
+// FIX 18 E11 (batch 8): a Google listing that is not a competitor of this shop is left out of the competitor rows: a business that carries the shop's own name ("Fick's Autobody & Collision
+// Center LLC" beside "Fick's Detailing"), and a business of a different trade (a body shop, a towing company, a tire shop, a dealership). Pure.
+const TRADE_OR_GENERIC = new Set(["auto", "automotive", "car", "cars", "detail", "detailing", "detailer", "detailers", "tint", "tinting", "window", "windows", "wrap", "wraps", "ppf", "ceramic", "coating", "coatings", "paint", "protection", "film", "care", "shop", "studio", "studios", "spa", "pros", "pro", "mobile", "customs", "custom", "llc", "inc", "co", "the", "and", "of", "wash", "services", "service", "group", "center", "centre"]);
+const OFF_TRADE_NAME = /\b(?:auto ?body|body (?:shop|works)|collision|towing|tow service|tires?|tyres?|mechanic|transmission|dealership|auto repair|oil change|smog)\b/i;
+
+/** The words of a shop's name that tell it apart from other shops (lowercase, no punctuation, no trade words): "Fick's Detailing" is "ficks". */
+export const brandWords = (name: string): string[] =>
+  (name.toLowerCase().replace(/'s\b/g, "s").replace(/&/g, " and ").match(/[a-z0-9]+/g) ?? []).filter((w) => w.length >= 4 && !TRADE_OR_GENERIC.has(w));
+
+/**
+ * True when a listing named `name` is NOT a competitor of the shop `client` (whose services are `services`): it shares every distinguishing word of the shop's own name (at least one
+ * word of 4 or more letters), or its name says a different trade than the shop's own name and services do.
+ */
+export function notACompetitor(name: string, client: string, services: readonly string[] = []): boolean {
+  const brand = brandWords(client);
+  if (brand.length && brand.every((w) => brandWords(name).includes(w))) return true;
+  const trade = OFF_TRADE_NAME.exec(name);
+  if (!trade) return false;
+  const own = `${client} ${services.join(" ")}`.toLowerCase();
+  return !new RegExp(`\\b${trade[0].toLowerCase().replace(/\s+/g, "\\s*")}`, "i").test(own);
+}

@@ -211,6 +211,32 @@ export function promiseCovered(sentence:string,priorities:readonly string[]):boo
  const words=(sentence.toLowerCase().match(/[a-z]{5,}/g)??[]).filter(w=>!STOP.has(w));
  return words.some(w=>priorities.some(p=>p.toLowerCase().includes(w)));
 }
+/**
+ * FIX 18 (batch 8): the promise gate for text the owner wrote ("In November we are improving your wraps and coating pages"). A sentence promises work when it has a verb of work in any
+ * form (improving, strengthening, refreshing, checking, adding, building, linking ...). The owner's words are never rewritten: the gate says which line and what to change.
+ */
+export const PROMISE=/\b(?:improv\w*|strengthen\w*|refresh\w*|updat\w*|rewrit\w*|rebuild\w*|optimi[sz]\w*|expand\w*|fix\w*|add\w*|build\w*|publish\w*|writ\w*|creat\w*|link\w*|compar\w*|prepar\w*|review\w*|check\w*|test\w*|mak(?:e|es|ing)|tun(?:e|ed|ing)|clean\w*)\b/i;
+// kinds of work: making what exists better (a page is improved), adding something new (a post, a link), and only looking (check, review, compare)
+const EXISTING=/\b(?:improv|strengthen|refresh|updat|rewrit|rebuild|optimi[sz]|expand|fix|tun(?:e|ed|ing)|clean|polish)\w*/i;
+const ADDING=/\b(?:add|build|publish|writ|creat|link|list|mak(?:e|es|ing)|post|launch|start|set up)\w*/i;
+const OBJECT_STOP=new Set(['that','those','these','this','them','they','their','your','pages','page','november','also','move','next','month','keep','keeps','easier','read','shop','shops','website','google','better','stronger','service','services','help','helps','more','what','fits','fit','shows','show','found','everything','something','every','anything','still']);
+const stem=(w:string)=>w.replace(/(?:ies|es|s)$/,'').replace(/ing$/,'');
+/**
+ * True when Next priorities name the work a promise makes. Known topics (titles, the map, contact and forms) are read as before. Otherwise a priority SENTENCE must be work of the same kind
+ * (making an existing page better, adding something new, or looking at it) on the same thing: it shares an object word of the promise ("home", "city", "wraps", "coating", "posts") and,
+ * when the promise names no object ("that page"), the objects of the sentences around it. A sentence that only mentions the thing, or does a different kind of work on it (a new post about
+ * ceramic coating is not "improving your coating page"), is not the promise.
+ */
+export function promiseNamed(sentence:string,priorities:readonly string[],around:readonly string[]=[]):boolean {
+ const topics=TOPICS.filter(t=>t.when.test(sentence)||/\bforms\b/i.test(sentence)&&t.covers.test('form'));
+ if(topics.length)return topics.some(t=>priorities.some(p=>t.covers.test(p)));
+ const objects=(text:string)=>[...new Set((text.toLowerCase().replace(/'s\b/g,'s').match(/[a-z]{4,}/g)??[]).filter(w=>!OBJECT_STOP.has(w)&&!PROMISE.test(w)).map(stem))];
+ let obj=objects(sentence);
+ if(!obj.length)obj=around.flatMap(objects);
+ const kind=EXISTING.test(sentence)?EXISTING:ADDING.test(sentence)?ADDING:null;
+ const lines=priorities.flatMap(p=>p.split(/(?<=[.!?])\s+/));
+ return lines.some(x=>{const low=x.toLowerCase();return (!kind||kind.test(x))&&(obj.length?obj.some(o=>o.length>=3&&low.includes(o)):/\bpages?\b|\bposts?\b|\bsite\b/i.test(x));});
+}
 /** Sentences of a promise that are not a promise of work stay; a promise of work stays only when the priorities name it (no priorities passed: unchanged). */
 function keepPromised(text:string|null|undefined,priorities?:readonly {text:string}[]):string {
  if(!text||!priorities)return text??'';

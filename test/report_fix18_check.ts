@@ -6,11 +6,11 @@ import { consistencyFindings, printedLines, storyFindings } from "../src/lib/rep
 import { cleanPriorities, plainStep, taskOf, stageOf, repeatsFinishedWork } from "../src/lib/report/clientCopy.ts";
 import { visitsUp, searchDecline, groupedHonest, unknownCause } from "../src/lib/report/numericResults.ts";
 import { autoCards } from "../src/lib/report/cards.ts";
-import { mergeRivals, sameShop } from "../src/lib/report/rivalNames.ts";
+import { mergeRivals, sameShop, notACompetitor, brandWords } from "../src/lib/report/rivalNames.ts";
 import { isOwnServiceIdea, isOffTradeCategory, isAttributeIdea } from "../src/lib/report/gbpPart.ts";
 import { isSystemPage, pageLabels } from "../src/lib/report/pageUrl.ts";
 import { dropEmptyColumns, unifyCutoffs } from "../src/lib/report/neverEmpty.ts";
-import { winningNow, namedStep } from "../src/lib/report/numericResults.ts";
+import { winningNow, namedStep, promiseNamed } from "../src/lib/report/numericResults.ts";
 import { startLine, clicksVisitsNote } from "../src/lib/report/layoutV2.ts";
 
 const ok = (m: string) => console.log(`  ✓ ${m}`);
@@ -289,6 +289,77 @@ const has = (fs: { where: string; what: string }[], re: RegExp) => fs.some((f) =
   assert.ok(lines.filter((l) => l === "Weakest").length <= 1 && lines.filter((l) => l === "Strongest").length <= 1);
   assert.ok(!lines.some((l) => /^of map spots in the top 3$/.test(l)), "the map grids card says it is an average over the grids");
   ok("R11: labels are one each; the map-spots card is labelled as an average");
+}
+
+// --- batch 8: a hand-written "What we do" promise must be in Next priorities; the owner's words are never rewritten ---
+{
+  const priorities = ["Google listing and posts. Add the services you offer that are still missing from your Google listing. Publish a new post on your Google listing every week about ceramic coating.", "Website technical work. Add behind-the-scenes business details to your pages so Google reads them correctly. Fix the technical problems we found on your website.", "Stronger trust signals for your shop. We are building more cloud links and listing your shop on well-known business directories."];
+  const no = (s: string, around: string[] = []) => assert.equal(promiseNamed(s, priorities, around), false, s);
+  no("In November we are strengthening your home page and city pages.");
+  no("In November we are improving your wraps and coating pages so they move up.");
+  no("In November we are refreshing those posts and linking them to your service pages.", ["Most of the drop was on three blog posts."]);
+  no("In November we are also improving that page.", ["Your press release points to your ceramic coating page."]);
+  no("In November we will check your call buttons and forms.");
+  assert.equal(promiseNamed("In November we keep building links and listings so Google shows you more.", priorities), true, "named by the trust-signals priority");
+  assert.equal(promiseNamed("In November we publish a new post on your Google listing every week.", priorities), true);
+  assert.equal(promiseNamed("In November we are improving your home page.", [...priorities, "Improve your home page: rewrite its title and top section."]), true, "a priority that improves the home page names it");
+  const base = buildReport(monthlyInput());
+  const card = { title: "Fewer people clicked to your site from Google in October.", why: "Most of the drop was on your home page.", whatWeDo: "In November we are strengthening your home page and city pages." };
+  const withCard = { ...base, custom: { ...(base.custom ?? { order: [], notes: {}, charts: { donut: true, bars: true } }), drops: [card] } } as never;
+  const lines = printedLines(renderReportHtml(withCard));
+  assert.ok(lines.some((l) => l.includes(card.whatWeDo)), "the owner's sentence is printed as written");
+  const found = consistencyFindings(withCard, renderReportHtml(withCard)).filter((f) => /What we do promises/.test(f.what));
+  assert.equal(found.length, 1, JSON.stringify(found));
+  assert.match(found[0].what, /"In November we are strengthening your home page and city pages\."/);
+  assert.match(found[0].what, /Add a Next priority for it \(for example "Strengthen your home page and city pages\."\), or take the sentence out/);
+  // a priority that is not in plain words is named, with a plain line to change it to
+  const plain = consistencyFindings({ ...base, custom: { ...(base.custom ?? { order: [], notes: {}, charts: { donut: true, bars: true } }), content: {} } } as never, renderReportHtml(base).replace("Next priorities", "Next priorities")).filter((f) => /plain owner words/.test(f.what));
+  assert.deepEqual(plain, [], "the automatic priorities are plain");
+  const ownerEdit = { ...base, custom: { ...(base.custom ?? { order: [], notes: {}, charts: { donut: true, bars: true } }), priorities: [{ text: "Prepare a blog post and a location page for your website.", date: "November" }] } } as never;
+  assert.ok(consistencyFindings(ownerEdit, renderReportHtml(ownerEdit)).some((f) => /plain owner words/.test(f.what) && /Write a new blog post and a page for a nearby area you serve/.test(f.what)), JSON.stringify(consistencyFindings(ownerEdit, renderReportHtml(ownerEdit)).map((f) => f.what)));
+  ok("batch 8: a hand-written What we do promise not in Next priorities is flagged with the line and the fix, never rewritten; priorities are checked for plain words");
+}
+
+// --- batch 8: hand-written wins are read like the automatic ones ---
+{
+  const base = buildReport(monthlyInput());
+  const row = base.rankings!.keywords.find((k) => k.google.end != null && k.google.end > 1 && k.measurements?.google?.state === "measured") ?? base.rankings!.keywords.find((k) => k.google.end != null && k.google.end > 1);
+  if (row) {
+    const win = { number: "#1", title: "Your shop's name on Google", sentence: `Search ${row.keyword} and your website is #1 on Google.` };
+    const withWin = { ...base, custom: { ...(base.custom ?? { order: [], notes: {}, charts: { donut: true, bars: true } }), wins: [win] } } as never;
+    const html = renderReportHtml(withWin);
+    const f = consistencyFindings(withWin, html).filter((x) => /A win says "#1 on Google"/.test(x.what));
+    if (printedLines(html).some((l) => l.toLowerCase() === row.keyword.toLowerCase())) assert.equal(f.length, 1, JSON.stringify(f));
+  }
+  // an AI win that counts one tool's answers as "AI tools" is flagged whoever wrote it
+  const aiWin = { number: "23", title: "23 of 42 AI tools mention your shop", sentence: "ChatGPT named your shop in 23 of 42 answers." };
+  const withAi = { ...base, custom: { ...(base.custom ?? { order: [], notes: {}, charts: { donut: true, bars: true } }), wins: [aiWin] } } as never;
+  const lines = printedLines(renderReportHtml(withAi));
+  if (lines.some((l) => /AI tools mention your shop/.test(l))) assert.ok(consistencyFindings(withAi, renderReportHtml(withAi)).some((x) => /counts answers of one AI tool as "AI tools"/.test(x.what)));
+  ok("batch 8: a hand-written rank win is read against the Google results table; a hand-written AI win with the wrong wording is flagged");
+}
+
+// --- batch 8: a same-name or different-trade business is not a competitor row ---
+{
+  assert.deepEqual(brandWords("Fick's Detailing"), ["ficks"]);
+  assert.equal(notACompetitor("Fick's Autobody & Collision Center LLC", "Fick's Detailing", ["Ceramic coating", "Paint protection film"]), true, "same name, and a body shop");
+  assert.equal(notACompetitor("Fick's Auto Detailing - Ceramic Coating & Paint Protection Film (PPF) Specialist", "Fick's Detailing"), true, "the shop's own listing under another name");
+  assert.equal(notACompetitor("Bob's Auto Detailing", "Fick's Detailing"), false);
+  assert.equal(notACompetitor("Top Notch Tint", "Fick's Detailing"), false);
+  assert.equal(notACompetitor("Precision Collision Center", "Fick's Detailing"), true, "a different trade");
+  assert.equal(notACompetitor("Precision Collision Center", "Harco Collision & Detailing"), false, "a shop that does collision work itself");
+  const base = buildReport(monthlyInput());
+  const name = base.client.name;
+  const gbp = (base as never as { gbp?: { businesses: { name: string; isYou?: boolean; rating?: number; totalReviews?: number }[] } }).gbp;
+  if (gbp?.businesses) {
+    const bad = `${name.split(" ")[0]} Autobody & Collision Center LLC`;
+    const withBad = { ...base, gbp: { ...gbp, businesses: [...gbp.businesses, { name: bad, rating: 4.9, totalReviews: 81 }] } } as never;
+    assert.ok(!printedLines(renderReportHtml(withBad)).some((l) => l === bad), "left out of the competitor rows");
+  }
+  const page = `<html><head><title>x</title></head><body><section><div class="ey">9 · Google Business Profile</div><table><tr><td>${base.client.name}</td><td>5</td><td>400</td></tr><tr><td>${base.client.name.split(" ")[0]} Autobody &amp; Collision Center LLC</td><td>4.9</td><td>81</td></tr></table></section></body></html>`;
+  const f = consistencyFindings(base as never, page).filter((x) => /shares the shop's own name or is a different trade/.test(x.what));
+  assert.equal(f.length, 1, JSON.stringify(f));
+  ok("batch 8: a listing with the shop's own name, or of a different trade, is not a competitor row");
 }
 
 // --- the dropped empty-column helper stays right ---

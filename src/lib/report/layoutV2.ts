@@ -3,7 +3,7 @@ import {packageReport} from '../packages/report.ts';
 import {packageAllowsWebsite} from '../packages/model.ts';
 import { isHiddenGridNote } from './local.ts';
 import { wentLiveOn } from "../pr/pressLine.ts";
-import { mergeRivals } from './rivalNames.ts';
+import { mergeRivals, notACompetitor } from './rivalNames.ts';
 import { plainAttributeWords, isOwnServiceIdea, isOffTradeCategory, isAttributeIdea } from './gbpPart.ts';
 import { workMonthHtml, workDateLabel, dedupeWorkList } from './workDate.ts';
 import {lateTrackingLine,renderFirstLook} from './firstLook.ts';
@@ -443,7 +443,7 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
   const clientKey=r.client.name.toLowerCase().replace(/[^a-z0-9]+/g,'');
   const rivalName=(n:string)=>n.replace(/\s+\d{1,2}$/,'').trim();
   const rivalSeen=new Set<string>();
-  const rivals=(b?.businesses??[]).filter(p=>p.isYou||(competingShop(p.name)&&p.name.toLowerCase().replace(/[^a-z0-9]+/g,'')!==clientKey)).filter(p=>{if(p.isYou)return true;const k=rivalName(p.name).toLowerCase().replace(/[^a-z0-9]+/g,'');if(rivalSeen.has(k))return false;rivalSeen.add(k);return true;});
+  const rivals=(b?.businesses??[]).filter(p=>p.isYou||(competingShop(p.name)&&p.name.toLowerCase().replace(/[^a-z0-9]+/g,'')!==clientKey&&!notACompetitor(p.name,r.client.name,(r.setup?.services??[]).map(v=>v.name)))).filter(p=>{if(p.isYou)return true;const k=rivalName(p.name).toLowerCase().replace(/[^a-z0-9]+/g,'');if(rivalSeen.has(k))return false;rivalSeen.add(k);return true;});
   // Fix 13/15: no visits measured from the profile link means the part is left out (it never says "tagged profile sessions" or "does not prove").
   const listingIsPart=!b?.visits||!a||((b.visits.visits==null||b.visits.visits<=a.visits.now)&&(b.visits.leads==null||a.leads==null||b.visits.leads<=a.leads.now));
   const profileAttribution=b&&b.visits?`<h3 class="s">Website visits from your profile link</h3>${tiles(tile(listingIsPart?listingVisitLabels.visits:'Visits counted from your Google listing link',num(b.visits.visits),b.visits.before==null?noEarlier:`${num(b.visits.before)} before`,"gbp-sessions")+tile(listingIsPart?listingVisitLabels.leads:'Leads counted from that link',num(b.visits.leads),"Events, not unique customers.","gbp-leads"))}<p class="small">These are only the visits that came through the link on your Google listing, counted from that link. ${listingIsPart?'They are a part of your Google visits and leads, counted a different way, so they are not added to the totals in Visits and leads.':'They are counted by a different tool from the Visits and leads above, so they are not a part of those totals and are not added to them.'}</p>${source("")}`:"";

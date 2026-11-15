@@ -15,12 +15,12 @@
 //
 // It works on the finished page's printed text (printedLines: one line per block, so a table cell is a line, the shape consistency_check.py reads) and, where the
 // report data holds the same fact, on the data too. Pure: no reads, no clock. A check that cannot run is itself a finding (fail closed), never a crash.
-import { sameShop } from "./rivalNames.ts";
+import { sameShop, notACompetitor } from "./rivalNames.ts";
 import { aiInReportOf } from "../packages/model.ts";
 import { hasAiTrace } from "./aiOff.ts";
 import type { ClientReport } from "./monthly.ts";
 import { presentedReport } from "./layoutV2.ts";
-import { WORK, promiseCovered } from "./numericResults.ts";
+import { WORK, promiseCovered, PROMISE, promiseNamed } from "./numericResults.ts";
 import { aiTotalOf } from "./aiSearch.ts";
 import { heldSteady } from "./cards.ts";
 import { internalWording, isFinishedWork, NEXT_STEP_AFTER, plainStep, repeatsFinishedWork, sameTask, taskOf, thirdPerson } from "./clientCopy.ts";
@@ -323,7 +323,21 @@ function winsVsTables({ L }: Ctx): ConsistencyFinding[] {
   const res = serviceRows(sectionRange(L, /^\d+ · Search results/, [/^\d+ · /]).map(cleanCell));
   const out: ConsistencyFinding[] = [];
   const wins = sectionRange(L, /^\d+ · Wins/, [/^\d+ · /, /^Part 2/]);
+  // a win in the owner's own words ("Search Eclipse Auto Spa in Waco, and your website is #1 on Google.") is read against the Google results table's row for that search
+  const tableAt = sectionRange(L, /^\d+ · Google results/, [/^\d+ · /, /^Part 2/]);
+  const hdrAt = tableAt.indexOf("Note");
+  const searchRows: { q: string; google: string; map: string }[] = [];
+  for (let i = hdrAt + 1; hdrAt >= 0 && i + 3 < tableAt.length; i += 4) searchRows.push({ q: tableAt[i].toLowerCase().replace(/\s*\(.*\)$/, ""), google: tableAt[i + 1], map: tableAt[i + 2] });
   for (const l of wins) {
+    const own = /#(\d+) on (the Google map|Google)\b/.exec(l);
+    if (own && !/^\S+ (?:Top shop on the Google map|Top 3 on the Google map|First page of Google) /.test(l)) {
+      const hit = searchRows.filter((x) => x.q.length >= 6 && l.toLowerCase().includes(x.q));
+      const onMap = own[2] === "the Google map";
+      for (const x of hit) {
+        const shown = onMap ? x.map : x.google;
+        if (/^#\d+/.test(shown) && shown !== `#${own[1]}`) out.push({ where: `${SEC.wins} and ${SEC.rankings}`, what: `A win says "#${own[1]} ${onMap ? "on the Google map" : "on Google"}" for "${x.q}"; the Google results table says ${shown}. Change the win to ${shown}, or take it out.` });
+      }
+    }
     const m = /^\S+ (?:Top shop on the Google map|Top 3 on the Google map|First page of Google) (.+?): #(\d+) on (the Google map|Google)\.?$/.exec(l);
     if (!m) continue;
     const shown = m[1].trim(), name = shown.replace(/ \(search .*\)$/, "").toLowerCase(), want = `#${m[2]}`, onMap = m[3] === "the Google map";
@@ -520,6 +534,7 @@ function listingSection({ L, r }: Ctx): ConsistencyFinding[] {
   names.forEach((n, i) => {
     if (/\s\d{1,2}$/.test(n)) out.push({ where: SEC.listing, what: `"${n}" has a stray number on its name.` });
     if (i > 0 && clientKey && key(n) === clientKey) out.push({ where: SEC.listing, what: `"${n}" is listed as a rival but has the shop's own name. It is a different business or the shop itself.` });
+    else if (i > 0 && r?.client?.name && notACompetitor(n, r.client.name, (r.setup?.services ?? []).map((v) => v.name))) out.push({ where: SEC.listing, what: `"${n}" is listed as a competitor but it shares the shop's own name or is a different trade (a body shop, a tire or towing business). Leave it out of the competitor rows.` });
   });
   const seenName = new Set<string>();
   for (const n of names) { const k = key(n); if (seenName.has(k)) out.push({ where: SEC.listing, what: `"${n}" is listed twice.` }); seenName.add(k); }
@@ -562,6 +577,14 @@ function tinyDrop({ T }: Ctx): ConsistencyFinding[] {
   if (lost <= 3 || (lost < 10 && lost / a < 0.05)) return [{ where: SEC.honest, what: `The honest part says "Most of the drop" for a fall of ${lost} click${lost === 1 ? "" : "s"} (${a} to ${b}). Under 5% and under 10 clicks the number held steady.` }];
   return [];
 }
+
+/** A promise ("In November we are strengthening your home page.") as a priority line in the imperative ("Strengthen your home page."); for the finding's example only. */
+const asPriority = (x: string): string => {
+  const t = x.replace(/^(?:In [A-Z][a-z]+,? )?we (?:are |will |keep )?(?:also )?/i, "").replace(/ so (?:they|it|Google)\b.*$/i, ".");
+  const m = /^(\w+?)(?:ing)\b(.*)$/.exec(t);
+  const base = m ? ({ improv: "improve", strengthen: "strengthen", refresh: "refresh", check: "check", link: "link", build: "build", add: "add", updat: "update", writ: "write", mak: "make", publish: "publish", review: "review" } as Record<string, string>)[m[1].toLowerCase()] : undefined;
+  return (base ? `${base}${m![2]}` : t).replace(/^./, (c) => c.toUpperCase());
+};
 
 /**
  * The honest part (FIX 17 stage 4): a Why names a cause or says the cause is not known yet (never only the figures again); a count that held steady is not a dip; a 1-point
@@ -608,9 +631,15 @@ function honestPart({ L, head, r }: Ctx): ConsistencyFinding[] {
     if (/(?:^|\s)We will check the next results\.?$/.test(doing.trim())) out.push({ where: SEC.honest, what: `The "What we do" line has the filler "We will check the next results." Name the next step from Next priorities, or leave the filler out.` });
     // a stray promise line in the section (the leads "Next month, we will review …") is a promise too
     for (const l of S) if (/^(?:Next month, )?we will\b/i.test(l) && l !== line && WORK.test(l) && !promiseCovered(l, next)) out.push({ where: `${SEC.honest} and Next priorities`, what: `The honest part promises "${clip(l)}" but Next priorities does not name that work.` });
-    for (const x of doing.split(/(?<=[.!?])\s+/).filter((y) => WORK.test(y))) {
-      if (!promiseCovered(x, next)) out.push({ where: `${SEC.honest} and Next priorities`, what: `What we do promises "${clip(x)}" but Next priorities does not name that work.` });
-    }
+    // "What we do" is a promise of work, whoever wrote it (a hand-written drop card too): each sentence of work must be named in Next priorities. The owner's words are not rewritten here:
+    // the finding names the line and the two ways to fix it.
+    const sentences = doing.split(/(?<=[.!?])\s+/).filter(Boolean);
+    sentences.forEach((x, k) => {
+      if (!PROMISE.test(x) || /^This is in Next priorities:/.test(x) || x.trim() === "We will check the next results.") return;
+      if (!promiseNamed(x, next, [...sentences.filter((_, j) => j !== k), ...(why ? [why] : [])])) {
+        out.push({ where: `${SEC.honest} and Next priorities`, what: `What we do promises "${clip(x)}" but Next priorities does not name that work. Add a Next priority for it (for example "${clip(asPriority(x), 90)}"), or take the sentence out of this What went down card.` });
+      }
+    });
   }
   // a count that held steady, a point or less
   const clicks = r?.search, drop = clicks?.previous ? clicks.previous.clicks - clicks.totals.clicks : 0;
@@ -663,6 +692,7 @@ function priorityCopy({ L, r }: Ctx): ConsistencyFinding[] {
       if (internal) say(`has ${internal}, which never reaches a client.`);
       else if (thirdPerson(s, name)) say("talks about the shop in the third person; a report says \"you\" and \"your shop\".");
       else if (isFinishedWork(s)) say("is written as finished work. A priority says what is still to do; finished work belongs in the work list.");
+      else if (plainStep(s).replace(/[.!?]$/, "") !== s.replace(/[.!?]$/, "") && /^(?:prepare|review|choose|check|compare|benchmark|weekly updates:|add suitable)\b|\bschema\b|\bhidden (?:business|website|service|address)|\bSEO blogs?\b|\bblog addresses\b|\bmissing-page\b/i.test(s)) say(`is not in plain owner words. Change it to, for example, "${clip(plainStep(s), 160)}".`);
       else { const d = workLines.find((w) => sameTask(s, w)); if (d) { const k = `dup|${s}`; if (!seen.has(k)) { seen.add(k); out.push({ where: `Next priorities`, note: true, what: `"${clip(s)}" repeats what this month's work list already says ("${clip(d, 70)}"). A priority says what is new; the line is the owner's, so it is kept as written.` }); } } }
     }
   }
@@ -888,7 +918,7 @@ function smallThings({ L }: Ctx): ConsistencyFinding[] {
     if (/^[a-z0-9-]+\.(?:com|net|org|tv|news|us|co)$/i.test(l) && /Press release/.test(w)) out.push({ where: w, what: `"${l}" is a web address shown as an outlet's name.` });
     const win = /^(\d[\d,]*) of (\d[\d,]*) .*? answers name your shop .*? named your shop in (\d[\d,]*) of (\d[\d,]*) answers\.?$/.exec(l);
     if (win && (win[1] !== win[3] || win[2] !== win[4])) out.push({ where: w, what: `The AI win says ${win[1]} of ${win[2]} in its title and ${win[3]} of ${win[4]} in its sentence.` });
-    if (/^\d[\d,]* of \d[\d,]* AI tools mention your shop\b/.test(l)) out.push({ where: w, what: `"${clip(l, 90)}" counts answers of one AI tool as "AI tools". Say which tool and that they are answers.` });
+    if (/(?:^|\s)\d[\d,]* of \d[\d,]* AI tools mention your shop\b/.test(l)) out.push({ where: w, what: `"${clip(l, 90)}" counts answers of one AI tool as "AI tools". Say which tool and that they are answers.` });
     if (/^Form sent$/.test(l)) out.push({ where: w, what: `"Form sent" is listed as if it were a page. Say that no page was recorded.` });
   });
   return out;
