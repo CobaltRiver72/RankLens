@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { buildReport, renderReportHtml } from "../src/lib/report/monthly.ts";
 import { monthlyInput } from "./lib/brandFixture.ts";
 import { consistencyFindings, printedLines, storyFindings } from "../src/lib/report/consistency.ts";
-import { cleanPriorities, plainStep } from "../src/lib/report/clientCopy.ts";
+import { cleanPriorities, plainStep, taskOf, stageOf, repeatsFinishedWork } from "../src/lib/report/clientCopy.ts";
 import { visitsUp, searchDecline, groupedHonest, unknownCause } from "../src/lib/report/numericResults.ts";
 import { autoCards } from "../src/lib/report/cards.ts";
 import { mergeRivals, sameShop } from "../src/lib/report/rivalNames.ts";
@@ -46,7 +46,7 @@ const has = (fs: { where: string; what: string }[], re: RegExp) => fs.some((f) =
   const seg = (now: [number, number], before: [number, number], total: [number, number]) => ({ ...withS(total[1], total[0], 0, 0), search: { ...withS(total[1], total[0], 0, 0).search!, queryRows: [{ query: "shop", branded: true, clicks: now[0], impressions: 1, position: 1 }, { query: "tint", clicks: now[1], impressions: 1, position: 1, brandClass: "non-brand" }], previousQueryRows: [{ query: "shop", branded: true, clicks: before[0], impressions: 1, position: 1 }, { query: "tint", clicks: before[1], impressions: 1, position: 1, brandClass: "non-brand" }] } }) as typeof base;
   assert.equal(searchDecline(seg([27, 14], [61, 28], [196, 130])).why, "Searches for your shop's name fell from 61 to 27 clicks. Searches for your services fell from 28 to 14 clicks.", "parts that fit inside the site's own clicks are said");
   const eclipse = searchDecline(seg([35, 99], [57, 97], [154, 136])).why;
-  assert.match(eclipse, /Together those two lost 20 clicks; the whole site lost 18 because other searches gained 2\./, eclipse);
+  assert.match(eclipse, /That is 22 clicks, more than the 18 the whole site lost, because other searches gained 4\./, eclipse);
   assert.doesNotMatch(searchDecline(seg([200, 14], [260, 28], [196, 130])).why, /fell from 260/, "a segment bigger than the whole site is a different count: not said");
   ok("R4: 'fewer clicks' only when clicks fell; a part is never bigger than the whole; Together is the sum of the parts");
   // tiny changes are not dips
@@ -106,6 +106,50 @@ const has = (fs: { where: string; what: string }[], re: RegExp) => fs.some((f) =
   assert.deepEqual(names, ["Ceramic coating page (ceramic coating)", "Ceramic coating page (services, ceramic coating)"]);
   assert.ok(has(consistencyFindings({ headline: [], client: { name: "x" }, month: "2026-10" } as never, `<html><head><title>x</title></head><body><section><div class="ey">5 · Visits and leads</div><p>Window tinting page (/elkhart-in/window-tinting)</p><p>site:shop.com</p><p>0 places better</p></section></body></html>`), /web address/));
   ok("R13: system pages, an address in copy, a search operator and a change of nothing are gone or flagged");
+}
+
+// --- the gate's story rules are rules on the data, not word matches (PM, 14 Nov) ---
+{
+  const f = (lines: string[], head: string[] = []) => storyFindings(lines, head).map((x) => x.what);
+  // done vs next: by TASK and STAGE, whatever the words
+  assert.equal(taskOf("Developed a new services structure for your Google listing."), "listing-services");
+  assert.equal(taskOf("Review your Hilo listing, services and business details against competing shops."), "listing-competitors");
+  assert.equal(stageOf("Review your Google listing against the services you offer."), "plan");
+  assert.equal(stageOf("Add the services you offer that are still missing from your Google listing."), "do");
+  assert.ok(repeatsFinishedWork("Review your Hilo listing, services and business details against competing shops.", ["Benchmarked your Google listing against the leading shops near you."]));
+  assert.equal(repeatsFinishedWork("Use what we found about the top shops to close the gaps on your Google listing.", ["Benchmarked your Google listing against the leading shops near you."]), null, "a new step is not a repeat");
+  assert.equal(repeatsFinishedWork("Publish a new post on your Google listing every week.", ["Mapped out your Google posts for the coming month."]), null);
+  const page = ["2 · Our work", "Benchmarked your Google listing against the leading shops near you. October 2026", "3 · Next", "Review your Hilo listing against competing shops."];
+  assert.ok(f(page).some((x) => /same task, at the same stage/.test(x)));
+  // the automatic card turns the repeat into the new step
+  assert.equal(cleanPriorities([{ text: "Review your Hilo listing, services and business details against competing shops." }], { done: ["Benchmarked your Google listing against the leading shops near you."] }).cards[0].text, "Use what we found about the top shops to close the gaps on your Google listing.");
+  // "local TV news sites": by the stations the press section lists
+  const press = (outlets: string) => ["Our work", "It went live on AP News and local TV news sites.", "10 · Press release and links", "Your press release appeared on", outlets];
+  assert.ok(f(press("AP News Published November 2026 WBOC Published November 2026")).some((x) => /lists 1 TV station/.test(x)));
+  assert.deepEqual(f(press("AP News Published November 2026 WBOC Published November 2026 KTEN Published November 2026")).filter((x) => /TV/.test(x)), [], "two stations: true");
+  // two totals: named sets are fine, two unnamed totals are not
+  assert.deepEqual(f(["21 of the 29 searches with a Google map reading are in the top 3. This table lists 9 of the 34 searches we track."]), []);
+  assert.ok(f(["21 of your 29 searches are in the top 3; 9 of your 34 searches are listed."]).some((x) => /two totals/.test(x)));
+  // a map note is checked against the table's own rows
+  assert.deepEqual(f(["10 · Google results", "window tint naples (Naples)", "#1", "11 · The map", "window tint naples", "In the Google results table this search is the top shop on the map."]), []);
+  assert.ok(f(["10 · Google results", "other search here (Naples)", "11 · The map", "window tint naples", "In the Google results table this search is the top shop on the map."]).some((x) => /not a row of that table/.test(x)));
+  // a number that is only a number is not a redirect code
+  assert.deepEqual(f(["Clicks", "301 clicks from Google"]), []);
+  assert.ok(f(["Redirect 301 pages"]).some((x) => /internal wording/.test(x)));
+  // first results: the page says they were checked in a later month and prints this month's
+  const late = ["Test Shop · October 2026 SEO report", "Your first tracked results were checked November 2026. They are below.", "window tint (Naples)", "checked 30 Oct"];
+  assert.ok(consistencyFindings({ headline: [], client: { name: "Test Shop" }, month: "2026-10" } as never, `<html><head><title>${late[0]}</title></head><body><p>${late[1]}</p><p>${late[3]}</p></body></html>`).some((x) => /first tracked results were checked in November 2026/.test(x.what)));
+  ok("gate: story rules read the task, the stations, the sets and the rows, not the words");
+}
+
+// --- R14: leads rows make the whole; a visit can bring two leads ---
+{
+  const { fitToTotals } = await import("../src/lib/report/leadPages.ts");
+  const fit = fitToTotals([{ page: "a.com/", visits: 20, leads: 6 }, { page: "a.com/b", visits: 1, leads: 2 }], { leads: 11, visits: 100 });
+  assert.equal(fit.rows.reduce((n, r) => n + r.leads, 0), 11, "rows add up to the tile");
+  assert.equal(fit.rows[fit.rows.length - 1].label, "Other pages");
+  assert.match(fit.note, /A visit can bring more than one lead/);
+  ok("R14: the leads table adds up to the tile; 2 leads from 1 visit is explained");
 }
 
 // --- R10: one row per shop ---

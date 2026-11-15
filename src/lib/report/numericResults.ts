@@ -244,15 +244,16 @@ export function searchDecline(r:ClientReport):{why:string;action:string} {
   const sane=segs.every(x=>x.before<=s.previous!.clicks&&x.now<=s.totals.clicks);
   // Parts never add up to more than the whole: when one segment lost more than the site did (the other grew), both are said and the net is said (Fick's: name searches -13, total -4).
   const over=sane&&segs.some(x=>x.before-x.now>total);
-  const partsLost=segs.reduce((n,x)=>n+(x.before-x.now),0);
+  let partsLost=0,partsSaid=0;
   for(const x of sane?segs:[]){
    if(Math.abs(x.now-x.before)<=Math.max(1,x.before*.1))parts.push(`${x.label} held steady.`);
-   else if(x.now<x.before)parts.push(`${x.label} fell from ${number(x.before)} to ${number(x.now)} clicks.`);
-   else if(over)parts.push(`${x.label} rose from ${number(x.before)} to ${number(x.now)} clicks.`);
+   else if(x.now<x.before){parts.push(`${x.label} fell from ${number(x.before)} to ${number(x.now)} clicks.`);partsLost+=x.before-x.now;partsSaid++;}
+   else if(over){parts.push(`${x.label} rose from ${number(x.before)} to ${number(x.now)} clicks.`);partsLost+=x.before-x.now;partsSaid++;}
    // otherwise a segment that grew is not the reason for a drop: it is left out.
   }
   // "Together" is the sum of the parts just said (Eclipse Auto Pros: 57 to 35 is 22, not the site's 18); the site's own change follows when it differs
-  if(over)parts.push(`Together those two lost ${number(partsLost)} clicks${partsLost===total?'':`; the whole site lost ${number(total)} because other searches gained ${number(partsLost-total)}`}.`);
+  if(over&&partsSaid>=2)parts.push(`Together those two lost ${number(partsLost)} clicks${partsLost===total?'':`; the whole site lost ${number(total)} because other searches gained ${number(partsLost-total)}`}.`);
+  else if(over&&partsSaid===1&&partsLost>total)parts.push(`That is ${number(partsLost)} clicks, more than the ${number(total)} the whole site lost, because other searches gained ${number(partsLost-total)}.`);
  }
  return {why:parts.join(' '),action:loss?`We will review ${pageName(loss.page,{your:true})}, how it appears in Google and the searches that lost clicks.`:'We will compare the affected searches and pages again next month.'};
 }

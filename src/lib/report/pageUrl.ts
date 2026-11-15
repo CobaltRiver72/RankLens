@@ -34,7 +34,10 @@ export function canonicalPage(address: string | null | undefined): string {
 /** A page that is the site's own plumbing (privacy policy, terms, a login or cart, a CRM page): never a page a shop owner is told about (FIX 18 R13). */
 export function isSystemPage(address: string | null | undefined): boolean {
   const path = canonicalPage(address).replace(/^[^/]*/, "");
-  return path.split("/").filter(Boolean).some((seg) => /^(?:privacy(?:-policy)?|terms(?:-(?:and-)?(?:conditions|of-(?:use|service)))?|cookie(?:s|-policy)?|crm(?:-[a-z-]+)?|login|log-in|signin|sign-in|cart|checkout|my-account|account|wp-admin|wp-login\.php|sitemap(?:_index)?(?:\.xml)?|404|unsubscribe|disclaimer|accessibility(?:-statement)?)$/i.test(seg.replace(/\.[a-z0-9]+$/i, (m) => (/^\.php$/.test(m) ? m : ""))));
+  const ONLY = new Set(["privacy", "policy", "terms", "conditions", "and", "of", "use", "service", "services", "cookie", "cookies", "crm", "sitemap", "login", "log", "in", "signin", "sign", "cart", "checkout", "my", "account", "wp", "admin", "thank", "you", "thanks", "unsubscribe", "disclaimer", "accessibility", "statement", "xml", "php", "html"]);
+  const KEY = new Set(["privacy", "terms", "cookie", "cookies", "crm", "sitemap", "login", "signin", "cart", "checkout", "wp", "unsubscribe", "disclaimer", "thank", "thanks"]);
+  // a segment made ONLY of plumbing words ("privacy-policy-crm", "terms-and-conditions", "cookie-policy-2"); a blog title that has the word "privacy" among others is not
+  return path.split("/").filter(Boolean).some((seg) => { const w = seg.toLowerCase().split(/[^a-z0-9]+/).filter((x) => x && !/^\d+$/.test(x)); return w.length > 0 && w.every((x) => ONLY.has(x)) && w.some((x) => KEY.has(x)); });
 }
 
 export interface PageStats {

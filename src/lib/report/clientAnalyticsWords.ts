@@ -10,7 +10,7 @@ export function leadRateWords(a:AnalyticsPart):{value:string;detail:string} {
  if(a.visits.now<=0)return {value:'Not available yet',detail:'No Google visits this month.'};
  if(!a.leadRate)return {value:'Not available yet',detail:'Lead rate is not available for this period.'};
  const rate=(n:number)=>`${new Intl.NumberFormat('en-US',{maximumFractionDigits:1}).format(n*100)}%`;
- return {value:rate(a.leadRate.now),detail:a.leadRate.prev==null?(a.previousPeriod&&a.visits.prev===0?'No Google visits in the earlier period.':'No earlier comparison available.'):`${rate(a.leadRate.prev)} before`};
+ return {value:rate(a.leadRate.now),detail:a.leadRate.prev==null||a.leads?.prev==null?(a.previousPeriod&&a.visits.prev===0?'No Google visits in the earlier period.':'No earlier comparison available.'):`${rate(a.leadRate.prev)} before`};
 }
 
 /** Only comparable saved totals produce an action. The cause remains unknown. */

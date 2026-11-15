@@ -89,6 +89,12 @@ export function fitToTotals(rows: readonly LeadSourceRow[], totals: { leads: num
     out = out.map((r) => { const take = Math.max(0, Math.min(r.leads, left)); left -= take; return { ...r, leads: take }; }).filter((r) => r.leads > 0);
     notes.push("Pages are counted by the page each visit started on, so they can differ by a lead from the total above; the total above is the one that counts.");
   }
+  // FIX 18 R14: rows that add up to LESS than the total are made whole: the rest of the leads came to pages not listed (SoFlo: rows 10, tile 11)
+  if (totals.leads != null) {
+    const sum = out.reduce((n, r) => n + r.leads, 0);
+    if (sum < totals.leads && out.length) out.push({ page: "", visits: null, leads: totals.leads - sum, label: "Other pages" });
+  }
+  if (out.some((r) => r.visits != null && r.leads > r.visits)) notes.push("A visit can bring more than one lead (a call and a form), so a page can show more leads than visits.");
   const pageVisits = out.reduce((n, r) => n + (r.visits ?? 0), 0);
   const showVisits = !(totals.visits != null && pageVisits > totals.visits);
   if (!showVisits) notes.push("Visits per page are left out: they add up to more than your visits from Google.");

@@ -23,7 +23,7 @@ import { presentedReport } from "./layoutV2.ts";
 import { WORK, promiseCovered } from "./numericResults.ts";
 import { aiTotalOf } from "./aiSearch.ts";
 import { heldSteady } from "./cards.ts";
-import { internalWording, isFinishedWork, sameTask, thirdPerson } from "./clientCopy.ts";
+import { internalWording, isFinishedWork, repeatsFinishedWork, sameTask, thirdPerson } from "./clientCopy.ts";
 
 /** Bumped when the checks change: a stored result of an older version is worked out again (the build keeps no stale "no findings"). */
 export const CONSISTENCY_VERSION = 4;
@@ -575,7 +575,7 @@ function honestPart({ L, head, r }: Ctx): ConsistencyFinding[] {
     }
     // parts never add up to more than the total
     const total = /Clicks from Google fell from ([\d,]+) to ([\d,]+)/.exec(why);
-    if (total && !/Together those two lost/.test(why)) {
+    if (total && !/Together those two lost|more than the [\d,]+ the whole site lost/.test(why)) {
       const drop = toNum(total[1]) - toNum(total[2]);
       const parts = [...why.matchAll(/Searches for your [a-z' ]+ fell from ([\d,]+) to ([\d,]+) clicks/g)].map((m) => toNum(m[1]) - toNum(m[2]));
       const sum = parts.reduce((n, x) => n + x, 0);
@@ -775,43 +775,60 @@ export function storyText(L: readonly string[], rawHead: readonly string[]): str
   return `${rawHead.length ? `Headline (the owner's lines; the page prints them only when edited)\n${rawHead.join("\n")}\n\n` : ""}${L.join("\n")}\n`;
 }
 export function storyFindings(L: readonly string[], rawHead: readonly string[]): ConsistencyFinding[] {
-  const T = storyText(L, rawHead), lines = T.split("\n"), out: ConsistencyFinding[] = [];
-  const at = (re: RegExp) => { const i = L.findIndex((l) => re.test(l)); return i < 0 ? "The report" : sectionOf(L as string[], i); };
-  const totals = /(\d+) of your (\d+) searches are in the top 3 on the Google map.{0,20}?this table lists \d+ of your (\d+) searches/s.exec(T);
-  if (totals && totals[2] !== totals[3]) out.push({ where: SEC.map, what: `One sentence gives two totals for "your searches": ${totals[2]} and ${totals[3]}. Say one total, or name the two sets.` });
-  const gr = T.includes("· Google results") && T.includes("· The map") ? T.split("· Google results")[1].split("· The map")[0] : "";
-  lines.forEach((l, k) => {
-    if (!l.includes("In the Google results table this search is the top shop")) return;
+  const T = storyText(L, rawHead), out: ConsistencyFinding[] = [];
+  const LL = L as string[];
+  const at = (re: RegExp) => { const i = L.findIndex((l) => re.test(l)); return i < 0 ? "The report" : sectionOf(LL, i); };
+  // (1) one total per sentence: two different unqualified totals for "your searches" in one line. A set that is named ("with a Google map reading", "we track") is a different set.
+  for (const line of [...rawHead, ...L]) {
+    const totals = [...line.matchAll(/\bof (?:your|the) (\d+) searches\b(?! with\b| we track\b)/g)].map((m) => m[1]);
+    if (new Set(totals).size > 1) out.push({ where: sectionOf(LL, Math.max(0, L.indexOf(line))), what: `One sentence gives two totals for "your searches": ${[...new Set(totals)].join(" and ")}. Say one total, or name the two sets.` });
+  }
+  // (2) a map note that points at "the Google results table" for a search the table does not list (read from the table's own rows)
+  const table = sectionRange(LL, /^\d+ · Google results/, [/^\d+ · /, /^Part 2/]).map((l) => l.toLowerCase());
+  L.forEach((l, k) => {
+    if (!l.includes("In the Google results table this search is")) return;
     let kw: string | null = null;
-    for (let j = k - 1; j > Math.max(k - 8, 0); j--) if (/^[a-z0-9 '&-]{6,}$/.test(lines[j])) { kw = lines[j]; break; }
-    if (kw && !gr.includes(kw)) out.push({ where: SEC.map, what: `A map note says "In the Google results table this search is the top shop" for "${kw}", which is not a row of that table.` });
+    for (let j = k - 1; j > Math.max(k - 8, 0); j--) if (/^[a-z0-9 '&-]{6,}$/.test(L[j])) { kw = L[j]; break; }
+    if (kw && !table.some((row) => row === kw || row.startsWith(`${kw} (`))) out.push({ where: SEC.map, what: `A map note says "In the Google results table this search is …" for "${kw}", which is not a row of that table.` });
   });
+  // (3) wording that never reaches a client
   const PATTERNS: [RegExp, string][] = [
     [/Choose fitting new types/, "uses schema jargon (\"Choose fitting new types\")"],
     [/\bSEO blog\b/, "says \"SEO blog\", which is jargon to a shop owner"],
     [/hidden business and service information/, "uses schema jargon (\"hidden business and service information\")"],
-    [/local TV news sites/, "says \"local TV news sites\"; name the stations that carried the release"],
-    [/First results are shown above/, "says \"First results are shown above\" and there are none"],
     [/Your press release appeared on\n(Press release)\n/, "prints the placeholder \"Press release\" as the release title"],
-    [/\b301\b|<slug>|Person schema|agency email/, "has internal wording (a redirect code, a placeholder, schema or the agency)"],
+    [/<slug>|Person schema|agency email|(?<![\d,.])301(?![\d,.%]| (?:clicks?|visits?|leads?|searches|answers|times|people|views))/, "has internal wording (a redirect code, a placeholder, schema or the agency)"],
   ];
   for (const [re, what] of PATTERNS) {
     const m = re.exec(T);
     if (m) out.push({ where: at(new RegExp(m[0].split("\n")[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))), what: `The report ${what}.` });
   }
+  // "local TV news sites" is true only for two or more TV stations: count the stations the press section lists
+  if (/local TV news sites/.test(T)) {
+    const press = sectionRange(LL, /^\d+ · Press release and links/, [/^\d+ · /, /^Part 2/]).join(" ");
+    const outlets = press.split(/\s+Published [A-Z][a-z]+ \d{4}(?: Indexing:[^.]*\.)?\s*/).map((x) => x.trim()).filter(Boolean);
+    const stations = new Set(outlets.filter((n) => /^[KW][A-Z]{2,3}(?:\b|\d)/.test(n) || /\b(?:ABC|CBS|NBC|FOX|CW)\b/.test(n)));
+    if (stations.size < 2) out.push({ where: at(/local TV news sites/), what: `The report says "local TV news sites" and the press section lists ${stations.size} TV station${stations.size === 1 ? "" : "s"}. Name the station, or say nothing about TV.` });
+  }
+  // "First results are shown above" needs first results above it (a first-look block or a baseline heading)
+  const fr = L.findIndex((l) => /First results are shown above/.test(l));
+  if (fr >= 0 && !L.slice(0, fr).some((l) => /^First look\b|^Your \w+ baseline\b|^Starting point$|^Your first tracked results were checked /.test(l) || /^Starting point · /.test(l))) out.push({ where: at(/First results are shown above/), what: `The report says "First results are shown above" and there are none above it.` });
+  // the first look says the first results were checked AFTER the report month; the same page must not print results of the report month (R8)
+  const late = L.map((l) => /^Your first tracked results were checked ([A-Z][a-z]+) (\d{4})/.exec(l)).find(Boolean);
+  const monthName = (/^(?:.*? · )?(?:the )?([A-Z][a-z]+) \d{4} SEO report/.exec(L[0] ?? "") ?? [])[1];
+  if (late && monthName && late[1] !== monthName && L.some((l) => new RegExp(`checked \\d{1,2} ${monthName.slice(0, 3)}\\b`).test(l) || new RegExp(`^Your ${monthName} baseline\\b`).test(l))) out.push({ where: at(/^Your first tracked results were checked /), what: `The page says the first tracked results were checked in ${late[1]} ${late[2]}, and it also prints results checked in ${monthName}. The first results are either ${monthName}'s or ${late[1]}'s, not both.` });
+  // (4) one Weakest and one Strongest
   if ((T.match(/^Weakest$/gm) ?? []).length > 1) out.push({ where: SEC.map, what: 'Two map grids are labelled "Weakest". Label one.' });
   if ((T.match(/^Strongest$/gm) ?? []).length > 1) out.push({ where: SEC.map, what: 'Two map grids are labelled "Strongest". Label one.' });
-  if (T.includes("Developed a new services structure") && /Review your Google listing against the services you offer/.test(T)) out.push({ where: "Next priorities", what: `"Review your Google listing against the services you offer" repeats the finished work "Developed a new services structure". A priority says what is new.` });
-  if (T.includes("Mapped out your Google posts") && /Prepare Google listing posts/.test(T)) out.push({ where: "Next priorities", what: `"Prepare Google listing posts" repeats the finished work "Mapped out your Google posts". A priority says what is new.` });
-  if (T.includes("Benchmarked your Google listing") && /(Compare|Review) your (\w+ )?listing.{0,40}compet/.test(T)) out.push({ where: "Next priorities", what: `A listing comparison with competing shops repeats the finished work "Benchmarked your Google listing". A priority says what is new.` });
-  // FIX 18 R7: the page says the listing's visits and leads are "a part of" the Google ones: then no part is bigger than its whole
-  if (/They are a part of your Google visits and leads/.test(T)) {
-    const n = (re: RegExp) => { const m = re.exec(T); const v = m?.[1] ?? m?.[2]; return v ? Number(v.replace(/,/g, "")) : null; };
-    for (const [part, whole, name] of [[/Visits to your website from your Google listing\n([\d,]+)/, /\nVisits from Google\n([\d,]+)/, "visits"], [/Leads from those visits\n([\d,]+)/, /\nLeads from Google visits\n([\d,]+)|\nLeads\n([\d,]+)/, "leads"]] as const) {
-      const p = n(part), w = n(whole);
-      if (p != null && w != null && p > w) out.push({ where: SEC.listing, what: `The page says the listing's ${name} (${p}) are a part of the Google ${name} (${w}), and the part is bigger than the whole. Say they are not a part, or fix the numbers.` });
-    }
+  // (5) a next priority is the same TASK, at the same stage, as finished work (by what the line is about, not by its words)
+  const next = sectionRange(LL, /^\d+ · Next$/, [/^\d+ · /, /^Part 2/]).slice(1);
+  const done = sectionRange(LL, /^\d+ · Our work$/, [/^\d+ · /, /^Part 2/]).slice(1).filter((l) => l.length > 12);
+  const seen = new Set<string>();
+  for (const line of next) for (const sentence of line.split(/(?<=[.!?])\s+/)) {
+    const d = repeatsFinishedWork(sentence, done);
+    if (d && !seen.has(sentence)) { seen.add(sentence); out.push({ where: "Next priorities", what: `"${clip(sentence, 90)}" is the same task, at the same stage, as the finished work "${clip(d, 70)}". A priority says what is new.` }); }
   }
+  // (6) a part cannot be bigger than the whole; the evidence is checked in `listing` below with the numbers
   const a = /Leads from those visits\n(\d+)/.exec(T), g = /Leads from Google visits\n(\d+)/.exec(T);
   if (a && g && Number(a[1]) > Number(g[1])) out.push({ where: SEC.listing, what: `The listing's leads (${a[1]}) are more than all the leads from Google (${g[1]}). A part cannot be bigger than the whole: say they are not a part, or fix the numbers.` });
   if (/No earlier reading/.test(T) && /\n0% before/.test(T)) out.push({ where: at(/^No earlier reading$/), what: `"No earlier reading" sits next to "0% before". Say one thing about the earlier month.` });
@@ -827,6 +844,7 @@ function smallThings({ L }: Ctx): ConsistencyFinding[] {
     if (/^\s*(?:site|inurl|intitle|intext|cache|related|link|filetype):\S/i.test(l)) out.push({ where: w, what: `"${clip(l, 90)}" is a search operator, not a search a customer made.` });
     if (/\b(?:Crm|Terms conditions|Privacy policy|Cookie policy|Login|Cart|Checkout) page\b/i.test(l) && l.length < 60) out.push({ where: w, what: `"${clip(l, 90)}" is a page of the site's plumbing, not a page to report on.` });
     if (/^0(?:\.0)? (?:places|points?) (?:better|worse)$|^(?:up|down) 0(?:\.0)? points?$|\b0 places (?:better|worse)\b/.test(l)) out.push({ where: w, what: `"${l}" is a change of nothing. Say "No change".` });
+    if (/^[a-z0-9-]+\.(?:com|net|org|tv|news|us|co)$/i.test(l) && /Press release/.test(w)) out.push({ where: w, what: `"${l}" is a web address shown as an outlet's name.` });
     if (/^Form sent$/.test(l)) out.push({ where: w, what: `"Form sent" is listed as if it were a page. Say that no page was recorded.` });
   });
   return out;

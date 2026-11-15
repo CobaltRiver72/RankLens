@@ -24,9 +24,11 @@ assert.ok(has(f(["Your press release appeared on", "Press release", "AP News"]),
 assert.ok(has(f(["Weakest", "Weakest"]), /Two map grids are labelled "Weakest"/));
 assert.ok(has(f(["Strongest", "x", "Strongest"]), /"Strongest"/));
 assert.deepEqual(f(["Strongest", "Weakest"]), []);
-assert.ok(has(f(["Developed a new services structure for your Google listing.", "Review your Google listing against the services you offer."]), /new services structure/));
-assert.ok(has(f(["Mapped out your Google posts for the coming month.", "Prepare Google listing posts."]), /Mapped out your Google posts/));
-assert.ok(has(f(["Benchmarked your Google listing against the leading shops.", "Compare your listing with real competing shops."]), /Benchmarked/));
+const dn = (done: string, next: string) => ["2 · Our work", done, "3 · Next", next];
+assert.ok(has(f(dn("Developed a new services structure for your Google listing.", "Review your Google listing against the services you offer.")), /new services structure/));
+assert.ok(has(f(dn("Mapped out your Google posts for the coming month.", "Prepare Google listing posts.")), /Mapped out your Google posts/));
+assert.ok(has(f(dn("Benchmarked your Google listing against the leading shops.", "Compare your listing with real competing shops.")), /Benchmarked/));
+assert.deepEqual(f(dn("Benchmarked your Google listing against the leading shops.", "Use what we found about the top shops to close the gaps on your Google listing.")), [], "a new step is not a repeat");
 assert.ok(has(f(["Leads from Google visits", "2", "Leads from those visits", "5"]), /bigger than the whole/));
 assert.deepEqual(f(["Leads from Google visits", "9", "Leads from those visits", "5"]), []);
 assert.ok(has(f(["No earlier reading", "0% before"]), /No earlier reading/));
