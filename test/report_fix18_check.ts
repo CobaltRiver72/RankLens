@@ -183,6 +183,26 @@ const has = (fs: { where: string; what: string }[], re: RegExp) => fs.some((f) =
   ok("R9: the current release first; an earlier release in its own 'Earlier release (August 2026)' block with its own outlets");
 }
 
+// --- R8, option B (Kalraj 14 Nov): a client whose first tracked results are dated after the month prints no result of the month ---
+{
+  const base = buildReport(monthlyInput());
+  assert.ok(base.rankings, "fixture: the report has October ranks");
+  const withRanks = printedLines(renderReportHtml(base));
+  assert.ok(withRanks.some((l) => /^\d+ · Google results$/.test(l)), "without the rule the ranks print");
+  const held = { ...base, firstLook: { firstAt: Date.parse("2026-11-03"), searches: 2, ranks: [{ keyword: "window tint naples", google: { rank: 4, depth: 20, at: Date.parse("2026-11-03") }, map: { rank: 1, depth: 100, at: Date.parse("2026-11-03") } }], ai: [] } } as typeof base;
+  const html = renderReportHtml(held), lines = printedLines(html);
+  assert.ok(lines.some((l) => /^First look \(checked November 2026\)$/.test(l)), "the first look prints (also without AI)");
+  assert.ok(lines.some((l) => /^Your first tracked results were checked November 2026\./.test(l)));
+  for (const re of [/^\d+ · Google results$/, /^\d+ · The map$/, /^\d+ · Search results$/, /^\d+ · Your services$/, /checked \d+ Oct/, /^Map grid for /, /^(?:Top shop on the Google map|Top 3 on the Google map|First page of Google) /, /search visibility/i]) assert.ok(!lines.some((l) => re.test(l)), `no ${re} for a client under the rule`);
+  assert.deepEqual(consistencyFindings(held, html).filter((f) => /count as setup/.test(f.what)), [], "the gate is quiet when nothing of the month prints");
+  // and the gate asks when something does
+  const leaky = html.replace("</main>", `<section><div class="ey">9 · Google results</div><p>checked 30 Oct</p></section></main>`);
+  assert.ok(consistencyFindings(held, leaky).some((f) => /count as setup, and it still prints a Google results table/.test(f.what)));
+  // a client NOT under the rule is unchanged
+  assert.deepEqual(printedLines(renderReportHtml({ ...base, firstLook: undefined })), withRanks);
+  ok("R8/B: a first-look client prints no result of the month (rows, service ranks, grids, wins, score); the gate checks it; other clients are unchanged");
+}
+
 // --- R10: one row per shop ---
 {
   assert.ok(sameShop("Greeley Auto Spa", "Greeley Auto Spa / Sun Stoppers") && sameShop("Foss Audio & Tint", "Foss Audio and Tint") && sameShop("T.C. Detailing", "TC Detailing LLC") && sameShop("Ceramic Pro", "Ceramic Pro Vancouver"));

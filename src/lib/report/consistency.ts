@@ -821,10 +821,22 @@ export function storyFindings(L: readonly string[], rawHead: readonly string[]):
   // "First results are shown above" needs first results above it (a first-look block or a baseline heading)
   const fr = L.findIndex((l) => /First results are shown above/.test(l));
   if (fr >= 0 && !L.slice(0, fr).some((l) => /^First look\b|^Your \w+ baseline\b|^Starting point$|^Your first tracked results were checked /.test(l) || /^Starting point · /.test(l))) out.push({ where: at(/First results are shown above/), what: `The report says "First results are shown above" and there are none above it.` });
-  // the first look says the first results were checked AFTER the report month; the same page must not print results of the report month (R8)
+  // the first look says the first results were checked AFTER the report month: the same page must print NO result of the report month (rank rows, service ranks, map grids,
+  // a baseline, a win, a card) (FIX 18 option B, Kalraj 14 Nov)
   const late = L.map((l) => /^Your first tracked results were checked ([A-Z][a-z]+) (\d{4})/.exec(l)).find(Boolean);
   const monthName = (/^(?:.*? · )?(?:the )?([A-Z][a-z]+) \d{4} SEO report/.exec(L[0] ?? "") ?? [])[1];
-  if (late && monthName && late[1] !== monthName && L.some((l) => new RegExp(`checked \\d{1,2} ${monthName.slice(0, 3)}\\b`).test(l) || new RegExp(`^Your ${monthName} baseline\\b`).test(l))) out.push({ where: at(/^Your first tracked results were checked /), what: `The page says the first tracked results were checked in ${late[1]} ${late[2]}, and it also prints results checked in ${monthName}. The first results are either ${monthName}'s or ${late[1]}'s, not both.` });
+  if (late && monthName && late[1] !== monthName) {
+    const abbr = monthName.slice(0, 3);
+    const printed: string[] = [];
+    if (L.some((l) => /^\d+ · Google results$/.test(l))) printed.push("a Google results table");
+    if (L.some((l) => /^\d+ · The map$/.test(l))) printed.push("a map section");
+    if (L.some((l) => /^\d+ · Search results$/.test(l))) printed.push("Results by service and city");
+    if (L.some((l) => new RegExp(`checked \\d{1,2} ${abbr}\\b`).test(l))) printed.push(`a rank "checked … ${abbr}"`);
+    if (L.some((l) => new RegExp(`^Your ${monthName} baseline\\b`).test(l))) printed.push(`"Your ${monthName} baseline"`);
+    if (L.some((l) => /^Map grid for /.test(l))) printed.push("a map grid");
+    if (L.some((l) => /^(?:Top shop on the Google map|Top 3 on the Google map|First page of Google) /.test(l))) printed.push("a rank win");
+    if (printed.length) out.push({ where: at(/^Your first tracked results were checked /), what: `The page says the first tracked results were checked in ${late[1]} ${late[2]}, so ${monthName}'s own checks count as setup, and it still prints ${printed.join(", ")}. A client under that rule prints no ${monthName} result.${L.some((l) => new RegExp(`^Your ${monthName} baseline\\b`).test(l)) ? ` The heading "Your ${monthName} baseline" is a result's label: change it to "First look (checked ${late[1]} ${late[2]})".` : ""}` });
+  }
   // (4) one Weakest and one Strongest
   if ((T.match(/^Weakest$/gm) ?? []).length > 1) out.push({ where: SEC.map, what: 'Two map grids are labelled "Weakest". Label one.' });
   if ((T.match(/^Strongest$/gm) ?? []).length > 1) out.push({ where: SEC.map, what: 'Two map grids are labelled "Strongest". Label one.' });

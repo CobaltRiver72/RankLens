@@ -156,7 +156,22 @@ type PlatformCard={key:string;name:string;tag?:string;icon:string;line:string;va
 const ICONS:Record<string,string>={google:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',map:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-6.6 7-12a7 7 0 0 0-14 0c0 5.4 7 12 7 12Z" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="10" r="2.6" fill="currentColor"/></svg>',area:'<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><rect x="3" y="3" width="5" height="5" rx="1"/><rect x="9.5" y="3" width="5" height="5" rx="1"/><rect x="16" y="3" width="5" height="5" rx="1"/><rect x="3" y="9.5" width="5" height="5" rx="1"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><rect x="16" y="9.5" width="5" height="5" rx="1"/><rect x="3" y="16" width="5" height="5" rx="1"/><rect x="9.5" y="16" width="5" height="5" rx="1"/><rect x="16" y="16" width="5" height="5" rx="1"/></g></svg>',ai:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><circle cx="9" cy="10.5" r="1.3" fill="currentColor"/><circle cx="12.5" cy="10.5" r="1.3" fill="currentColor"/><circle cx="16" cy="10.5" r="1.3" fill="currentColor"/></svg>'};
 /** The four cards' numbers, from the same stored readings as the headline, rankings, map and AI sections. Exported so a check can read them. */
 /** The report as the page reads it: the package, the selection and the phone view applied (the headline is re-synced to that view's numbers). */
-export const presentedReport=(input:ClientReport):ClientReport=>withCardScore(phoneReport(applySelection(packageReport(input))));
+/**
+ * FIX 18 (Kalraj, 14 Nov 2026, option B): a report whose first tracked results are dated AFTER its month (`firstLook`, the rule in server/marketApi.mjs) holds the month's own rank checks
+ * as setup: no rank row, service rank, map grid, win, score or headline line of the month is printed; the first look is the only place ranks appear. A draft stored before the
+ * rule reached the builder is drawn the same way. Lines the owner edited into the headline are kept as written (the gate says when one prints a result).
+ */
+export function heldAsSetup(r:ClientReport):ClientReport {
+  if(!r.firstLook)return r;
+  const built=!!r.builtHeadline&&JSON.stringify(r.headline)===JSON.stringify(r.builtHeadline);
+  const rankLine=/\bpage 1\b|\btop 3\b|on the map|Google map|search visibility|\bsearches we track\b|\bbaseline\b|\bmap grid/i;
+  const local=r.local?{...r.local,grid:null as never}:r.local;
+  // an authored block that is the month's rank baseline ("Your October baseline on the Google map") is a result of the month too
+  const blocks=r.custom?.blocks?.filter(b=>!/^Your \w+ baseline\b/i.test(b.title??""));
+  const custom=r.custom&&blocks&&blocks.length!==r.custom.blocks.length?{...r.custom,blocks}:r.custom;
+  return {...r,...(custom?{custom}:{}),rankings:null as never,marketShare:undefined,...(local?{local}:{}),market:[],...(built?{headline:r.headline.filter(l=>!rankLine.test(l)),builtHeadline:r.builtHeadline!.filter(l=>!rankLine.test(l))}:{})};
+}
+export const presentedReport=(input:ClientReport):ClientReport=>withCardScore(phoneReport(applySelection(packageReport(heldAsSetup(input)))));
 /** The stored report with its score, its headline line and its goals' starting number replaced by the card-based ones (the owner's editor and the goals read the same score as the page). */
 export function cardScored(base:ClientReport):ClientReport{
   if(!base.marketShare)return base;
@@ -572,7 +587,7 @@ function leadPromise(r:ClientReport,a:ClientReport['analytics']|null|undefined):
   return promiseCovered(say,texts)?say:undefined;
 }
 export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCopy=false,internalCatalog=false):string {
-  const r=phoneReport(applySelection(packageReport(input))),editorial=r.editorial??resolveEditorial();
+  const r=phoneReport(applySelection(packageReport(heldAsSetup(input)))),editorial=r.editorial??resolveEditorial();
   const gone=[...new Set(["aiKeywords",...(r.hidden??[]),...(r.custom?.hidden??[])])];
   const kpiBlocks=(r.custom?.kpis??[]).filter(k=>Object.prototype.hasOwnProperty.call(METRICS,k.metric) && !/\b(?:links?|listings?|citations?|articles?|posts?|placements?|distribution network|publication copies|work|tasks?)\b/i.test(`${k.title??""} ${k.caption??""}`)).flatMap(k=>{const result=r.kpis?.find(x=>x.id===k.id);return result?[{id:k.id,title:k.title??"",text:"",after:k.after,html:renderKpiHtml({...k,caption:undefined},result,brand).replace(/<p class="sub">[\s\S]*?<\/p>/g,'')}]:[]});
   const custom={order:[],notes:{},charts:{donut:true,bars:true},...r.custom,hidden:gone,blocks:[...(r.custom?.blocks??[]).filter(b=>!/(?:tracking setup|not connected|agency team|unassigned|Indexing will be checked|scheduled for November|Planned outlets|Your services in Google.s own search data|AI answers for your main searches|Too few AI answers|went out today|are publishing it now|We will check where it appears)/i.test(`${b.title} ${b.text}`)).map(b=>({...b,text:String(b.text??'').split('\n').filter(l=>!/^\s*[^\n:]{2,40}:\s*$/.test(l)).join('\n')})),...kpiBlocks]}; // (FIX 17 stage 6: a block line that is only a label, "Tracking:", is not printed; nor is press wording that has gone stale)
