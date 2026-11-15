@@ -129,14 +129,14 @@ const shine = (pkg: unknown, extra: Partial<Parameters<typeof monthlyInput>[0]> 
     previousPageRows: [{ page: "https://shop.invalid/", clicks: 90, impressions: 100, position: 3 }],
     pageRows: [{ page: "https://www.shop.invalid/?utm_source=x", clicks: 40, impressions: 100, position: 3 }],
     queryRows: [{ query: "shop", branded: true, clicks: 20, impressions: 20, position: 1 }, { query: "auto detailing", clicks: 20, impressions: 80, position: 5, brandClass: "non-brand" }],
-    previousQueryRows: [{ query: "shop", branded: true, clicks: 20, impressions: 20, position: 1 }, { query: "auto detailing", clicks: 80, impressions: 80, position: 5, brandClass: "non-brand" }],
+    previousQueryRows: [{ query: "shop", branded: true, clicks: 20, impressions: 20, position: 1 }, { query: "auto detailing", clicks: 60, impressions: 80, position: 5, brandClass: "non-brand" }],
     watch: { pages: [] },
   };
   const real = groupedHonest(fell, [{ title: "Clicks from Google: 50, down 50%", why: "These readings do not tell us why this changed.", whatWeDo: "" }])!;
   assert.doesNotMatch(real.why, /Clicks from Google fell from 100 to 50/, "the card prints its own figures; the Why does not say them again (FIX 18 R4)");
   assert.match(real.why, /Most of the drop was on your home page/, "a URL variant of the home page still counts as the same page");
   assert.match(real.why, /Searches for your shop's name held steady/);
-  assert.match(real.why, /Searches for your services fell from 80 to 20 clicks/);
+  assert.match(real.why, /Searches for your services fell from 60 to 20 clicks/);
   // A cause that is recorded on the card wins over a generated one.
   const stored = groupedHonest(r, [{ ...ctr, why: "Google changed how the page appears in results on October 12." }])!;
   assert.match(stored.why, /^Google changed how the page appears/);

@@ -23,7 +23,7 @@ import { presentedReport } from "./layoutV2.ts";
 import { WORK, promiseCovered } from "./numericResults.ts";
 import { aiTotalOf } from "./aiSearch.ts";
 import { heldSteady } from "./cards.ts";
-import { internalWording, isFinishedWork, repeatsFinishedWork, sameTask, thirdPerson } from "./clientCopy.ts";
+import { internalWording, isFinishedWork, NEXT_STEP_AFTER, plainStep, repeatsFinishedWork, sameTask, taskOf, thirdPerson } from "./clientCopy.ts";
 
 /** Bumped when the checks change: a stored result of an older version is worked out again (the build keeps no stale "no findings"). */
 export const CONSISTENCY_VERSION = 4;
@@ -595,6 +595,8 @@ function honestPart({ L, head, r }: Ctx): ConsistencyFinding[] {
     }
     // what we do promises no work that Next priorities does not name
     const next = sectionRange(L, /^\d+ · Next$/, [/^\d+ · /, /^Part 2/]).filter((l) => !/^\d+ · /.test(l));
+    // a stray promise line in the section (the leads "Next month, we will review …") is a promise too
+    for (const l of S) if (/^(?:Next month, )?we will\b/i.test(l) && l !== line && WORK.test(l) && !promiseCovered(l, next)) out.push({ where: `${SEC.honest} and Next priorities`, what: `The honest part promises "${clip(l)}" but Next priorities does not name that work.` });
     for (const x of doing.split(/(?<=[.!?])\s+/).filter((y) => WORK.test(y))) {
       if (!promiseCovered(x, next)) out.push({ where: `${SEC.honest} and Next priorities`, what: `What we do promises "${clip(x)}" but Next priorities does not name that work.` });
     }
@@ -801,7 +803,13 @@ export function storyFindings(L: readonly string[], rawHead: readonly string[]):
   ];
   for (const [re, what] of PATTERNS) {
     const m = re.exec(T);
-    if (m) out.push({ where: at(new RegExp(m[0].split("\n")[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))), what: `The report ${what}.` });
+    if (!m) continue;
+    // say exactly which line, in which section, and what to change it to (the line may be the owner's own words: it is never rewritten here)
+    const hit = m[0].split("\n")[0];
+    const li = L.findIndex((l) => l.includes(hit));
+    const sentence = li < 0 ? "" : (L[li].split(/(?<=[.!?])\s+/).find((x) => x.includes(hit)) ?? L[li]);
+    const suggestion = sentence ? plainStep(sentence) : "";
+    out.push({ where: li < 0 ? "The report" : sectionOf(LL, li), what: `The report ${what}.${sentence ? ` The line is "${clip(sentence, 160)}".${suggestion && suggestion !== sentence ? ` Change it to, for example, "${clip(suggestion, 160)}".` : " Reword it in plain words or take the sentence out."}` : ""}` });
   }
   // "local TV news sites" is true only for two or more TV stations: count the stations the press section lists
   if (/local TV news sites/.test(T)) {
@@ -826,7 +834,7 @@ export function storyFindings(L: readonly string[], rawHead: readonly string[]):
   const seen = new Set<string>();
   for (const line of next) for (const sentence of line.split(/(?<=[.!?])\s+/)) {
     const d = repeatsFinishedWork(sentence, done);
-    if (d && !seen.has(sentence)) { seen.add(sentence); out.push({ where: "Next priorities", what: `"${clip(sentence, 90)}" is the same task, at the same stage, as the finished work "${clip(d, 70)}". A priority says what is new.` }); }
+    if (d && !seen.has(sentence)) { seen.add(sentence); const fix = NEXT_STEP_AFTER[taskOf(sentence) ?? ""]; out.push({ where: "Next priorities", what: `"${clip(sentence, 90)}" is the same task, at the same stage, as the finished work "${clip(d, 70)}". A priority says what is new.${fix ? ` Reword it as the step that follows, for example "${fix}"` : " Reword it as the step that follows, or take it out."}` }); }
   }
   // (6) a part cannot be bigger than the whole; the evidence is checked in `listing` below with the numbers
   const a = /Leads from those visits\n(\d+)/.exec(T), g = /Leads from Google visits\n(\d+)/.exec(T);
@@ -847,6 +855,26 @@ function smallThings({ L }: Ctx): ConsistencyFinding[] {
     if (/^[a-z0-9-]+\.(?:com|net|org|tv|news|us|co)$/i.test(l) && /Press release/.test(w)) out.push({ where: w, what: `"${l}" is a web address shown as an outlet's name.` });
     if (/^Form sent$/.test(l)) out.push({ where: w, what: `"Form sent" is listed as if it were a page. Say that no page was recorded.` });
   });
+  return out;
+}
+
+/** FIX 18 R7: the pages of "Google results by page" against the site totals of the same section: a page bigger than the whole is a finding; pages that add up to more than the whole need the line that says they are counted on their own. */
+function pageRowsVsTotals({ L }: Ctx): ConsistencyFinding[] {
+  const S = sectionRange(L, /^\d+ · Google search/, [/^\d+ · /, /^Part 2/]);
+  const at = S.indexOf("Google results by page");
+  if (at < 0) return [];
+  const n = (re: RegExp) => { const i = S.findIndex((l, k) => re.test(l) && /^[\d,]+$/.test(S[k + 1] ?? "")); return i < 0 ? null : toNum(S[i + 1]); };
+  const tClicks = n(/^Clicks$/), tShown = n(/^Times shown$/);
+  const heads = ["Page", "Clicks", "Times shown", "Clicked", "Average place"].filter((h) => S.slice(at + 1, at + 7).includes(h));
+  const w = heads.length;
+  const rows: string[][] = [];
+  for (let i = at + 1 + w; i + w <= S.length && /^[\d,]+$/.test(S[i + 1] ?? ""); i += w) rows.push(S.slice(i, i + w));
+  const col = (name: string) => heads.indexOf(name);
+  const out: ConsistencyFinding[] = [];
+  const said = S.some((l) => /counts each page on its own/.test(l));
+  const clicks = rows.reduce((a, r) => a + (col("Clicks") >= 0 ? toNum(r[col("Clicks")]) : 0), 0);
+  if (tClicks != null && col("Clicks") >= 0 && clicks > tClicks && !said) out.push({ where: SEC.search, what: `The pages add up to ${clicks} clicks and the site total is ${tClicks}, and the page does not say pages are counted on their own.` });
+  if (tShown != null && col("Times shown") >= 0) for (const r of rows) if (toNum(r[col("Times shown")]) > tShown) out.push({ where: SEC.search, what: `"${r[0]}" is shown ${r[col("Times shown")]} times, more than the whole site (${tShown}).` });
   return out;
 }
 
@@ -876,6 +904,7 @@ const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
   ["wording", wording],
   ["story", ({ L, rawHead }) => storyFindings(L, rawHead)],
   ["small things", smallThings],
+  ["page rows vs totals", pageRowsVsTotals],
 ];
 
 /**

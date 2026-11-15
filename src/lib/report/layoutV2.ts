@@ -11,7 +11,7 @@ import {cleanPriorities,internalWording} from './clientCopy.ts';
 import {visibilityScore,moveOf,type ScoreKey} from './visibilityScore.ts';
 import {mapReadRows,mapTop3Reading} from './mapDefinition.ts';
 import {fitToTotals, FORM_SENT} from "./leadPages.ts";
-import {positionText,uniqueRankRows,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,methodFreeText} from './numericResults.ts';
+import {positionText,uniqueRankRows,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,methodFreeText,promiseCovered} from './numericResults.ts';
 import { authoredResultBlock } from './authoredResults.ts';
 import { cloudDone, cloudPriority } from './cloudWords.ts';
 import { competingShop, marketWin, priorityHope, clientResultText } from './resultWords.ts';
@@ -123,8 +123,12 @@ function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{
   const once=entries.filter(e=>keep.has(e));
   const realHeadline=(h:string)=>{const t=cleanHeadline(h);return t&&!/^press release$/i.test(t)?t:'';};
   // each release's title carries its month when there are several, so an August title is never read as November's
-  const shownCampaigns=[...new Map(once.map(e=>[e.c.releaseId,e.c])).values()].filter(c=>realHeadline(c.headline));
-  const headlines=shownCampaigns.map(c=>shownCampaigns.length>1?`${new Date(c.campaignMonth+'-01T00:00:00Z').toLocaleDateString('en-US',{month:'long',year:'numeric',timeZone:'UTC'})}: ${realHeadline(c.headline)}`:realHeadline(c.headline));
+  // FIX 18 (R9): one release's outlets are never mixed with another's. The newest release (by its campaign month) is "Your press release appeared on" with its own outlets;
+  // each earlier release is its own small block, "Earlier release (August 2026)", with its own outlets, after it.
+  const monthWords=(m:string)=>new Date(m+'-01T00:00:00Z').toLocaleDateString('en-US',{month:'long',year:'numeric',timeZone:'UTC'});
+  const newestMonth=once.map(e=>e.c.campaignMonth).sort().pop()??'';
+  const current=once.filter(e=>e.c.campaignMonth===newestMonth),earlier=once.filter(e=>e.c.campaignMonth!==newestMonth);
+  const headlinesOf=(list:typeof once)=>[...new Map(list.map(e=>[e.c.releaseId,e.c])).values()].filter(c=>realHeadline(c.headline)).map(c=>realHeadline(c.headline));
   const linkOf=({c,p}:typeof entries[number])=>{
     const url=normalizeSyndicationUrl(p.url)!;
     const stored=p.logoAsset;
@@ -138,7 +142,9 @@ function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{
     const campaign=parts.join(' · ');
     return `<a class="publication-outlet" data-report-key="${esc(publicationCardKey(c.releaseId,url))}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${logo}<span>${E(outletDisplayName(p.outlet,url))}${campaign?`<small>${campaign}</small>`:''}${indexing?`<small>${esc(indexing)}</small>`:''}</span></a>`;
   };
-  return once.length?`<div class="publication-campaign" data-report-key="publication-gallery"><h3 class="s">Your press release appeared on</h3>${headlines.map(h=>`<p class="publication-headline">${E(h)}</p>`).join('')}<div class="publication-highlight"><div class="publication-outlets">${once.map(linkOf).join('')}</div></div></div>`:'';
+  const block=(list:typeof once,key:string,title:string)=>`<div class="publication-campaign" data-report-key="${key}"><h3 class="s">${title}</h3>${headlinesOf(list).map(h=>`<p class="publication-headline">${E(h)}</p>`).join('')}<div class="publication-highlight"><div class="publication-outlets">${list.map(linkOf).join('')}</div></div></div>`;
+  const earlierBlocks=[...new Set(earlier.map(e=>e.c.campaignMonth))].sort().reverse().map(m=>block(earlier.filter(e=>e.c.campaignMonth===m),`publication-earlier-${m}`,`Earlier release (${E(monthWords(m))})`)).join('');
+  return once.length?block(current,'publication-gallery','Your press release appeared on')+earlierBlocks:'';
 }
 
 // The "SERP" in the map card title is written with an entity for the same reason (the wording pass turns "SERP" into "Google's results").
@@ -368,7 +374,11 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
   // (a duplicate page the site's editor made, "Copy of ceramic coating", is not a page of the shop's to report on)
   const pageRows=mergePageRows((s?.pageRows??[]).filter(p=>!/(?:^|[\/_-])copy-of-|[-_]copy(?:-\d+)?\/?$/i.test(p.page)&&!isSystemPage(p.page))).sort((a,b)=>b.clicks-a.clicks||b.impressions-a.impressions).slice(0,8);
   const pageNames=pageLabels(pageRows.map(p=>p.page),pg=>pageName(pg,{cap:true}));
-  const pageEvidence=pageRows.length?`<h3 class="s">Google results by page</h3>${table(["Page","Clicks","Times shown","Clicked","Average place"],pageRows.map((p,i)=>row([E(pageNames[i]),num(p.clicks),num(p.impressions),`${num(p.impressions?p.clicks/p.impressions*100:0,1)}%`,num(p.position,1)])).join(""))}`:"";
+  // FIX 18 R7: Search Console counts a page on its own: the rows can add up to more than the site's clicks (a visit counted under two address spellings) and a search can show
+  // two pages, so the pages' times shown add up to more than the site's. That is said. A single page shown more often than the whole site cannot be true: that column is not printed.
+  const overShown=!!s&&pageRows.some(p=>p.impressions>s.totals.impressions),overClicks=!!s&&pageRows.reduce((n,p)=>n+p.clicks,0)>s.totals.clicks,overSum=!!s&&pageRows.reduce((n,p)=>n+p.impressions,0)>s.totals.impressions;
+  const pageNote=overShown||overClicks||overSum?`<p class="small">Search Console counts each page on its own, so the pages can add up to more than the whole site${overShown?"; the times shown per page are left out because one page is shown more often than the site total":""}.</p>`:"";
+  const pageEvidence=pageRows.length?`<h3 class="s">Google results by page</h3>${overShown?table(["Page","Clicks","Clicked","Average place"],pageRows.map((p,i)=>row([E(pageNames[i]),num(p.clicks),`${num(p.impressions?p.clicks/p.impressions*100:0,1)}%`,num(p.position,1)])).join("")):table(["Page","Clicks","Times shown","Clicked","Average place"],pageRows.map((p,i)=>row([E(pageNames[i]),num(p.clicks),num(p.impressions),`${num(p.impressions?p.clicks/p.impressions*100:0,1)}%`,num(p.position,1)])).join(""))}${pageNote}`:"";
   if (s) add("search","Google search","What Google sent you",`<p class="sub">Clicks are people who tapped your site in Google's results.</p>${tiles(tile("Clicks",num(s.totals.clicks),change(s.vsPrevious?.clicks),"clicks")+tile("Times shown",num(s.totals.impressions),change(s.vsPrevious?.impressions),"impressions")+tile("Shown and clicked",s.totals.ctr==null?"Not available yet":`${num(s.totals.ctr*100,1)}%`,change(s.totals.ctr==null||s.previous?.ctr==null?null:pointChange(s.totals.ctr*100,s.previous.ctr*100),false," points"),"ctr")+tile("Average place",num(s.totals.position,1),change(s.vsPrevious?.position,true,s.vsPrevious?.position!=null&&s.vsPrevious.position>0?" places worse":" places better"),"position"))}<p class="small">Average place is where your site appeared in Google on average, over everyone who searched and on every device (Google Search Console). It is a different measure from the tracked ranks under Google results, which are one search checked on one day.</p><h3 class="s">Top searches that found you</h3>${s.topQueries.filter(q=>!/^\s*(?:site|inurl|intitle|intext|cache|related|link|filetype):/i.test(q.query)).length?table(["Search","Clicks","Times shown","Average place"],s.topQueries.filter(q=>!/^\s*(?:site|inurl|intitle|intext|cache|related|link|filetype):/i.test(q.query)).map(q=>row([`${E(q.query)}`,num(q.clicks),num(q.impressions),num(q.position,1)])).join("")):empty("No local searches were recorded this month.")}${pageEvidence}${source(`Google Search Console. ${period(s.period)}. Far-away searches outside your area are left out of this table. Totals include all searches. Changes compare monthly totals. Earlier period: ${period(s.previousPeriod)}. Pacific source days; all recorded devices.`)}`);
   else add("search","Google search","What Google sent you",empty(clientReason(r.dataStates?.search?.reason,"No eligible Google Search Console source period is available for this month.")));
   const webLinkTable=(items:NonNullable<ClientReport['links']>['items'])=>table(["Website","Points to","Link words","Dated evidence"],items.map(l=>row([E(l.vendor),E(pageName(l.target,{cap:true})),E(l.anchor),E(`${l.dateBasis??"Recorded date"}: ${day(l.evidenceOn??l.liveAt)}`)])).join(""));
@@ -554,6 +564,13 @@ section,table,.tiles,.cards,.steps,.grids,.prcard,.vis{min-width:0}td,th{overflo
 }
 `;
 /** Same renderer serves the app, shared pages, HTML exports and headless PDF. */
+/** The leads "Next month we will review …" line, only when a Next priority names that work (FIX 18 R4: a promise of work is never printed unless the priorities say it). */
+function leadPromise(r:ClientReport,a:ClientReport['analytics']|null|undefined):string|undefined {
+  const say=leadDropAction(a)?.whatWeDo;
+  if(!say)return undefined;
+  const texts=cleanPriorities(resolvedCards(r).priorities,{done:[],clientName:r.client.name,owner:!!r.custom?.priorities}).cards.map(c=>c.text);
+  return promiseCovered(say,texts)?say:undefined;
+}
 export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCopy=false,internalCatalog=false):string {
   const r=phoneReport(applySelection(packageReport(input))),editorial=r.editorial??resolveEditorial();
   const gone=[...new Set(["aiKeywords",...(r.hidden??[]),...(r.custom?.hidden??[])])];
@@ -597,7 +614,7 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   const glossaryEdits = (edits:Record<string,unknown> | undefined) => Object.fromEntries(Object.entries(edits??{}).filter(([key])=>/^glossary(?:Label|Title|Entry\.)/.test(key)&&!key.startsWith("glossaryEntry.cloud%20links")&&!key.startsWith("glossaryEntry.search%20visibility")));
   const finalGlossary=automaticCopy||!glossary?glossary:reportCopy(glossary,glossaryEdits(r.custom?.clientContent??r.custom?.content) as never,glossaryEdits(r.custom?.draftContent) as never).html;
   const result=clientResultText(part2Toc(html).replace("<!--report:glossary-->",finalGlossary),r.setup?.services.map(s=>s.name)).replace(/—|&mdash;|&#8212;/g,",");
-  const finished=internalCatalog ? part2Toc(catalogHtml).replace("<!--report:glossary-->",glossary) : clientPresentationHtml(workMonthHtml(dedupeWorkList(clientWorkVolumeHtml(result))),r.startedOn,r.month,gone.includes('search')?undefined:r.search?.period,leadDropAction(gone.includes('analytics')?null:r.analytics)?.whatWeDo,!gone.includes('marketShare')&&!!r.marketShare&&!r.marketShare.scorePending,!gone.includes('ai')&&!!r.ai,!gone.includes('analytics')&&r.analytics&&((r.analytics.leadEvents?.length??0)>0||r.analytics.leads!=null)?leadRateWords(r.analytics).detail:undefined,page1Words(r.rankings?.summary),r.publicationCampaigns?.some(c=>c.campaignMonth===r.month&&c.placements.length>0),!!r.aiOff);
+  const finished=internalCatalog ? part2Toc(catalogHtml).replace("<!--report:glossary-->",glossary) : clientPresentationHtml(workMonthHtml(dedupeWorkList(clientWorkVolumeHtml(result))),r.startedOn,r.month,gone.includes('search')?undefined:r.search?.period,leadPromise(r,gone.includes('analytics')?null:r.analytics),!gone.includes('marketShare')&&!!r.marketShare&&!r.marketShare.scorePending,!gone.includes('ai')&&!!r.ai,!gone.includes('analytics')&&r.analytics&&((r.analytics.leadEvents?.length??0)>0||r.analytics.leads!=null)?leadRateWords(r.analytics).detail:undefined,page1Words(r.rankings?.summary),r.publicationCampaigns?.some(c=>c.campaignMonth===r.month&&c.placements.length>0),!!r.aiOff);
   const aiClean=r.aiOff&&!internalCatalog?stripAiHtml(finished,t=>hasAiTrace(r.client?.name?t.split(r.client.name).join(' '):t)):finished;
   // The last pass: inside one card or section a sentence that repeats an earlier one exactly is left out (never reworded; the owner headline is still a token here).
   // Pointers to parts of the page are checked again here: the AI guard above can remove a part (an AI-off client's "Your October baseline in AI answers") that a

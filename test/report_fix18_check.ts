@@ -40,14 +40,15 @@ const has = (fs: { where: string; what: string }[], re: RegExp) => fs.some((f) =
   // Saints: clicks ROSE 36%, visits rose 77.8%, only the times shown dipped: never "fewer clicks"
   const saints = visitsUp(withS(136, 100, 36, 77.8), ["impressions"], ["Times shown in Google: 6,947, down 7.8%"]);
   assert.doesNotMatch(saints, /fewer clicks/);
-  assert.match(saints, /Clicks from Google search rose 36%, and visits from Google rose 77\.8% in Google Analytics\. Only the times your site was shown dipped\./);
+  assert.match(saints, /Clicks from Google search rose 36%, and visits from Google rose 77\.8% in Google Analytics\. The times your site was shown dipped \(clicks did not\)\./);
   assert.match(visitsUp(withS(70, 100, -30, 50), ["clicks"], []), /so this is fewer clicks from Google search/, "when clicks did fall");
   // brand math: a segment bigger than the site is not said; "Together" is the sum of the parts said
   const seg = (now: [number, number], before: [number, number], total: [number, number]) => ({ ...withS(total[1], total[0], 0, 0), search: { ...withS(total[1], total[0], 0, 0).search!, queryRows: [{ query: "shop", branded: true, clicks: now[0], impressions: 1, position: 1 }, { query: "tint", clicks: now[1], impressions: 1, position: 1, brandClass: "non-brand" }], previousQueryRows: [{ query: "shop", branded: true, clicks: before[0], impressions: 1, position: 1 }, { query: "tint", clicks: before[1], impressions: 1, position: 1, brandClass: "non-brand" }] } }) as typeof base;
-  assert.equal(searchDecline(seg([27, 14], [61, 28], [196, 130])).why, "Searches for your shop's name fell from 61 to 27 clicks. Searches for your services fell from 28 to 14 clicks.", "parts that fit inside the site's own clicks are said");
-  const eclipse = searchDecline(seg([35, 99], [57, 97], [154, 136])).why;
+  assert.equal(searchDecline(seg([60, 30], [100, 40], [196, 130])).why, "Searches for your shop's name fell from 100 to 60 clicks. Searches for your services fell from 40 to 30 clicks. These are the searches Search Console lists by name; it leaves some out, so they are not all of your clicks.", "parts that fit inside the site's own clicks are said");
+  const eclipse = searchDecline(seg([35, 60], [57, 59], [154, 136])).why;
   assert.match(eclipse, /That is 22 clicks, more than the 18 the whole site lost, because other searches gained 4\./, eclipse);
   assert.doesNotMatch(searchDecline(seg([200, 14], [260, 28], [196, 130])).why, /fell from 260/, "a segment bigger than the whole site is a different count: not said");
+  assert.equal(searchDecline(seg([27, 14], [61, 28], [196, 130])).why, "", "Alta Mere: Search Console lists 45% of last month's clicks and 32% of this month's: two different samples are not compared");
   ok("R4: 'fewer clicks' only when clicks fell; a part is never bigger than the whole; Together is the sum of the parts");
   // tiny changes are not dips
   const dips = (r: typeof base) => autoCards(r).drops.map((d) => d.title);
@@ -142,6 +143,16 @@ const has = (fs: { where: string; what: string }[], re: RegExp) => fs.some((f) =
   ok("gate: story rules read the task, the stations, the sets and the rows, not the words");
 }
 
+// --- R7: pages against the site totals ---
+{
+  const search = (extra: string) => `<html><head><title>x</title></head><body><section><div class="ey">5 · Google search</div><div class="tile"><div class="lab">Clicks</div><div class="num">100</div><div class="small">x</div></div><div class="tile"><div class="lab">Times shown</div><div class="num">1,000</div><div class="small">x</div></div><h3>Google results by page</h3><table><thead><tr><th>Page</th><th>Clicks</th><th>Times shown</th><th>Clicked</th><th>Average place</th></tr></thead><tbody><tr><td>Home page</td><td>70</td><td>900</td><td>7%</td><td>3</td></tr><tr><td>Other page</td><td>40</td><td>300</td><td>13%</td><td>5</td></tr></tbody></table>${extra}</section></body></html>`;
+  const g = (h: string) => consistencyFindings({ headline: [], client: { name: "x" }, month: "2026-10" } as never, h).map((f) => f.what);
+  assert.ok(g(search("")).some((x) => /pages add up to 110 clicks and the site total is 100/.test(x)));
+  assert.deepEqual(g(search('<p class="small">Search Console counts each page on its own, so the pages can add up to more than the whole site.</p>')).filter((x) => /pages add up/.test(x)), []);
+  assert.ok(g(search("").replace("<td>900</td>", "<td>1,200</td>")).some((x) => /is shown 1,200 times, more than the whole site \(1000\)|more than the whole site/.test(x)));
+  ok("R7: pages that add up to more than the site need the line that says so; a page shown more than the whole site is a finding");
+}
+
 // --- R14: leads rows make the whole; a visit can bring two leads ---
 {
   const { fitToTotals } = await import("../src/lib/report/leadPages.ts");
@@ -150,6 +161,26 @@ const has = (fs: { where: string; what: string }[], re: RegExp) => fs.some((f) =
   assert.equal(fit.rows[fit.rows.length - 1].label, "Other pages");
   assert.match(fit.note, /A visit can bring more than one lead/);
   ok("R14: the leads table adds up to the tile; 2 leads from 1 visit is explained");
+}
+
+// --- R9: an earlier release is its own block, never one mixed list ---
+{
+  const r = buildReport(monthlyInput());
+  const pl = (outlet: string, host: string) => ({ outlet, url: `https://${host}/story`, indexing: [] });
+  r.pr = { releases: [{ headline: "News", status: "published", placements: 3, live: 3, independentSources: 3 }], spend: "", summary: "" };
+  r.publicationCampaigns = [
+    { releaseId: "aug", campaignMonth: "2026-08", headline: "Shop Offers Tint in August", placements: [pl("USA Today", "usatoday.com"), pl("Telegraph Herald", "thmedia.com")], indexing: [] },
+    { releaseId: "nov", campaignMonth: "2026-10", headline: "Shop Opens Second Location", placements: [pl("AP News", "apnews.com"), pl("StreetInsider", "streetinsider.com")], indexing: [] },
+  ] as never;
+  const l = printedLines(renderReportHtml(r));
+  const press = l.slice(l.findIndex((x) => /· Press release and links$/.test(x)));
+  const at = (re: RegExp) => press.findIndex((x) => re.test(x));
+  assert.ok(at(/^Your press release appeared on$/) >= 0 && at(/^Earlier release \(August 2026\)$/) > at(/^Your press release appeared on$/), "the newest release first, the earlier one in its own block");
+  const cur = press.slice(at(/^Your press release appeared on$/), at(/^Earlier release/)).join(" ");
+  const earlier = press.slice(at(/^Earlier release/)).join(" ");
+  assert.ok(/AP News/.test(cur) && !/USA Today|Telegraph/.test(cur) && /USA Today/.test(earlier) && !/AP News|StreetInsider/.test(earlier.split("Google Business")[0]), "each release has its own outlets");
+  assert.ok(/Shop Opens Second Location/.test(cur) && /Shop Offers Tint in August/.test(earlier));
+  ok("R9: the current release first; an earlier release in its own 'Earlier release (August 2026)' block with its own outlets");
 }
 
 // --- R10: one row per shop ---
