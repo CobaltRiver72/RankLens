@@ -258,6 +258,15 @@ function mapSection({ L }: Ctx): ConsistencyFinding[] {
   if (S.some((l) => /Before and after use matching grids/.test(l)) && !S.some((l) => /^After · /.test(l))) out.push({ where: SEC.map, what: `The map says "Before and after use matching grids" but no grid is an "After": there is only a starting point.` });
   // a search that is top 3 on the map in the Google results table (the shop's own spot) beside a grid under 70% says why (one spot against the whole area)
   const table = sectionRange(L, /^\d+ · Google results/, [/^\d+ · /]);
+  // a map note may only cite a reading the page shows: the search it names is a row of the Google results table (FIX 18 R2, batch 7)
+  const inGoogleTable = (kw: string) => table.some((l) => l.toLowerCase() === kw.toLowerCase() || l.toLowerCase().startsWith(`${kw.toLowerCase()} (`));
+  cards.forEach((c, n) => {
+    const end = Math.min(S.length, n + 1 < cards.length ? cards[n + 1].at : c.at + 16);
+    const note = S.slice(c.at, end).find((l) => /this search is (?:the top shop on the map|#\d on the map)/.test(l));
+    if (note && c.keyword && !inGoogleTable(c.keyword)) {
+      out.push({ where: `${SEC.map} and ${SEC.rankings}`, what: `The map note for "${c.keyword}" says "${note.replace(/ That is the map.*$/, "")}" but this search is not a row of the Google results table: add the search to that table or remove the note.` });
+    }
+  });
   for (const c of cards) {
     if (!c.keyword || c.share >= 70) continue;
     const at = table.findIndex((l) => l.toLowerCase() === c.keyword.toLowerCase() || l.toLowerCase().startsWith(`${c.keyword.toLowerCase()} (`));

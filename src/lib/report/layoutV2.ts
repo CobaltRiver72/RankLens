@@ -399,9 +399,10 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
       const inTable=!curatedRankTable?rankRows.filter(same):[],reads=inTable.length?inTable:uniqueRankRows(r.rankings?.keywords??[]).filter(same);
       // FIX 18 R3: any search that is in the top 3 on the map from the shop's own spot (not only #1) beside a grid under GRID_NOTE_BELOW% gets the note.
       const spot=reads.length>0&&reads.every(k=>k.mapRead!==false&&k.map.end!=null&&k.map.end>=1&&k.map.end<=3)?Math.max(...reads.map(k=>k.map.end as number)):null;
-      const topShop=spot!=null&&p.now.shareTop3!=null&&(weak||p.now.shareTop3<GRID_NOTE_BELOW);
+      // FIX 18 R2 (batch 7): a map note only cites a reading the page shows: no row of the Google results table for this search, no note.
+      const topShop=spot!=null&&inTable.length>0&&p.now.shareTop3!=null&&(weak||p.now.shareTop3<GRID_NOTE_BELOW);
       const place=spot===1?"the top shop on the map":`#${spot} on the map (top 3)`;
-      const why=topShop?`<p class="sub">${inTable.length?`In the Google results table this search is ${place}.`:`Checked from your shop's own spot, this search is ${place}.`} That is the map as seen from your shop's own spot. This grid checks spots all around it, and here you are in the top 3 at ${p.now.shareTop3}% of them.</p>`:"";
+      const why=topShop?`<p class="sub">In the Google results table this search is ${place}. That is the map as seen from your shop's own spot. This grid checks spots all around it, and here you are in the top 3 at ${p.now.shareTop3}% of them.</p>`:"";
       // a scan that read only some of its spots (Mr. Dentless "ceramic coating greeley": 24 of 49): say so, so the grey dots are not read as misses
       const partial=p.now.spots&&p.now.spots<p.now.size*p.now.size?`<p class="sub">Only ${p.now.spots} of the ${p.now.size*p.now.size} spots were read in this scan. The grey dots are spots that were not read, and they are not counted.</p>`:"";
       return `<div class="gcard">${tags}<h3>${E(p.keyword)}</h3><div class="${before?"grid-pair":"grid-single"}">${before?one(before,"Before"):""}${one(p.now,preview?"Later preview, starting point; outside this month":before?"After":startMonth&&p.now.day.slice(0,7)>startMonth?"First scan":"Starting point")}</div>${partial}${why}</div>`;

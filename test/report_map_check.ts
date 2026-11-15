@@ -10,7 +10,7 @@ import { localHeadline } from "../src/lib/report/local.ts";
 import { syncHeadlineNumbers } from "../src/lib/report/headlineNumbers.ts";
 import { top3Spots, type ReportGridPicture } from "../src/lib/report/gridPicture.ts";
 import { consistencyFindings, printedLines, storyFindings } from "../src/lib/report/consistency.ts";
-import { displayedRankRows } from "../src/lib/report/numericResults.ts";
+import { displayedRankRows, gridNoteSearches } from "../src/lib/report/numericResults.ts";
 import { platformCardValues } from "../src/lib/report/layoutV2.ts";
 import { autoCards } from "../src/lib/report/cards.ts";
 
@@ -108,17 +108,27 @@ const tags = (lines: string[]) => mapLines(lines).filter((l) => /^(?:Main search
   ok("a search that is the top shop in the table and the weakest grid says why (one spot, the whole area); the gate asks for it");
 }
 
-// --- FIX 18 R2: the note names the Google results table only for a search that is a row of it ---
+// --- FIX 18 R2 (batch 7): a map note only cites a reading the page shows ---
 {
   const r = withPics([pic("window tint naples", 1, 9), pic("ceramic coating naples", 9, 9)]);
+  // the grid's search has a shop-spot reading but the selection would not list it: the table lists it, so the note can cite the table
+  const sparse = { ...r, rankings: { ...r.rankings!, keywords: [...r.rankings!.keywords, ...["a one", "b two", "c three", "d four"].map((k, i) => ({ ...r.rankings!.keywords[0], keyword: k, google: { ...r.rankings!.keywords[0].google, end: 30 + i }, map: { ...r.rankings!.keywords[0].map, end: 20 + i } }))] } } as typeof r;
+  assert.ok(gridNoteSearches(sparse).includes("window tint naples"), "fixture: the grid search has a shop-spot top 3 reading and a grid under 70%");
+  assert.ok(displayedRankRows(sparse).some((k) => k.keyword === "window tint naples"), "the table lists the search the map note cites");
+  const lines = L(sparse);
+  assert.ok(mapLines(lines).some((l) => /In the Google results table this search is the top shop on the map\./.test(l)));
+  assert.deepEqual(consistencyFindings(sparse, renderReportHtml(sparse)).filter((f) => /not a row of the Google results table/.test(f.what)), []);
+  // the owner hid that row: no table row, no note (never "checked from your shop's own spot")
   const hidden = { ...r, custom: { ...(r.custom ?? { order: [], notes: {}, charts: { donut: true, bars: true } }), content: { "rankings/table/tbody/row.window-tint-naples-x": { hidden: true } } } } as typeof r;
-  const rows = displayedRankRows(hidden).map((k) => k.keyword);
-  assert.ok(!rows.includes("window tint naples"), "fixture: the table does not show this search");
-  const lines = L(hidden);
-  assert.ok(!mapLines(lines).some((l) => /In the Google results table this search is the top shop/.test(l)), "no pointer to a row that is not there");
-  assert.ok(mapLines(lines).some((l) => /Checked from your shop's own spot, this search is the top shop on the map\./.test(l)), "explained in place instead");
-  assert.deepEqual(storyFindings(lines, []).filter((f) => /not a row of that table/.test(f.what)), []);
-  ok("R2: a map note never points to a table row that is not there; it explains in place");
+  assert.ok(!displayedRankRows(hidden).some((k) => k.keyword === "window tint naples"), "fixture: the table does not show this search");
+  const gone = L(hidden);
+  assert.ok(!mapLines(gone).some((l) => /this search is the top shop|own spot/.test(l)), "no note for a search that is not a row");
+  assert.deepEqual(consistencyFindings(hidden, renderReportHtml(hidden)).filter((f) => /not a row of the Google results table/.test(f.what)), []);
+  // the gate catches a note that cites a missing row
+  const faked = renderReportHtml(hidden).replace(/(<h3>window tint naples<\/h3>[\s\S]*?<\/div><\/div>)(<\/div>)/, `$1<p class="sub">In the Google results table this search is the top shop on the map. That is the map as seen from your shop's own spot.</p>$2`);
+  assert.ok(faked !== renderReportHtml(hidden), "fixture: note inserted");
+  assert.ok(consistencyFindings(hidden, faked).some((f) => /not a row of the Google results table/.test(f.what)), JSON.stringify(consistencyFindings(hidden, faked)));
+  ok("R2: the table lists a search whose grid note cites it; no row, no note; the gate catches a note with no row");
 }
 
 // --- before and after only when there is an after ---

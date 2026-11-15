@@ -35,6 +35,17 @@ export function uniqueRankRows(rows:readonly KeywordRank[]):KeywordRank[]{
  }
  return [...by.values()];
 }
+/**
+ * FIX 18 R2: a map grid under 70% whose search is top 3 on the map from the shop's own spot says why on the grid ("In the Google results table this search is ..."). That note may
+ * only cite a reading the page shows, so the table shows that search: these are the grid searches (shop-spot reading in the top 3, grid under 70%) the table must list.
+ */
+export function gridNoteSearches(r:ClientReport):string[]{
+ const all=uniqueRankRows(r.rankings?.keywords??[]);
+ return (r.local?.grid?.pictures??[]).filter(p=>p.now.day.slice(0,7)<=r.month&&p.now.shareTop3!=null&&p.now.shareTop3<70).map(p=>p.keyword).filter(kw=>{
+  const reads=all.filter(k=>key(k.keyword)===key(kw));
+  return reads.length>0&&reads.every(k=>k.mapRead!==false&&k.map.end!=null&&k.map.end>=1&&k.map.end<=3);
+ });
+}
 /** Keep deliberate owner row omissions while subjects gain their city label. */
 export function displayedRankRows(r:ClientReport):KeywordRank[]{
  const edits={...r.custom?.content,...r.custom?.clientContent,...r.custom?.draftContent};
@@ -43,7 +54,7 @@ export function displayedRankRows(r:ClientReport):KeywordRank[]{
  const rows=uniqueRankRows(r.rankings?.keywords??[]).filter(k=>!hidden.some(id=>[k.keyword,k.keyword+' main'].some(q=>id.startsWith('rankings/table/tbody/row.'+slug(q)+'-'))));
  // A saved explicit include or pin is a deliberate owner selection and stays visible.
  const selection=r.custom?.selection?.rankings;
- const explicit=new Set([...(selection?.include??[]),...(selection?.pin??[])].map(key));
+ const explicit=new Set([...(selection?.include??[]),...(selection?.pin??[]),...gridNoteSearches(r)].map(key));
  const groups=(r.setup?.services??[]).map(s=>new Set([s.query,...s.queries??[]].filter((q):q is string=>!!q).map(key)));
  const assigned=new Set<KeywordRank>(),shown=new Set<KeywordRank>();
  const score=(row:KeywordRank)=>{
