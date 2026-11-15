@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 
-process.env.MAX_OPENAI_USD_PER_DAY = "0.1"; // read when the guard is created
+process.env.MAX_OPENAI_USD_PER_DAY = "5"; // read when the guard is created (gpt-4.1 is the default model: its reservation per call is larger than Luna's)
 const { createSpendGuard } = await import("../server/companionMount.mjs");
 const { openSlackStore } = await import("../server/slackStore.mjs");
 const { createSlackBot, verifySlackSignature, costOf, MODEL_PRICES, extractReaction, holdLine, REACTION_ALLOW } = await import("../server/slackBot.mjs");
@@ -172,9 +172,10 @@ const reset = () => ((slackCalls.length = 0), (openaiCalls.length = 0), (openaiS
   assert.match(p[0].params.text, /#3 on a computer/);
   assert.equal(store.pending().length, 0, "an answered message leaves nothing to resume after a restart");
   const first = openaiCalls[0];
-  assert.equal(first.model, "gpt-6-luna");
-  assert.equal(first.reasoning_effort, "none", "Luna's Chat Completions tools require reasoning off");
-  assert.equal(first.max_completion_tokens, 900);
+  assert.equal(first.model, "gpt-4.1", "gpt-4.1 is the default model (Kalraj, 2026-11-15)");
+  assert.ok(!("reasoning_effort" in first), "gpt-4.1 is not a reasoning model");
+  assert.equal(first.temperature, 0.2);
+  assert.equal(first.max_completion_tokens, 1500, "gpt-4.1 gets room for a checked answer with its numbers");
   assert.ok(first.tools.length === BOT_TOOLS.length);
   assert.match(first.messages[0].content, /NEVER invent a number/);
   assert.match(first.messages[0].content, /Carlos Real \(team member\)/, "an unknown Slack user is treated as team, under the real name from users.info");
@@ -500,11 +501,12 @@ async function apiCall(method, pathname, body) {
   assert.equal(openaiCalls[0].model, "gpt-5-nano", "the next Slack answer uses the new saved selection");
   store.setSetting("model", null);
   const st = (await apiCall("GET", "/api/slack/status")).body;
-  assert.equal(st.defaultModel, "gpt-6-luna");
+  assert.equal(st.defaultModel, "gpt-4.1");
+  assert.ok(st.models.some((m) => m.id === "gpt-4.1" && m.inPerMillion === 2 && m.outPerMillion === 8), "the picker still lists gpt-4.1 with its price");
   assert.ok(st.models.some((m) => m.id === "gpt-6-luna" && m.inPerMillion === 0.1 && m.outPerMillion === 0.5));
   assert.match(st.models.find((m) => m.id === "gpt-5-nano").notice, /December 11, 2026/);
   assert.ok(!st.models.some((m) => m.id === "gpt-4.1-nano"), "retired model is not offered");
-  for (const id of ["gpt-5-nano", "gpt-5-nano-2025-08-07", "gpt-6-luna", "gpt-4.1-mini"]) {
+  for (const id of ["gpt-5-nano", "gpt-5-nano-2025-08-07", "gpt-6-luna", "gpt-4.1", "gpt-4.1-2025-04-14", "gpt-4.1-mini"]) {
     reset();
     assert.equal((await apiCall("PUT", "/api/slack/settings", { model: id })).body.model, id);
     openaiScript = [callTool("tracked_keywords", { project: "NVS", summary: false }), say("NVS is #3.")];
@@ -524,6 +526,7 @@ async function apiCall(method, pathname, body) {
       } else {
         assert.equal(req.temperature, 0.2);
         assert.ok(!("reasoning_effort" in req), "legacy model request stays compatible");
+        assert.equal(req.max_completion_tokens, id.startsWith("gpt-4.1") && !id.includes("mini") ? 1500 : 900, `${id}: output allowance`);
       }
     }
     if (id.startsWith("gpt-5-nano")) assert.ok((await spend.status()).openaiUsd - before >= 2 * 4096 * 0.4 / 1e6, "reserve includes the reasoning/output allowance for both calls");
@@ -541,18 +544,18 @@ async function apiCall(method, pathname, body) {
   store.setSetting("model", "gpt-4.1-mini"); // Keep this historical spend-limit fixture on its original rates.
   reset();
   const before = (await spend.status()).openaiUsd;
-  // A call that turns out dearer than the estimate is settled afterwards: 1M prompt tokens of gpt-4.1-mini = $0.40.
-  openaiScript = [say("Expensive.", { prompt_tokens: 250000, completion_tokens: 800 })];
+  // A call that turns out dearer than the estimate is settled afterwards: 13M prompt tokens of gpt-4.1-mini = $5.20, over the $5 day.
+  openaiScript = [say("Expensive.", { prompt_tokens: 13_000_000, completion_tokens: 800 })];
   await slackPost(mention("big one"));
   const after = (await spend.status()).openaiUsd;
-  assert.ok(after - before >= costOf("gpt-4.1-mini", { prompt_tokens: 250000, completion_tokens: 800 }) - 1e-6, "settled from the token counts in OpenAI's answer");
+  assert.ok(after - before >= costOf("gpt-4.1-mini", { prompt_tokens: 13_000_000, completion_tokens: 800 }) - 1e-6, "settled from the token counts in OpenAI's answer");
   reset();
   openaiScript = [say("should never be asked")];
   await slackPost(mention("one more please"));
   assert.equal(openaiCalls.length, 0, "limit reached: OpenAI is not called");
   assert.match(posts()[0].params.text, /today's AI allowance/, "a polite reply in the thread");
   const lim = (await spend.status()).limits.find((l) => l.key === "openaiUsd");
-  assert.ok(lim && lim.max === 0.1 && lim.used > 0.1, "the guard shows the Slack bot limit and its use");
+  assert.ok(lim && lim.max === 5 && lim.used > 5, "the guard shows the Slack bot limit and its use");
   ok("daily limit: reserved before the call, settled from the token counts, and at the limit the bot stops with a polite reply");
 }
 

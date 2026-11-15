@@ -26,8 +26,10 @@ import {safeText} from "./slackWorkflow.mjs";
 import crypto from "node:crypto";
 import { monthContext, REPORT_HOLD } from "./slackTools.mjs";
 import { sweetReply, sweetEmoji } from "./slackLove.mjs";
+import { NO_ACTION_LINE, claimNudge, findUnbackedClaim, formatTrace, shortArgs, toolOutcome, wantsRecheck, wantsTrace, withChecked, checkedLine } from "./slackTrace.mjs";
 
-export const DEFAULT_MODEL = "gpt-6-luna";
+/** Kalraj chose gpt-4.1 (2026-11-15): it follows tool instructions and writes fuller, checked answers. A model saved in Settings still wins over this. */
+export const DEFAULT_MODEL = "gpt-4.1";
 /** The models the Settings page offers (any other model id can be typed). US dollars per million tokens: input, output. */
 export const MODEL_PRICES = {
   "gpt-6-luna": { in: 0.1, out: 0.5, cachedIn: 0.01 },
@@ -67,12 +69,18 @@ export const costOf = (model, usage) => {
   return chargeFor(model, { ...usage, prompt_tokens: usage?.prompt_tokens ?? 0, completion_tokens: usage?.completion_tokens ?? 0 })?.usd ?? 0;
 };
 
-/** The original GPT-5 requires reasoning and rejects temperature; Luna supports tools here with reasoning off. */
-function modelOptions(model) {
+/**
+ * The original GPT-5 requires reasoning and rejects temperature; Luna supports tools here with reasoning off.
+ * gpt-4.1 is not a reasoning model: it takes a low temperature and a longer answer allowance (1500 tokens) so a checked answer with its numbers fits.
+ */
+export function modelOptions(model) {
   if (baseModel(model) === "gpt-5-nano") return { reasoning_effort: "low", max_completion_tokens: 4096, service_tier: "default" };
   if (baseModel(model) === "gpt-6-luna") return { reasoning_effort: "none", max_completion_tokens: 900, service_tier: "default" };
+  if (baseModel(model) === "gpt-4.1") return { temperature: 0.2, max_completion_tokens: 1500 };
   return { temperature: 0.2, max_completion_tokens: 900 };
 }
+/** How many model calls one answer may take (read, read, answer ...). gpt-4.1 reads several tools before it answers, so it gets more. */
+export const maxStepsFor = (model) => (baseModel(model) === "gpt-4.1" ? 10 : 6);
 
 const MAX_BODY = 1024 * 1024;
 const HOLD_AFTER_MS = 4000;
@@ -114,7 +122,6 @@ export function holdLine(text, rand = Math.random) {
 /** A message cut off by a restart is answered again when the server is back, if it is this recent. */
 const RESUME_WITHIN_MS = 15 * 60_000;
 const TIMESTAMP_WINDOW_S = 300;
-const MAX_STEPS = 6;
 const MAX_IN_FLIGHT = 5;
 const DOCUMENT_TOOLS = new Set(["report_pdf", "refresh_report", "client_document"]);
 const SLACK_CHUNK = 3500;
@@ -229,7 +236,9 @@ export function aiSpendSummary(rows, mc) {
 function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner", team = [] }) {
   const mc = monthContext(nowMs);
   return [
-    `You are RankLens, the assistant in Slack for a small agency's SEO team. The people asking are not developers: use short, plain words, no jargon. Keep answers brief: a few lines, or a short list. Write Slack formatting (*bold* with one asterisk, - for lists), no headings and no tables.`,
+    `You are RankLens, the assistant in Slack for a small agency's SEO team. The people asking are not developers: use short, plain words, no jargon. Keep answers short for Slack but complete: the answer first, then the numbers, as a few lines or a short list; never pad (no restating the question, no "let me know if...", no filler). Write Slack formatting (*bold* with one asterisk, - for lists), no headings and no tables.`,
+    `HOW TO ANSWER A DATA QUESTION: think first. Decide which reads the question needs, then call ALL of them (several in one step when they do not depend on each other) BEFORE you answer; never answer from memory or from an earlier message. Rankings: tracked_keywords, rank_positions, rank_changes, rank_history, serp_changes, competitor_positions. Map grid: map_grid, map_grid_competitors. Google listing: gbp_reviews, gbp_profile_checklist, gbp_posts_photos, gbp_changes. AI visibility: ai_visibility, ai_competitors. Search Console: all_clients_snapshot, rank_changes, search_opportunities, monthly_summaries, search_console_status. Links: link_plan, link_results. Work and requests: work_items, my_requests, change_log. Reports: monthly_report, reports_status. What needs attention: alerts, issue_summary. Visits and leads: ga4_summary. Then answer with the ACTUAL numbers, the client, and the month or date range each number belongs to. End with one last short line: "Checked: <the tools or sources you used>". Ask ONE short question only when the client or the month is truly unclear and no tool can settle it; never ask about something a tool can look up.`,
+    `NEVER CLAIM AN ACTION YOU DID NOT DO: you may say you refreshed, rebuilt, attached, sent, logged or closed something ONLY when a tool result in THIS turn says it happened (its proof.happened is true; exactReply says what). A tool that reports "nothing changed" is an answer: say that. When someone asks "are you sure?", "did you really...?" or "is that right?", call recheck_last_action FIRST (it re-reads what is stored now: the build time, the build count, the PDF job) and give its exactReply; never repeat an earlier answer in new words, and never confirm from memory.`,
     `Today is ${mc.today} (Pacific time). The current month is ${mc.thisMonthName}, still running: its data is "so far". The last full month is ${mc.lastMonthName} (${mc.lastMonthStart} to ${mc.lastMonthEnd}). You are talking with ${asker.name} (${asker.role === "owner" ? "the owner" : "team member"}).`,
     `MONTHS: when someone says "this month", they mean ${mc.thisMonthName} so far. A stored monthly report covers a FULL month, so the newest one is ${mc.lastMonthName}'s: say so ("${mc.lastMonthName} is the last full month: ...") and ALSO give ${mc.thisMonthName} to date (latest positions on computer and phone, and any change since ${mc.lastMonthName}, from tracked_keywords, rank_positions and rank_changes). Never present ${mc.lastMonthName} as this month. When they name a month, answer for that month only. Always say which month a figure belongs to.`,
     `CLIENTS: people name clients loosely ("407", "nvs", a domain). Pass the name exactly as they said it to the tool: it finds the client. If one client fits, just use it: do NOT ask "do you mean ...?". Ask only when a tool says several clients fit, and then list them.`,
@@ -245,7 +254,7 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
     `You can READ RankLens data with your tools: clients, keywords and their latest positions (computer and phone), map grid results, monthly reports, costs, tracking health, setup status, and the Work Plan's tasks (work_items). Use them; do not guess which client is meant if it is unclear: ask, or call list_clients.`,
     `NEVER invent a number, a position, a date or a name. If a tool returns nothing, an error or an empty answer, say plainly that the data is not there (and, if the tool said why, why). Say how recent a figure is when you know it.`,
     `You cannot change anything and you cannot spend money, run checks or scans, connect Google, approve or send a report, or delete anything. Sending a report's PDF into this Slack thread is NOT such an action: always use report_pdf for it, never log_request. If someone asks you to DO or CHANGE something (add a keyword, build or approve a report, send a report to a client, run a scan, fix a problem, anything that is an action), do NOT do it and do not pretend to: call log_request with a one-line summary and then tell them it is logged for ${ownerName}. If they only ask a question, answer it from the data and do not log anything.`,
-    `NEW WORKFLOWS: An explicit "done: exact task title or id, proof link" may call close_work: the code checks the asker’s Does and limits it to their own website/content task. This is an exception to "You only SUGGEST" above. When the asker supplies a named missing item in the request thread, call request_info with the exact detail from that message. Do not ask for passwords or keys. For a document (including "make a doc about X"), use client_document. For "refresh the report", use refresh_report (free stored data only; approved reports stay locked). For "what is waiting for me", use waiting_for_me. A client action goes through log_request: it reads stored data, names missing items, routes by Does and copies Kalraj. SEO choices always stay with Kalraj. These are the only exceptions to the change rules above. Never claim to have sent anything to a client.`,
+    `NEW WORKFLOWS: An explicit "done: exact task title or id, proof link" may call close_work: the code checks the asker’s Does and limits it to their own website/content task. This is an exception to "You only SUGGEST" above. When the asker supplies a named missing item in the request thread, call request_info with the exact detail from that message. Do not ask for passwords or keys. For a document (including "make a doc about X"), use client_document. For "refresh the report", use refresh_report (free stored data only; approved reports stay locked): it says whether anything changed (before → after) and you post its exactReply as it is. For "what is waiting for me", use waiting_for_me. A client action goes through log_request: it reads stored data, names missing items, routes by Does and copies Kalraj. SEO choices always stay with Kalraj. These are the only exceptions to the change rules above. Never claim to have sent anything to a client.`,
     `Never print keys, tokens, passwords or login details; you have none. Costs and numbers in RankLens are internal: share them with the team, but never promise anything to a client.`,
   ].join("\n");
 }
@@ -367,6 +376,33 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     return msgs;
   }
 
+  // ---- the trace (slackStore.mjs slack_trace): what was asked, which tools ran, how it ended. Insert-only; never fails an answer. -----------
+  function makeTracer(o) {
+    let id = null,
+      answered = false;
+    try {
+      id = store.beginTrace?.({ ...o, model: model() }) ?? null;
+    } catch (e) {
+      state.lastError = `The answer trace could not be written: ${safeText(e?.message || e).slice(0, 120)}`;
+    }
+    const add = (step) => {
+      try {
+        if (id != null) store.addTraceStep(id, step);
+      } catch {
+        /* the trace is a log: a busy file never stops an answer */
+      }
+    };
+    return {
+      id,
+      tool: (step) => add({ kind: "tool", ...step }),
+      answer(text, outcome) {
+        if (answered) return;
+        answered = true;
+        add({ kind: "answer", detail: text, outcome });
+      },
+    };
+  }
+
   // ---- the AI ------------------------------------------------------------------------------------------------------------------
   const guessTokens = (v) => Math.ceil(JSON.stringify(v).length / 3);
   /**
@@ -420,23 +456,28 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
   }
 
   /** The reply for one question: the tool loop. */
-  async function answer({ asker, ctx, history: hist }) {
+  async function answer({ asker, ctx, history: hist, tracer = null }) {
     const answerModel = model(); // A settings change applies to the next answer, not halfway through a tool loop.
+    const maxSteps = maxStepsFor(answerModel);
     const messages = [{ role: "system", content: systemPrompt({ asker, ownerName: store.ownerName(), nowMs: now(), isOwner: ctx.isOwner, team: store.team() }) }, ...hist];
     const logged = [];
     const exact = []; // replies a tool wants said as they are (a refusal, a missing permission): not left to the AI's wording
-    for (let step = 0; step < MAX_STEPS; step++) {
+    const proofs = []; // what the action tools of THIS turn say they did: the only thing the AI may claim
+    const reads = []; // the read tools called, for the "Checked:" line
+    let nudged = false;
+    for (let step = 0; step < maxSteps; step++) {
       // "send / pull the <client> report (PDF)": the first step must be report_pdf, never log_request (the AI read "send" as an action).
       // A task question ("what should Naveed work on") must read the tasks fresh: without this the AI repeated its own earlier answer in the
       // thread ("Naveed has no tasks") instead of calling work_items.
+      // "Are you sure?" comes first: it must re-read what is stored, never run the action again or answer from memory.
       const has = (n) => tools.definitions.some((d) => d.function?.name === n);
-      const force = step !== 0 ? null : /^done\s*:/i.test(ctx.text) && has("close_work") ? "close_work" : /\brefresh\b.*\breport\b/i.test(ctx.text) && has("refresh_report") ? "refresh_report" : /\bwaiting for me\b/i.test(ctx.text) && has("waiting_for_me") ? "waiting_for_me" : wantsReportPdf(ctx.text) && has("report_pdf") ? "report_pdf" : wantsAiSpend(ctx.text) && has("bot_ai_spend") ? "bot_ai_spend" : wantsReportsStatus(ctx.text) && has("reports_status") ? "reports_status" : wantsWorkItems(ctx.text) && has("work_items") ? "work_items" : null;
+      const force = step !== 0 ? null : /^done\s*:/i.test(ctx.text) && has("close_work") ? "close_work" : wantsRecheck(ctx.text) && has("recheck_last_action") ? "recheck_last_action" : /\brefresh\b.*\breport\b/i.test(ctx.text) && has("refresh_report") ? "refresh_report" : /\bwaiting for me\b/i.test(ctx.text) && has("waiting_for_me") ? "waiting_for_me" : wantsReportPdf(ctx.text) && has("report_pdf") ? "report_pdf" : wantsAiSpend(ctx.text) && has("bot_ai_spend") ? "bot_ai_spend" : wantsReportsStatus(ctx.text) && has("reports_status") ? "reports_status" : wantsWorkItems(ctx.text) && has("work_items") ? "work_items" : null;
       const r = await chat(messages, force ? { type: "function", function: { name: force } } : "auto", { modelId: answerModel });
-      if (r.capped) return { text: POLITE_CAP, logged };
+      if (r.capped) return { text: POLITE_CAP, logged, outcome: "capped" };
       if (!r.ok) {
         state.lastError = safeText(r.error);
         log.warn?.(`[slack] ${safeText(r.error)}`);
-        return { text: POLITE_ERROR, logged };
+        return { text: POLITE_ERROR, logged, outcome: "error" };
       }
       const msg = r.message;
       const calls = msg.tool_calls ?? [];
@@ -444,9 +485,24 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
         // The hidden [[react:name]] tag never reaches Slack, even when it is broken or its name is not allowed.
         const tagged = extractReaction(msg.content);
         let text = exact.length ? exact.join("\n\n") : tagged.text || "I don't have an answer for that.";
+        let outcome = "answered";
+        if (!exact.length) {
+          // The claim guard: "I refreshed it", "the PDF is attached" in the AI's own words need a tool result of this turn that says so. Nudged once, then replaced.
+          const claim = findUnbackedClaim(text, proofs);
+          if (claim) {
+            tracer?.tool({ name: "claim_guard", args: claim.kind, outcome: "blocked", detail: claim.match, ms: 0 });
+            if (!nudged && step < maxSteps - 1) {
+              nudged = true;
+              messages.push({ role: "assistant", content: msg.content ?? "" }, { role: "system", content: claimNudge(claim) });
+              continue;
+            }
+            text = NO_ACTION_LINE;
+            outcome = "claim-blocked";
+          } else text = withChecked(text, reads);
+        }
         // The number is always in the reply, whatever the AI wrote.
         for (const id of logged) if (!text.includes(`#${id}`)) text += `\n\nLogged for ${store.getRequest(id)?.for ?? "Kalraj"} (#${id})`;
-        return { text, logged, emoji: tagged.emoji };
+        return { text, logged, emoji: tagged.emoji, outcome };
       }
       messages.push({ role: "assistant", content: msg.content ?? null, tool_calls: calls });
       const results = [];
@@ -459,14 +515,25 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
           }
           // Queueing, rendering and uploading a document share one longer, still bounded answer budget.
           if(DOCUMENT_TOOLS.has(c.function?.name) && has(c.function.name))answerScope.getStore()?.extendForDocument();
-          const out = await guarded(()=>tools.run(c.function?.name, args, ctx));
+          const t0 = performance.now();
+          let out;
+          try {
+            out = await guarded(()=>tools.run(c.function?.name, args, ctx));
+          } catch (e) {
+            tracer?.tool({ name: c.function?.name, args: shortArgs(args), outcome: "error", detail: `stopped: ${safeText(e?.message || e)}`, ms: performance.now() - t0 });
+            throw e;
+          }
+          const o = toolOutcome(out);
+          tracer?.tool({ name: c.function?.name, args: shortArgs(args), outcome: o.outcome, detail: o.detail, proof: o.proof, ms: performance.now() - t0 });
+          if (out.proof) proofs.push(out.proof);
+          else if (!out.isError) reads.push(c.function?.name);
           if (out.requestId && !logged.includes(out.requestId)) logged.push(out.requestId);
           if (out.exactReply && !exact.includes(out.exactReply)) exact.push(out.exactReply);
           results.push({ role: "tool", tool_call_id: c.id, content: out.text });
       }
       messages.push(...results);
     }
-    return { text: "That took more steps than I can do in one go. Could you ask a narrower question (one client, one keyword)?", logged };
+    return { text: "That took more steps than I can do in one go. Could you ask a narrower question (one client, one keyword)?", logged, outcome: "max-steps" };
   }
 
   // ---- the job list (jobs.mjs, docs/JOBS.md): Slack only READS job state ---------------------------------------------------------
@@ -544,6 +611,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     } catch(error) {
       state.lastError=safeText(error?.message||error).slice(0,200);
       // Reserve the final part of the same total budget for a visible timeout, including delivery.
+      scope.trace?.answer("This answer took too long. Please try again or ask about one client at a time.", "timeout");
       if(workBudget.signal.aborted && scope.canReply && !scope.replied){
         try {await answerScope.run({signal:total.signal},()=>guarded(()=>scope.sendReply
           ? scope.sendReply("This answer took too long. Please try again or ask about one client at a time.")
@@ -607,6 +675,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       if (seen) await react("eyes", true);
       await react(name);
     };
+    let tracer = null;
     try {
       const botId = payload.authorizations?.[0]?.user_id || state.botUserId || (state.botUserId = (await slack("auth.test")).user_id);
       state.botUserId = botId;
@@ -631,16 +700,26 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       const noOwnerSet = !store.team().some((m) => m.role === "owner");
       const first = (s) => String(s ?? "").trim().split(/\s+/)[0].toLowerCase();
       const ownerLike = asker.role === "owner" || (noOwnerSet && first(asker.name) === first(store.ownerName()));
+      // Every message the bot handles gets a trace: who asked, the question, each tool call, how it ended (Settings → Slack bot, MCP slack_trace).
+      tracer = makeTracer({ channel, threadTs, messageTs: event.ts, askerId: asker.id, askerName: asker.name, isOwner: ownerLike, question: text });
+      if (scope) scope.trace = tracer;
       const sweet = sweetReply(text, ownerLike ? { ...asker, role: "owner" } : asker);
       // Greetings and fun replies are instant: no 👀, but still a ✅ so every message shows it was handled.
-      if (sweet) return void (await post(channel, threadTs, sweet), await react("white_check_mark"), sweetEmoji(text) && await react(sweetEmoji(text)));
+      if (sweet) return void (await post(channel, threadTs, sweet), tracer.answer(sweet, "greeting"), await react("white_check_mark"), sweetEmoji(text) && await react(sweetEmoji(text)));
       // "stop that": cancels this person's open report jobs without the AI (it still works with the AI allowance used up).
       if (wantsStop(text)) {
         const said = stopJobs({ channel, threadTs, asker, owner: ownerLike });
-        if (said) return void (await post(channel, threadTs, said), await react("white_check_mark"));
+        if (said) return void (await post(channel, threadTs, said), tracer.tool({ name: "stop_jobs", outcome: "ok", detail: said, ms: 0 }), tracer.answer(said, "stopped"), await react("white_check_mark"));
       }
-      if (!env.OPENAI_API_KEY) return void (await post(channel, threadTs, POLITE_NOT_READY));
-      if (!text) return void (await post(channel, threadTs, "Hi! Ask me about a client's keywords, rankings, map grid, reports, costs or tracking. If you want something done, I'll log it for Kalraj."));
+      // "What did you do?": the owner reads the trace of this thread. Written from stored steps in code (no AI, so it works with the allowance used up).
+      if (wantsTrace(text)) {
+        let rows = store.traces?.({ channel, threadTs, limit: 20 })?.traces.filter((t) => t.messageTs !== event.ts) ?? [];
+        if (!rows.length && event.channel_type === "im") rows = store.traces({ channel, limit: 6, days: 1 }).traces.filter((t) => t.messageTs !== event.ts);
+        const said = ownerLike ? formatTrace(rows.reverse()) : `I only show my log to ${store.ownerName()}. Ask ${store.ownerName()} to ask me.`;
+        return void (await post(channel, threadTs, said), tracer.answer(said, ownerLike ? "trace" : "refused"), await react("white_check_mark"));
+      }
+      if (!env.OPENAI_API_KEY) return void (await post(channel, threadTs, POLITE_NOT_READY), tracer.answer(POLITE_NOT_READY, "not-ready"));
+      if (!text) { const hi = "Hi! Ask me about a client's keywords, rankings, map grid, reports, costs or tracking. If you want something done, I'll log it for Kalraj."; return void (await post(channel, threadTs, hi), tracer.answer(hi, "empty")); }
       seen = await react("eyes");
       startHolding(text);
       const hist = await history(event, botId);
@@ -667,9 +746,10 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
         noteError,
       };
       attachJobs();
-      const { text: reply, emoji } = await answer({ asker: ownerLike ? { ...asker, role: "owner" } : asker, ctx, history: hist.length ? hist : [{ role: "user", content: `${asker.name}: ${text}` }] });
+      const { text: reply, emoji, outcome } = await answer({ asker: ownerLike ? { ...asker, role: "owner" } : asker, ctx, history: hist.length ? hist : [{ role: "user", content: `${asker.name}: ${text}` }], tracer });
       const replyText = ownerLike ? reply : reply.replace(/https?:\/\/[^\s<>|)]+/g, url => publicUrl && url.startsWith(publicUrl) ? "[ask Kalraj for this item]" : url);
       await sendReply(replyText);
+      tracer.answer(replyText, outcome ?? "answered");
       await finish("white_check_mark");
       if (emoji && REACTION_ALLOW.has(emoji)) await react(emoji); // ONE extra reaction that fits; a refused one never breaks the reply
     } catch (e) {
@@ -677,6 +757,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       await finish("warning");
       state.lastError = safeText(e?.message || e).slice(0, 200);
       log.warn?.(`[slack] ${state.lastError}`);
+      tracer?.answer(POLITE_ERROR, "error");
       try {
         await sendReply(POLITE_ERROR);
       } catch {
