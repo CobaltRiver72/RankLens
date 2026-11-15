@@ -28,7 +28,7 @@ assert.equal(slug("  "), "client");
     return { report: { builtAt: 5, html: page(client), report: { headline: [`Headline for ${client}.`], client: { name: client }, month: "2026-10" } } };
   };
   const out = await exportMonth({ read, month: "2026-10", outDir: dir });
-  assert.deepEqual(fs.readdirSync(dir).sort(), ["alpha-shop-a-2026-10-draft.html", "alpha-shop-a-2026-10-draft.txt", "alpha-shop-e-2026-10-draft.html", "alpha-shop-e-2026-10-draft.txt", "beta-shop-2026-10-draft.html", "beta-shop-2026-10-draft.txt", "consistency.json"], "two clients of one name get their id; approved and not built are not written");
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["alpha-shop-a-2026-10-draft.html", "alpha-shop-a-2026-10-draft.report.json", "alpha-shop-a-2026-10-draft.txt", "alpha-shop-e-2026-10-draft.html", "alpha-shop-e-2026-10-draft.report.json", "alpha-shop-e-2026-10-draft.txt", "beta-shop-2026-10-draft.html", "beta-shop-2026-10-draft.report.json", "beta-shop-2026-10-draft.txt", "consistency.json"], "two clients of one name get their id; approved and not built are not written");
   assert.ok(asked.every((u) => u.startsWith("/api/reports")), "only reads: " + asked.join(" "));
   const txt = fs.readFileSync(path.join(dir, "beta-shop-2026-10-draft.txt"), "utf8");
   assert.equal(txt, draftText({ headline: ["Headline for b."] }, page("b")));
