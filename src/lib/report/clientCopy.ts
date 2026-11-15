@@ -64,6 +64,40 @@ export function sameTask(priority: string, done: string): boolean {
   return hit >= 3 && hit / p.size >= 0.75;
 }
 
+// --- FIX 18 R5/R6: plain owner words for a next priority, and a NEW step, never this month's work said again ---
+/** Capitalised verbs a run-on ("Check technical issues before making fixes Prepare an SEO blog") starts a new sentence with. */
+const STEP_VERBS = "Prepare|Review|Add|Choose|Check|Compare|Improve|Fix|Publish|Start|Remove|Use|Show|Write|Make|Update|Connect";
+/** Whole sentences of stored plan copy that are shop-owner-unfriendly or repeat finished work, and the plain NEW step each one says instead. First match wins; "" drops the sentence. */
+const PLAIN_STEPS: [RegExp, (m: RegExpExecArray) => string][] = [
+  [/^review your google listing against the services you offer\.?$/i, () => "Add the services you offer that are still missing from your Google listing."],
+  [/^(?:weekly updates:\s*)?(?:prepare|start|publish)\b[^.]*?\b(?:google )?(?:listing )?posts?\b(?: on your google listing)?(?: about (.+?))?\.?$/i, (m) => `Publish a new post on your Google listing every week${m[1] ? ` about ${m[1]}` : ""}.`],
+  [/^(?:compare|review|benchmark) your (?:\w+ )?listing (?:with|against) (?:real |the )?(?:competing|leading|top) (?:shops|businesses)\.?$/i, () => "Use what we found about the top shops to close the gaps on your Google listing."],
+  [/^review (?:the )?hidden (?:business|website|service)(?: and (?:business|website|service))? information on (.+?)\.?$/i, (m) => `Add the behind-the-scenes business details Google reads to ${m[1]}.`],
+  [/^choose fitting new types\.?$/i, () => ""],
+  [/^check technical issues before making fixes\.?$/i, () => "Fix the technical problems we found on your website."],
+  [/^add suitable hidden website information and fix technical issues for your services\.?$/i, () => "Add the behind-the-scenes details Google reads on your service pages and fix the technical problems we found."],
+  [/^prepare (?:an?|\d+) (?:seo )?blog(?: post)?s? and (?:an?|\d+) location pages?(?: for your website)?\.?$/i, () => "Write a new blog post and a page for a nearby area you serve."],
+  [/^prepare (?:an?|\d+) (?:seo )?blog(?: post)?s?(?: for your website)?\.?$/i, () => "Write a new blog post for your website."],
+  [/^prepare (?:an?|\d+) location pages?(?: for your website)?\.?$/i, () => "Add a page for a nearby area you serve."],
+];
+/** Inline replacements inside a sentence that stays. */
+const PLAIN_WORDS: [RegExp, string][] = [
+  [/\bpoint your old blog addresses to the new ones\b/gi, "make sure links to your old blog posts reach the right pages"],
+  [/\bmissing-page responses?\b/gi, "pages that no longer exist"],
+  [/\bhidden (?:business|website|service)(?: and (?:business|website|service))? information\b/gi, "behind-the-scenes business details"],
+  [/\bSEO blogs\b/g, "blog posts"],
+  [/\bSEO blog\b/g, "blog post"],
+];
+/** One sentence of a next priority in plain words: the sentence, a replacement, or "" (left out). */
+export function plainStep(sentence: string): string {
+  let t = sentence.trim();
+  for (const [re, say] of PLAIN_STEPS) { const m = re.exec(t); if (m) return say(m); }
+  for (const [re, to] of PLAIN_WORDS) t = t.replace(re, to);
+  return /[.!?]$/.test(t) ? t : `${t}.`;
+}
+/** A priority card's text with run-on sentences split where a new step begins ("…before making fixes Prepare…"). */
+const splitRunOns = (t: string) => t.replace(new RegExp(`([a-z])\\s+(?=(?:${STEP_VERBS})\\b)`, "g"), "$1. ");
+
 const sentences = (t: string) => t.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean);
 export interface PriorityCardLike { text: string; date?: string }
 /**
@@ -76,7 +110,10 @@ export function cleanPriorities<T extends PriorityCardLike>(cards: readonly T[],
   const out: T[] = [];
   for (const c of cards) {
     const keep: string[] = [];
-    for (const s of sentences(c.text)) {
+    for (const s0 of sentences(splitRunOns(c.text))) {
+      const bad0 = internalWording(s0);
+      const s = bad0 || thirdPerson(s0, o.clientName) || isFinishedWork(s0) ? s0 : plainStep(s0);
+      if (!s) continue;
       const bad = internalWording(s) ? `it has ${internalWording(s)}` : thirdPerson(s, o.clientName) ? "it talks about the shop in the third person" : isFinishedWork(s) ? "it is written as finished work" : o.done.some((d) => sameTask(s, d)) ? "this month's work list already says it" : null;
       if (bad) removed.push({ text: s, why: bad });
       else keep.push(s);

@@ -59,7 +59,7 @@ const tags = (lines: string[]) => mapLines(lines).filter((l) => /^(?:Main search
   r.local!.grid!.rows = [{ keyword: "a", scannedOn: "2026-10-28", spots: 9, gridText: "x", shareTop3: 100, shareTop3Before: null, beforeOn: null, avgRank: 1, foundAt: 90 }, { keyword: "z", scannedOn: "2026-10-28", spots: 9, gridText: "x", shareTop3: 64, shareTop3Before: null, beforeOn: null, avgRank: 1, foundAt: 90 }];
   const line = localHeadline(r.local!)[0];
   const avg = Math.round((100 + 0 + 56) / 3);
-  assert.equal(line, `On the map, the shop is in the top 3 at ${avg}% of the spots scanned around it (3 keywords).`);
+  assert.equal(line, `On the map, the shop is in the top 3 at ${avg}% of the spots scanned around it (the average of 3 map grids).`);
   assert.equal(platformCardValues(r).find((c) => c.key === "area")!.value, avg, "the Map grids card says the same");
   ok("the headline's map grid % is over the grids drawn, the Map grids card's");
 }
@@ -77,9 +77,15 @@ const tags = (lines: string[]) => mapLines(lines).filter((l) => /^(?:Main search
   assert.equal(t([pic("solo", 9)]), "", "one grid: neither label");
   assert.equal(t([pic("zero a", 0), pic("zero b", 0)]), "", "all 0%: neither label (Tint Pros Fresno)");
   const ties = L(withPics([pic("p", 9), pic("q", 9), pic("r", 3)]));
-  assert.equal(mapLines(ties).filter((l) => /Strongest/.test(l)).length, 2, "both of the tied highest grids are the strongest");
+  assert.equal(mapLines(ties).filter((l) => /Strongest/.test(l)).length, 1, "R11: a tie gets ONE Strongest label (the first)");
+  const twoLow = L(withPics([pic("p", 0), pic("q", 0), pic("r", 5)]));
+  assert.equal(mapLines(twoLow).filter((l) => /Weakest/.test(l)).length, 1, "R11: a tie at the bottom gets ONE Weakest label");
+  const weakOnly = L(withPics([pic("p", 0), pic("q", 2)]));
+  assert.equal(mapLines(weakOnly).filter((l) => /Strongest/.test(l)).length, 0, "R11: 22% is not a Strongest grid");
+  assert.equal(mapLines(weakOnly).filter((l) => /Weakest/.test(l)).length, 1);
+  for (const pics of [[pic("p", 9), pic("q", 9), pic("r", 3)], [pic("p", 0), pic("q", 0), pic("r", 5)], [pic("p", 0), pic("q", 2)]]) assert.deepEqual(consistencyFindings(withPics(pics), renderReportHtml(withPics(pics))).filter((f) => /Strongest|Weakest|map section/i.test(f.what)), [], "the gate agrees");
   assert.deepEqual(consistencyFindings(withPics([pic("alpha", 9), pic("beta", 4), pic("gamma", 0)]), renderReportHtml(withPics([pic("alpha", 9), pic("beta", 4), pic("gamma", 0)]))).filter((f) => /Strongest|Weakest|map section/i.test(f.what)), []);
-  ok("strongest and weakest are the highest and lowest grids, 0% counts, ties share the label, equal grids have none");
+  ok("strongest and weakest are the highest and lowest grids, 0% counts, a tie gets one label, no Strongest under 25%, equal grids have none");
 }
 
 // --- one spot against the whole grid ---
@@ -90,10 +96,14 @@ const tags = (lines: string[]) => mapLines(lines).filter((l) => /^(?:Main search
   const lines = L(r);
   assert.ok(mapLines(lines).some((l) => /In the Google results table this search is the top shop on the map\. That is the map as seen from your shop's own spot\. This grid checks spots all around it, and here you are in the top 3 at 11% of them\./.test(l)), "the weak grid of a top shop says why");
   const other = L(withPics([pic("window tint naples", 9, 9), pic("ceramic coating naples", 1, 9)]));
-  assert.ok(!mapLines(other).some((l) => /the map as seen from your shop's own spot/.test(l)), "no note when the top shop's grid is strong");
+  const noted = mapLines(other).filter((l) => /the map as seen from your shop's own spot/.test(l));
+  assert.ok(noted.every((l) => !/window tint naples|top 3 at 100%/.test(l)) && noted.length <= 1, "no note on the grid of a search whose grid is strong: " + JSON.stringify(noted));
+  const ceramic = r.rankings!.keywords.find((k) => k.keyword === "ceramic coating naples")!;
+  assert.ok(ceramic.map.end != null && ceramic.map.end <= 3, "fixture: a search that is #2 or #3 on the map from the shop's own spot");
+  assert.ok(mapLines(L(withPics([pic("window tint naples", 9, 9), pic("ceramic coating naples", 1, 9)]))).some((l) => new RegExp(`In the Google results table this search is #${ceramic.map.end} on the map \\(top 3\\)\\. That is the map as seen from your shop's own spot`).test(l)), "R3: a #2/#3 search beside a weak grid gets the note too");
   // the gate asks for it
   const stripped = renderReportHtml(r).replace(/<p class="sub">In the Google results table this search is the top shop[^<]*<\/p>/, "");
-  assert.ok(consistencyFindings(r, stripped).some((f) => /top shop on the map in the Google results table and the weakest grid \(11%\)/.test(f.what)), JSON.stringify(consistencyFindings(r, stripped)));
+  assert.ok(consistencyFindings(r, stripped).some((f) => /the top shop on the map in the Google results table and its grid is 11%/.test(f.what)), JSON.stringify(consistencyFindings(r, stripped)));
   assert.deepEqual(consistencyFindings(r, renderReportHtml(r)).filter((f) => /map section|weakest/i.test(f.what)), []);
   ok("a search that is the top shop in the table and the weakest grid says why (one spot, the whole area); the gate asks for it");
 }

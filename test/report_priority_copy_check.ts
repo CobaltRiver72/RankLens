@@ -48,8 +48,8 @@ const ROCHESTER = "301 the 100 dead blog URLs to /blog/<slug>/. Replace the agen
     { text: "Confirm and correct Huncho's Friday closing time.", date: "In November 2026" },
   ];
   const c = cleanPriorities(cards, { done, clientName: "Huncho Tints LLC" });
-  assert.deepEqual(c.cards.map((x) => x.text), ["Google listing and posts. Use categories and services you really offer. Weekly updates: Prepare Google listing posts about ceramic coating."], "only what is new and still to do stays");
-  assert.ok(c.removed.some((x) => /Compare your listing/.test(x.text) && x.why === "this month's work list already says it"));
+  assert.deepEqual(c.cards.map((x) => x.text), ["Google listing and posts. Use what we found about the top shops to close the gaps on your Google listing. Use categories and services you really offer. Publish a new post on your Google listing every week about ceramic coating."], "only what is new and still to do stays, in plain words (FIX 18 R5/R6)");
+  assert.ok(!c.removed.some((x) => /Compare your listing|competing shops/.test(x.text)), "the repeated review becomes the NEW step instead of being cut");
   assert.ok(c.removed.some((x) => /cleaned up/.test(x.text) && x.why === "it is written as finished work"));
   assert.ok(c.removed.some((x) => /301/.test(x.text) && x.why === "it has a placeholder") && c.removed.some((x) => /agency email/.test(x.text) && x.why === "it has the agency"));
   assert.ok(c.removed.some((x) => /Huncho/.test(x.text) && /third person/.test(x.why)));

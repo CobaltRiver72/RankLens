@@ -22,6 +22,24 @@ export function plainAttributeWords(line: string): string {
   return out === line ? line : out.replace(/^[a-z]/, (c) => c.toUpperCase());
 }
 
+// --- FIX 18 R12: what is an "idea from the top shops" ---
+const CAT_WORD = /^(?:Main|Extra) category:\s*(.+)$/i;
+const NOISE = new Set(["service", "services", "shop", "store", "company", "center", "centre", "studio", "installer", "contractor", "and", "the", "auto", "automotive", "car", "vehicle"]);
+const stem = (w: string) => w.replace(/(?:ing|es|s)$/, (m) => (w.length - m.length >= 3 ? "" : m));
+const toks = (t: string) => (t.toLowerCase().match(/[a-z]{3,}/g) ?? []).filter((w) => !NOISE.has(w)).map(stem);
+/** A suggested category the shop already offers as a core service ("Window tinting service" for a Window Tinting shop) is not an idea. */
+export function isOwnServiceIdea(line: string, serviceNames: readonly string[]): boolean {
+  const cat = CAT_WORD.exec(line)?.[1];
+  if (!cat) return false;
+  const c = toks(cat);
+  if (!c.length) return false;
+  return serviceNames.some((n) => { const s = toks(n); return s.length > 0 && (s.every((w) => c.includes(w)) || c.every((w) => s.includes(w))); });
+}
+/** A category from another trade (a home-window shop for a tint shop): never suggested. */
+export const isOffTradeCategory = (line: string): boolean => CAT_WORD.test(line) && /\b(?:window treatment|curtain|blind|shade|furniture|home improvement|real estate|contractor|glass repair)\b/i.test(line);
+/** A detail Google lists on a profile (not a category or a service): "Wheelchair accessible entrance". */
+export const isAttributeIdea = (line: string): boolean => !CAT_WORD.test(line) && /\b(?:wheelchair|accessible|wi-?fi|restroom|parking|appointment|online (?:booking|estimates?)|payment|accepts|credit cards?|nfc|lgbtq|women|veteran|black-owned|gender|welcoming|on-?site|curbside|delivery|pickup|waiting room|seating|entrance|elevator)\b/i.test(line);
+
 export interface GbpBusinessRow {
   name: string;
   isYou: boolean;

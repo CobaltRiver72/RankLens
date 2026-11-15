@@ -10,7 +10,7 @@ import {mapTop3Reading} from './mapDefinition.ts';
 /** The counts a small move of is "held steady": clicks, times shown, visits and leads. */
 const COUNT_LABELS = new Set(["Clicks from Google", "Times shown in Google", "Visits from Google", "Leads from Google"]);
 /** Under 5% and under 10 of the count: the number held steady, not a rise or a dip. */
-export const heldSteady = (before: number, now: number): boolean => Math.abs(now - before) < 10 && Math.abs(now - before) / Math.max(Math.abs(before), 1) < 0.05;
+export const heldSteady = (before: number, now: number): boolean => Math.abs(now - before) <= 2 || Math.abs(now - before) / Math.max(Math.abs(before), 1) < 0.05;
 const pct = (n: number) => `${formatNumber(Math.round(Math.abs(n) * 10) / 10,1)}%`;
 /** Every comparison printed by the new layout has an honest, non-causal read. */
 export function autoCards(r: ClientReport): Required<ReportCards> {
@@ -22,8 +22,10 @@ export function autoCards(r: ClientReport): Required<ReportCards> {
     // A smaller underlying change must not produce identical displayed percentages.
     if (delta === 0 || (unit === "%" && now === before)) return;
     // FIX 17 stage 4: a point or less is not a dip (or a gain); a count that moved by under 5% and under 10 is "held steady" (Precision: clicks 137 to 136).
-    if (unit === "%" && Math.abs(now - before) <= 1) return;
-    if (label === "Search visibility" && Math.abs(now - before) <= 1) return;
+    // FIX 18 R4: a few points, a place or two tenths of a place, or a couple of leads is not a dip (2 to 3 points, 0.1 to 0.6 places, 1 lead)
+    if (unit === "%" && Math.abs(now - before) <= 3) return;
+    if (label === "Search visibility" && Math.abs(now - before) <= 3) return;
+    if (lower && Math.abs(measuredChange ?? delta) < 1) return;
     if (COUNT_LABELS.has(label) && heldSteady(before, now)) return;
     const better = lower ? delta < 0 : delta > 0;
     const shownNow=formatNumber(now,1),shownBefore=formatNumber(before,1);
@@ -68,7 +70,7 @@ export function resolvedCards(r: ClientReport): Required<ReportCards> {
   const drops=(r.custom?.drops ?? auto.drops).filter(d=>{
     // a card that says a percent moved by a point or less (or not at all) is not a dip, whoever wrote it (FIX 17 stage 4/6)
     const small=/^(.+?):\s*([\d,.]+)%, from ([\d,.]+)%\s*$/.exec(d.title);
-    return !small || Math.abs(Number(small[2].replaceAll(',',''))-Number(small[3].replaceAll(',','')))>1;
+    return !small || Math.abs(Number(small[2].replaceAll(',',''))-Number(small[3].replaceAll(',','')))>3;
   }).map(d=>{
     // Owner card source stays intact. Format only the numeric part of known result comparisons.
     const comparison=/^((?:Clicks from Google|Times shown in Google|Visits from Google|Leads from Google|Page 1 on Google|Top 3 on Google|Top 3 on the Google map):\s*)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(.*)$/.exec(d.title);
@@ -81,8 +83,8 @@ export function resolvedCards(r: ClientReport): Required<ReportCards> {
     const drafts=packagePlan(pkg,r.next.month).drafts;
     const content=drafts.filter(d=>d.key==='blogs'||d.key==='locationPages');
     if(content.length){
-      const names=content.map(d=>d.key==='blogs'?(d.quantity===1?'an SEO blog':'SEO blogs'):(d.quantity===1?'a location page':'location pages'));
-      const text=`Prepare ${names.join(' and ')} for your website.`;
+      const names=content.map(d=>d.key==='blogs'?(d.quantity===1?'a new blog post':'new blog posts'):(d.quantity===1?'a page for a nearby area you serve':'pages for nearby areas you serve'));
+      const text=`Write ${names.join(' and ')} for your website.`;
       if(!priorities.some(p=>p.text.includes(text))){
         const site=priorities.findIndex(p=>/\b(?:website|web pages?|blogs?|schema|technical|location pages?)\b/i.test(p.text));
         if(site>=0)priorities=priorities.map((p,i)=>i===site?{...p,text:`${p.text} ${text}`} : p);

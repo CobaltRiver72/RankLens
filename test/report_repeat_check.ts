@@ -35,11 +35,11 @@ const base = (): ClientReport => ({ ...buildReport(monthlyInput()), aiOff: true,
   ];
   const h = groupedHonest(r, cards)!;
   for (const c of cards) assert.equal(count(h.why.toLowerCase(), c.title.toLowerCase().replace(/[.]$/, "")), 0, `the Why does not repeat "${c.title}"`);
-  assert.match(h.why, /Your site was shown 13,114 times, down from 13,566\./, "a real explanation is still given");
+  assert.match(h.why, /Your window tint page lost \d+ clicks/, "a real explanation (where the drop was) is still given");
   // A card with nothing more to say than its figure: no Why at all, never the figure again.
   const quiet = { ...r, search: { ...r.search!, previous: null } } as ClientReport;
   const only = groupedHonest(quiet, [{ title: "Visits from Google: 98, down 25.8%", why: "", whatWeDo: "" }])!;
-  assert.equal(only.why, "We do not know the cause yet. We are checking how people reach your site.", "FIX 17: nothing to add but the plain statement that the cause is not known yet and what is checked, never the figure again");
+  assert.equal(only.why, "We checked how people reach your site and found no single change that explains it. We will check the same again next month.", "FIX 17: nothing to add but the plain statement that the cause is not known yet and what is checked, never the figure again");
   // On the page: each figure line appears once in the card and the empty Why is not printed as a bare label.
   const html = renderReportHtml({ ...quiet, custom: { ...(quiet.custom ?? {}), drops: [cards[1]] } } as never);
   const card = text(section(html, '<div class="down"', "</section>"));

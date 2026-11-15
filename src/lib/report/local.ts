@@ -358,7 +358,7 @@ export function localHeadline(l: LocalSections): string[] {
   const drawn = (l.grid?.pictures ?? []).filter((p) => p.now.shareTop3 != null && (!month || p.now.day.slice(0, 7) === month));
   if (drawn.length) {
     const avg = Math.round(drawn.reduce((n, p) => n + (p.now.shareTop3 as number), 0) / drawn.length);
-    out.push(`On the map, the shop is in the top 3 at ${avg}% of the spots scanned around it (${drawn.length} keyword${drawn.length === 1 ? "" : "s"}).`);
+    out.push(`On the map, the shop is in the top 3 at ${avg}% of the spots scanned around it (the average of ${drawn.length} map grid${drawn.length === 1 ? "" : "s"}).`);
     const g = drawn.filter((p) => comparableScans(p.before, p.now) && p.before!.shareTop3 != null);
     const up = g.filter((p) => (p.now.shareTop3 as number) > (p.before!.shareTop3 as number)).length;
     if (up) out.push(`On the map, the shop is more visible around the area for ${up} of ${g.length} keywords scanned.`);
@@ -367,7 +367,7 @@ export function localHeadline(l: LocalSections): string[] {
   const scanned = l.grid?.rows.filter((r) => r.shareTop3 != null) ?? [];
   if (scanned.length) {
     const avg = Math.round(scanned.reduce((n, r) => n + (r.shareTop3 as number), 0) / scanned.length);
-    out.push(`On the map, the shop is in the top 3 at ${avg}% of the spots scanned around it (${scanned.length} keyword${scanned.length === 1 ? "" : "s"}).`);
+    out.push(`On the map, the shop is in the top 3 at ${avg}% of the spots scanned around it (the average of ${scanned.length} map grid${scanned.length === 1 ? "" : "s"}).`);
   }
   const g = l.grid?.rows.filter((r) => r.shareTop3 != null && r.shareTop3Before != null) ?? [];
   if (g.length) {

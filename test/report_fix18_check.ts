@@ -1,0 +1,130 @@
+// FIX 18 batch 2: R3-R13 in the engine (one rule for all reports). Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/report_fix18_check.ts
+import assert from "node:assert/strict";
+import { buildReport, renderReportHtml } from "../src/lib/report/monthly.ts";
+import { monthlyInput } from "./lib/brandFixture.ts";
+import { consistencyFindings, printedLines, storyFindings } from "../src/lib/report/consistency.ts";
+import { cleanPriorities, plainStep } from "../src/lib/report/clientCopy.ts";
+import { visitsUp, searchDecline, groupedHonest, unknownCause } from "../src/lib/report/numericResults.ts";
+import { autoCards } from "../src/lib/report/cards.ts";
+import { mergeRivals, sameShop } from "../src/lib/report/rivalNames.ts";
+import { isOwnServiceIdea, isOffTradeCategory, isAttributeIdea } from "../src/lib/report/gbpPart.ts";
+import { isSystemPage, pageLabels } from "../src/lib/report/pageUrl.ts";
+import { dropEmptyColumns } from "../src/lib/report/neverEmpty.ts";
+
+const ok = (m: string) => console.log(`  ✓ ${m}`);
+const has = (fs: { where: string; what: string }[], re: RegExp) => fs.some((f) => re.test(`${f.where} ${f.what}`));
+
+// --- R5/R6: plain words, and a NEW step ---
+{
+  const say = (t: string) => cleanPriorities([{ text: t }], { done: ["Developed a new services structure for your Google listing.", "Mapped out your Google posts for the coming month.", "Benchmarked your Google listing against the leading shops near you."], clientName: "Shop" }).cards.map((c) => c.text).join(" | ");
+  assert.equal(plainStep("Review your Google listing against the services you offer."), "Add the services you offer that are still missing from your Google listing.");
+  assert.equal(plainStep("Weekly updates: Prepare Google listing posts about Boat Detailing & Coating."), "Publish a new post on your Google listing every week about Boat Detailing & Coating.");
+  assert.equal(plainStep("Compare your listing with real competing shops."), "Use what we found about the top shops to close the gaps on your Google listing.");
+  const buffalo = say("Review hidden business and service information on your paint protection page. Choose fitting new types. Check technical issues before making fixes Prepare an SEO blog and a location page for your website.");
+  assert.equal(buffalo, "Add the behind-the-scenes business details Google reads to your paint protection page. Fix the technical problems we found on your website. Write a new blog post and a page for a nearby area you serve.");
+  assert.doesNotMatch(buffalo, /hidden|fitting|SEO blog|schema/i);
+  const rochester = say("Fix technical issues for your services and point your old blog addresses to the new ones. Show the right author details on your blog posts. Prepare a blog post and a location page for your website.");
+  assert.doesNotMatch(rochester, /blog addresses|Prepare a blog post and a location page/);
+  assert.match(rochester, /make sure links to your old blog posts reach the right pages/);
+  const html = say("Google listing and posts. Review your Google listing against the services you offer. Weekly updates: Prepare Google listing posts about ceramic coating.");
+  assert.equal(storyFindings(["Developed a new services structure for your Google listing.", "Mapped out your Google posts for the coming month.", html], []).length, 0, "none of the three story_check repeats is left: " + html);
+  // the owner's own cards are untouched
+  assert.equal(cleanPriorities([{ text: "Review hidden business and service information. Choose fitting new types." }], { done: [], owner: true }).cards[0].text, "Review hidden business and service information. Choose fitting new types.");
+  ok("R5/R6: a next priority is plain words and a new step (owner cards stay as written)");
+}
+
+// --- R4: the honest part's facts ---
+{
+  const base = buildReport(monthlyInput());
+  const withS = (clicks: number, prev: number, vs: number, up: number) => ({ ...base, analytics: { ...base.analytics!, visits: { now: 200, prev: 100, changePct: up } }, search: { ...base.search!, totals: { ...base.search!.totals, clicks }, previous: { ...base.search!.totals, clicks: prev }, vsPrevious: { ...base.search!.vsPrevious!, clicks: vs }, queryRows: [], previousQueryRows: [], pageRows: [], previousPageRows: [], watch: { pages: [] } } }) as typeof base;
+  // Saints: clicks ROSE 36%, visits rose 77.8%, only the times shown dipped: never "fewer clicks"
+  const saints = visitsUp(withS(136, 100, 36, 77.8), ["impressions"], ["Times shown in Google: 6,947, down 7.8%"]);
+  assert.doesNotMatch(saints, /fewer clicks/);
+  assert.match(saints, /Clicks from Google search rose 36%, and visits from Google rose 77\.8% in Google Analytics\. Only the times your site was shown dipped\./);
+  assert.match(visitsUp(withS(70, 100, -30, 50), ["clicks"], []), /so this is fewer clicks from Google search/, "when clicks did fall");
+  // brand math: a segment bigger than the site is not said; "Together" is the sum of the parts said
+  const seg = (now: [number, number], before: [number, number], total: [number, number]) => ({ ...withS(total[1], total[0], 0, 0), search: { ...withS(total[1], total[0], 0, 0).search!, queryRows: [{ query: "shop", branded: true, clicks: now[0], impressions: 1, position: 1 }, { query: "tint", clicks: now[1], impressions: 1, position: 1, brandClass: "non-brand" }], previousQueryRows: [{ query: "shop", branded: true, clicks: before[0], impressions: 1, position: 1 }, { query: "tint", clicks: before[1], impressions: 1, position: 1, brandClass: "non-brand" }] } }) as typeof base;
+  assert.equal(searchDecline(seg([27, 14], [61, 28], [196, 130])).why, "Searches for your shop's name fell from 61 to 27 clicks. Searches for your services fell from 28 to 14 clicks.", "parts that fit inside the site's own clicks are said");
+  const eclipse = searchDecline(seg([35, 99], [57, 97], [154, 136])).why;
+  assert.match(eclipse, /Together those two lost 20 clicks; the whole site lost 18 because other searches gained 2\./, eclipse);
+  assert.doesNotMatch(searchDecline(seg([200, 14], [260, 28], [196, 130])).why, /fell from 260/, "a segment bigger than the whole site is a different count: not said");
+  ok("R4: 'fewer clicks' only when clicks fell; a part is never bigger than the whole; Together is the sum of the parts");
+  // tiny changes are not dips
+  const dips = (r: typeof base) => autoCards(r).drops.map((d) => d.title);
+  const pos = (now: number, was: number) => ({ ...base, search: { ...base.search!, totals: { ...base.search!.totals, position: now }, previous: { ...base.search!.totals, position: was }, vsPrevious: { ...base.search!.vsPrevious!, position: now - was } } }) as typeof base;
+  assert.ok(!dips(pos(22.5, 21.9)).some((t) => /Average place/.test(t)), "0.6 places is not a dip");
+  assert.ok(dips(pos(25.5, 21.9)).some((t) => /Average place/.test(t)), "3.6 places is");
+  // the Why does not say "we do not know" with the figures again
+  const h = groupedHonest(withS(70, 100, -30, 0), [{ title: "Clicks from Google: 70, down 30%", why: "", whatWeDo: "" }])!;
+  assert.doesNotMatch(h.why, /do not know|fell from 100 to 70/);
+  assert.match(h.why, /We checked /);
+  assert.equal(unknownCause(["clicks"], true).includes("found no single change"), false);
+  ok("R4: tiny changes are not dips; the Why says what was checked, not 'we do not know' and the figures again");
+  // a map-rank card is not "map grids"
+  const t = groupedHonest(base, [{ title: "Stayed and looked around: 69%, from 81%", why: "", whatWeDo: "" }, { title: "Top 3 on the Google map (of the 84 searches read at both times): 18, from 21", why: "", whatWeDo: "" }])!.title;
+  assert.equal(t, "Time on your site and Google map rankings dipped in October.");
+  ok("R4: 'map grids dipped' is said only for a grid; the searches' top-3 count is 'Google map rankings'");
+}
+
+// --- R7 / R12 / R13 on a drawn page ---
+{
+  const gbp = (visits: { visits: number; before: number | null; leads: number; leadsBefore: number | null } | null, checklistOpen: { line: string; topShops: string | null }[] = []) => buildReport({ ...monthlyInput(), gbp: { month: "2026-10", businesses: [{ name: "Demo Shop", isYou: true, newReviews: null, rating: 4.8, totalReviews: 120, replies: { answered: 90, of: 120 }, posts: null, photosAdded: null }, { name: "Alpha Auto Spa", isYou: false, newReviews: null, rating: 4.6, totalReviews: 80, replies: { answered: 10, of: 20 }, posts: null, photosAdded: null }, { name: "Beta Detail Co", isYou: false, newReviews: null, rating: 4.5, totalReviews: 10, replies: null, posts: null, photosAdded: null }], checklist: { done: 5, total: 9, open: checklistOpen }, visits, spam: null, history: null } as never });
+  const r = gbp({ visits: 72, before: 10, leads: 7, leadsBefore: 1 });
+  const g = r.analytics!.visits.now;
+  const lines = printedLines(renderReportHtml(r));
+  // R7: the listing's visits and leads are bigger than the Google ones: not "a part"
+  if (72 > g) {
+    assert.ok(!lines.some((l) => /They are a part of your Google visits and leads/.test(l)), "not said to be a part");
+    assert.ok(lines.some((l) => /not a part of those totals/.test(l)));
+    assert.ok(!lines.includes("Leads from those visits"), "the part-label is not used");
+  }
+  assert.deepEqual(storyFindings(lines, []).filter((f) => /bigger than the whole/.test(f.what)), []);
+  // R12: a rival with no reply figures says "Not checked", no cell is empty
+  const gl = lines.slice(lines.findIndex((l) => l === "Business"));
+  const beta = gl.indexOf("Beta Detail Co");
+  assert.equal(gl[beta + 3], "–", "the replies cell of the rival with none is a line of its own (no shifted row): " + gl.slice(beta, beta + 5).join("|"));
+  // R12: ideas
+  const ideas = gbp(null, [{ line: "Main category: Window tinting service", topShops: "2 of 3" }, { line: "Extra category: Window treatment store", topShops: "1 of 3" }, { line: "Extra category: Auto glass shop", topShops: "1 of 3" }, { line: "Wheelchair accessible entrance", topShops: "2 of 3" }]);
+  ideas.setup = { ...(ideas.setup ?? {}), services: [{ name: "Window Tinting" }] } as never;
+  const il = printedLines(renderReportHtml(ideas));
+  const at = il.indexOf("Ideas from the top shops");
+  assert.ok(at >= 0 && il.slice(at, at + 3).some((l) => /Auto glass shop: 1 of 3 shops\./.test(l)), "a real category idea stays");
+  assert.ok(!il.some((l) => /Window treatment store/.test(l)), "no off-trade category");
+  assert.ok(!il.some((l) => /Main category: Window tinting service/.test(l)), "the shop's own core service is not an idea (Window Tinting is one of its services)");
+  assert.ok(il.includes("Details the top shops list on their profile") && il.some((l) => /^Wheelchair accessible entrance: 2 of 3 shops\.$/.test(l)));
+  assert.ok(il.indexOf("Details the top shops list on their profile") > il.findIndex((l) => /^Only add categories/.test(l)), "the attribute sits after the category caution, not under it");
+  assert.equal(isOwnServiceIdea("Extra category: Boat detailing service", ["Boat Detailing & Coating"]), true);
+  assert.equal(isOffTradeCategory("Extra category: Window treatment store"), true);
+  assert.equal(isAttributeIdea("Wheelchair accessible restroom"), true);
+  ok("R7/R12: a listing part bigger than its whole is not called a part; no empty cell; no own service, attribute or off-trade category as a category idea");
+
+  // R13: system pages, addresses in words, "No change", search operators
+  assert.equal(isSystemPage("https://x.com/crm-privacy-policy/"), true);
+  assert.equal(isSystemPage("https://x.com/terms-conditions"), true);
+  assert.equal(isSystemPage("https://x.com/window-tinting"), false);
+  const names = pageLabels(["x.com/ceramic-coating", "x.com/services/ceramic-coating"], () => "Ceramic coating page");
+  assert.deepEqual(names, ["Ceramic coating page (ceramic coating)", "Ceramic coating page (services, ceramic coating)"]);
+  assert.ok(has(consistencyFindings({ headline: [], client: { name: "x" }, month: "2026-10" } as never, `<html><head><title>x</title></head><body><section><div class="ey">5 · Visits and leads</div><p>Window tinting page (/elkhart-in/window-tinting)</p><p>site:shop.com</p><p>0 places better</p></section></body></html>`), /web address/));
+  ok("R13: system pages, an address in copy, a search operator and a change of nothing are gone or flagged");
+}
+
+// --- R10: one row per shop ---
+{
+  assert.ok(sameShop("Greeley Auto Spa", "Greeley Auto Spa / Sun Stoppers") && sameShop("Foss Audio & Tint", "Foss Audio and Tint") && sameShop("T.C. Detailing", "TC Detailing LLC") && sameShop("Ceramic Pro", "Ceramic Pro Vancouver"));
+  assert.ok(!sameShop("Pro", "Ceramic Pro") && !sameShop("Atomic Auto Spa", "Atlanta Auto Aesthetics"));
+  const rows = mergeRivals([{ name: "Atomic Auto Spa", named: { hits: 9, of: 100 } }, { name: "Atomic Auto Spa LLC", named: { hits: 4, of: 100 } }, { name: "Other", named: { hits: 2, of: 100 } }]);
+  assert.deepEqual(rows.map((x) => [x.name, x.named.hits]), [["Atomic Auto Spa", 9], ["Other", 2]]);
+  ok("R10: a shop is one row however its name is written");
+}
+
+// --- R11: one Weakest, one Strongest; the map card says average ---
+{
+  const lines = printedLines(renderReportHtml(buildReport(monthlyInput())));
+  assert.ok(lines.filter((l) => l === "Weakest").length <= 1 && lines.filter((l) => l === "Strongest").length <= 1);
+  assert.ok(!lines.some((l) => /^of map spots in the top 3$/.test(l)), "the map grids card says it is an average over the grids");
+  ok("R11: labels are one each; the map-spots card is labelled as an average");
+}
+
+// --- the dropped empty-column helper stays right ---
+assert.match(dropEmptyColumns(`<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>x</td><td>1</td></tr></tbody></table>`), /<td>1<\/td>/);
+console.log("report_fix18_check: ok");

@@ -203,8 +203,8 @@ const L = (r: ClientReport) => printedLines(renderReportHtml(r));
   assert.ok(!has(g("Leads from Google visits fell from 27 to 20. We do not know the cause yet. We are checking whether every call and form was counted."), /says fewer people came/.source ? /visits fell.*says fewer people came|Leads from Google visits fell.*says fewer/ : /x/), "'Leads from Google visits fell' is about leads");
   // Buffalo: an owner-written card that says a percent moved by a point is not printed as a dip
   const b = buildReport(monthlyInput());
-  b.custom = { ...(b.custom ?? { order: [], hidden: [], blocks: [], notes: {}, charts: { donut: true, bars: true } }), drops: [{ title: "Shown and clicked: 0.6%, from 0.7%", why: "", whatWeDo: "" }, { title: "Shown and clicked: 3%, from 5%", why: "", whatWeDo: "" }] } as never;
-  assert.deepEqual(resolvedCards(b).drops.map((d) => d.title), ["Shown and clicked: 3%, from 5%"]);
+  b.custom = { ...(b.custom ?? { order: [], hidden: [], blocks: [], notes: {}, charts: { donut: true, bars: true } }), drops: [{ title: "Shown and clicked: 0.6%, from 0.7%", why: "", whatWeDo: "" }, { title: "Shown and clicked: 3%, from 9%", why: "", whatWeDo: "" }, { title: "Shown and clicked: 3%, from 5%", why: "", whatWeDo: "" }] } as never;
+  assert.deepEqual(resolvedCards(b).drops.map((d) => d.title), ["Shown and clicked: 3%, from 9%"], "three points or less is not a dip (FIX 18 R4)");
   ok("fewer clicks with more visits are said together; an owner's cause is kept; 'Leads from Google visits fell' is not about visits; a point-or-less percent card is not a dip");
 }
 
