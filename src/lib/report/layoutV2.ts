@@ -2,6 +2,7 @@ import { leadRateWords, listingVisitLabels, leadDropAction } from './clientAnaly
 import {packageReport} from '../packages/report.ts';
 import {packageAllowsWebsite} from '../packages/model.ts';
 import { isHiddenGridNote } from './local.ts';
+import { wentLiveOn } from "../pr/pressLine.ts";
 import { mergeRivals } from './rivalNames.ts';
 import { plainAttributeWords, isOwnServiceIdea, isOffTradeCategory, isAttributeIdea } from './gbpPart.ts';
 import { workMonthHtml, workDateLabel, dedupeWorkList } from './workDate.ts';
@@ -171,7 +172,20 @@ export function heldAsSetup(r:ClientReport):ClientReport {
   const custom=r.custom&&blocks&&blocks.length!==r.custom.blocks.length?{...r.custom,blocks}:r.custom;
   return {...r,...(custom?{custom}:{}),rankings:null as never,marketShare:undefined,...(local?{local}:{}),market:[],...(built?{headline:r.headline.filter(l=>!rankLine.test(l)),builtHeadline:r.builtHeadline!.filter(l=>!rankLine.test(l))}:{})};
 }
-export const presentedReport=(input:ClientReport):ClientReport=>withCardScore(phoneReport(applySelection(packageReport(heldAsSetup(input)))));
+/**
+ * FIX 18 R9: the press line of "Progress We Made For You" names the stations that carried the release, whatever the stored client line says (a Work Log item keeps the wording it was
+ * saved with: "…ABC 12 and local TV news sites"). It is rewritten from the report's own press data when drawn; a line the owner edited on the page is not touched here.
+ */
+export function namedPressLines(r:ClientReport):ClientReport {
+  const camps=r.publicationCampaigns??[];
+  if(!camps.length||!(r.workGroups??[]).some(g=>g.items.some(w=>/local TV news sites?/i.test(w.line))))return r;
+  const newest=[...camps].sort((a,b)=>b.campaignMonth.localeCompare(a.campaignMonth))[0];
+  const tail=wentLiveOn(newest.placements);
+  const fix=(l:string)=>/local TV news sites?/i.test(l)?l.replace(/It went live on [^.]*?local TV news sites?/i,`It went live on ${tail}`):l;
+  return {...r,workGroups:r.workGroups.map(g=>({...g,items:g.items.map(w=>({...w,line:fix(w.line)}))}))};
+}
+const settled=(input:ClientReport):ClientReport=>namedPressLines(heldAsSetup(input));
+export const presentedReport=(input:ClientReport):ClientReport=>withCardScore(phoneReport(applySelection(packageReport(settled(input)))));
 /** The stored report with its score, its headline line and its goals' starting number replaced by the card-based ones (the owner's editor and the goals read the same score as the page). */
 export function cardScored(base:ClientReport):ClientReport{
   if(!base.marketShare)return base;
@@ -587,7 +601,7 @@ function leadPromise(r:ClientReport,a:ClientReport['analytics']|null|undefined):
   return promiseCovered(say,texts)?say:undefined;
 }
 export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCopy=false,internalCatalog=false):string {
-  const r=phoneReport(applySelection(packageReport(heldAsSetup(input)))),editorial=r.editorial??resolveEditorial();
+  const r=phoneReport(applySelection(packageReport(settled(input)))),editorial=r.editorial??resolveEditorial();
   const gone=[...new Set(["aiKeywords",...(r.hidden??[]),...(r.custom?.hidden??[])])];
   const kpiBlocks=(r.custom?.kpis??[]).filter(k=>Object.prototype.hasOwnProperty.call(METRICS,k.metric) && !/\b(?:links?|listings?|citations?|articles?|posts?|placements?|distribution network|publication copies|work|tasks?)\b/i.test(`${k.title??""} ${k.caption??""}`)).flatMap(k=>{const result=r.kpis?.find(x=>x.id===k.id);return result?[{id:k.id,title:k.title??"",text:"",after:k.after,html:renderKpiHtml({...k,caption:undefined},result,brand).replace(/<p class="sub">[\s\S]*?<\/p>/g,'')}]:[]});
   const custom={order:[],notes:{},charts:{donut:true,bars:true},...r.custom,hidden:gone,blocks:[...(r.custom?.blocks??[]).filter(b=>!/(?:tracking setup|not connected|agency team|unassigned|Indexing will be checked|scheduled for November|Planned outlets|Your services in Google.s own search data|AI answers for your main searches|Too few AI answers|went out today|are publishing it now|We will check where it appears)/i.test(`${b.title} ${b.text}`)).map(b=>({...b,text:String(b.text??'').split('\n').filter(l=>!/^\s*[^\n:]{2,40}:\s*$/.test(l)).join('\n')})),...kpiBlocks]}; // (FIX 17 stage 6: a block line that is only a label, "Tracking:", is not printed; nor is press wording that has gone stale)

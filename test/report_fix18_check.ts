@@ -203,7 +203,24 @@ const has = (fs: { where: string; what: string }[], re: RegExp) => fs.some((f) =
   ok("R8/B: a first-look client prints no result of the month (rows, service ranks, grids, wins, score); the gate checks it; other clients are unchanged");
 }
 
-// --- R10: one row per shop ---
+// --- the work list's press line names the stations, whatever the stored client line says ---
+{
+  const { namedPressLines } = await import("../src/lib/report/layoutV2.ts");
+  const r = buildReport(monthlyInput());
+  const pl = (outlet: string, host: string) => ({ outlet, url: `https://${host}/story`, indexing: [] });
+  r.publicationCampaigns = [{ releaseId: "x", campaignMonth: "2026-10", headline: "Shop Opens", placements: [pl("AP News", "apnews.com"), pl("StreetInsider", "streetinsider.com"), pl("WBOC", "wboc.com")], indexing: [] }] as never;
+  r.workGroups = [{ area: "off", label: "Off", items: [{ id: "pr", line: "Wrote and sent your press release about ceramic coating in York. It went live on AP News, StreetInsider, WBOC and local TV news sites.", doneOn: "2026-10-20", kind: "pr" }] }] as never;
+  const fixed = namedPressLines(r).workGroups[0].items[0].line;
+  assert.equal(fixed, "Wrote and sent your press release about ceramic coating in York. It went live on AP News, StreetInsider and WBOC.");
+  assert.ok(!printedLines(renderReportHtml(r)).some((l) => /local TV news sites/.test(l)));
+  assert.equal(r.workGroups[0].items[0].line.includes("local TV"), true, "the stored report is not changed");
+  // schema-speak in an automatic priority is plain words
+  assert.equal(cleanPriorities([{ text: "Website technical work. We are correcting the hidden business details on your website so Google sees the right phone number and city." }], { done: [] }).cards[0].text, "Website technical work. We are correcting the behind-the-scenes business details on your website so Google sees the right phone number and city.");
+  assert.doesNotMatch(cleanPriorities([{ text: "Review your paint protection page's hidden business and service information. Add suitable schema types and fix confirmed technical issues." }], { done: [] }).cards[0].text, /schema|hidden/i);
+  ok("the work list's press line names the stations from the press data; automatic priorities carry no schema-speak");
+}
+
+
 {
   assert.ok(sameShop("Greeley Auto Spa", "Greeley Auto Spa / Sun Stoppers") && sameShop("Foss Audio & Tint", "Foss Audio and Tint") && sameShop("T.C. Detailing", "TC Detailing LLC") && sameShop("Ceramic Pro", "Ceramic Pro Vancouver"));
   assert.ok(!sameShop("Pro", "Ceramic Pro") && !sameShop("Atomic Auto Spa", "Atlanta Auto Aesthetics"));

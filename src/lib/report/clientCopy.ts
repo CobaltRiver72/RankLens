@@ -85,6 +85,9 @@ const PLAIN_WORDS: [RegExp, string][] = [
   [/\bpoint your old blog addresses to the new ones\b/gi, "make sure links to your old blog posts reach the right pages"],
   [/\bmissing-page responses?\b/gi, "pages that no longer exist"],
   [/\bhidden (?:business|website|service)(?: and (?:business|website|service))? information\b/gi, "behind-the-scenes business details"],
+  [/\bhidden (business|website|service|address)((?: and (?:business|website|service))?) (details|information)\b/gi, "behind-the-scenes $1$2 $3"],
+  [/\b(?:add|adding) suitable schema types\b/gi, "add the right behind-the-scenes details"],
+  [/\bschema(?: types| markup)?\b/gi, "behind-the-scenes details"],
   [/\bSEO blogs\b/g, "blog posts"],
   [/\bSEO blog\b/g, "blog post"],
 ];

@@ -45,11 +45,13 @@ export function pressTopic(rel: { focusService?: string; focusCity?: string }): 
 /** Names joined for a sentence: "A", "A and B", "A, B and C". */
 const andList = (xs: readonly string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 /** The default client line for a release that is live. "local TV news sites" is said only when two or more TV stations carried it (FIX 17 stage 6). */
-export function pressClientLine(rel: { focusService?: string; focusCity?: string }, placements: readonly { url?: string; outlet?: string }[]): string {
+export function wentLiveOn(placements: readonly { url?: string; outlet?: string }[]): string {
   const outlets = topOutlets(placements);
   const named = new Set(outlets.map((n) => n.toLowerCase()));
   // FIX 18 R9: the stations are NAMED (never "local TV news sites": a release on one station was called that). Only real stations (call letters or a network) count.
   const tv = [...new Set(placements.filter((p) => !isDistributor(p) && isStation(p)).map((p) => outletDisplayName(p.outlet, p.url)).filter((n) => n && !named.has(n.toLowerCase())))].slice(0, 2);
-  const where = andList([...outlets, ...tv]) || "news websites";
-  return `Wrote and sent your press release about ${pressTopic(rel)}. It went live on ${where}.`;
+  return andList([...outlets, ...tv]) || "news websites";
+}
+export function pressClientLine(rel: { focusService?: string; focusCity?: string }, placements: readonly { url?: string; outlet?: string }[]): string {
+  return `Wrote and sent your press release about ${pressTopic(rel)}. It went live on ${wentLiveOn(placements)}.`;
 }
