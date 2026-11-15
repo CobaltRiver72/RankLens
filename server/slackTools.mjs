@@ -670,7 +670,11 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
    */
   async function recheckLast(ctx) {
     // Only the answer just before this question counts ("are you sure?" is about what I just said): an older action in the thread is not dragged in.
-    const prev = (store.traces?.({ channel: ctx?.channel, threadTs: ctx?.threadTs, limit: 25 })?.traces ?? []).find((t) => t.messageTs !== ctx?.messageTs);
+    // A second "are you sure?" in a row asks about the same action: answers that only re-checked (or were stopped by the claim guard) are stepped over.
+    // In a direct message each top-level message is its own thread, so the DM's last few messages stand in for the thread.
+    let list = store.traces?.({ channel: ctx?.channel, threadTs: ctx?.threadTs, limit: 25 })?.traces ?? [];
+    if (!list.some((t) => t.messageTs !== ctx?.messageTs) && ctx?.isDm) list = store.traces({ channel: ctx.channel, limit: 8, days: 1 }).traces;
+    const prev = list.find((t) => t.messageTs !== ctx?.messageTs && !(t.tools.length > 0 && t.tools.every((c) => c.name === "recheck_last_action" || c.name === "claim_guard")));
     let last = null;
     for (const c of [...(prev?.tools ?? [])].reverse()) if (c.proof?.action && ACTION_TOOLS.has(c.proof.action)) { last = c; break; }
     const done = (o) => ({ text: JSON.stringify(o), isError: false, wrote: false, ...(o.exactReply ? { exactReply: o.exactReply } : {}) });

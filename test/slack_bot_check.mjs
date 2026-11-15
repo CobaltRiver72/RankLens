@@ -388,12 +388,15 @@ let requestId;
   assert.equal(mcpCalls.length, 0, "no handler beside the reads was ever invoked");
   const names = openaiCalls.length ? [] : BOT_TOOLS.map((t) => t.name);
   assert.ok(!names.some((x) => /^(add|update|set|create|run|build|approve|connect|delete|upsert|apply|import|queue|grid_scan|send)/.test(x)), `bot tool names are reads: ${names}`);
-  const READS = new Set(["fleet_overview", "get_project", "onboarding_status", "list_tracked_keywords", "positions_table", "grid_results", "cost_report", "tracking_health_check", "rank_movers", "list_work_items"]);
+  const READS = new Set(["fleet_overview", "get_project", "onboarding_status", "list_tracked_keywords", "positions_table", "grid_results", "cost_report", "tracking_health_check", "rank_movers", "list_work_items",
+    // Bot v2 (2026-11-15): the stored, free reads added for the team's day-to-day questions (test/slack_reads_check.mjs holds each one to read-only).
+    "rank_history", "serp_changes", "competitor_positions", "grid_competitors", "gbp_reviews", "gbp_posts_photos", "gbp_profile_checklist", "gbp_changes", "ai_visibility", "ai_competitors",
+    "gsc_status", "opportunities", "client_monthly_summaries", "alerts", "link_plan", "placement_report", "issue_summary", "ga4_summary", "change_log"]);
   for (const m of ALLOWED_MCP_READS) assert.ok(READS.has(m), `${m} is a known read`);
   // Even a handler map that holds write tools hands the AI only the allowed reads.
   const real = await captureMcpReads();
   for (const name of real.keys()) assert.ok(READS.has(name), `captured ${name} is a known read`);
-  assert.ok(real.size >= 6, `the real MCP reads were captured (${real.size})`);
+  assert.equal(real.size, READS.size, `the real MCP reads were captured (${real.size})`);
   ok(`no write tool reachable: write and paid tool names refused; the ${real.size} MCP functions kept are all reads`);
 }
 

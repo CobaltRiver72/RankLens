@@ -33,10 +33,12 @@ export const builtShort = (st) => (st ? `${st.builtAt ? `built ${whenPt(st.built
  * build time or "refreshed" as a date label must not be caught.
  */
 export const CLAIMS = [
-  { kind: "refreshed or rebuilt a report", actions: ["refresh_report"], re: /\b(?:i|we)(?:'ve|\s+have|\s+just|\s+also|\s+did)?\s+(?:just\s+)?(?:refreshed|rebuilt|re-built|rebuild)\b|\b(?:report|draft|pdf)\b[^.\n]{0,50}\b(?:has been|have been|is now|are now)\s+(?:refreshed|rebuilt|re-built)\b|\bi(?:'ve|\s+have)?\s+(?:refreshed|rebuilt)\s+(?:the|it|that|your)\b/i },
-  { kind: "sent or attached a file", actions: ["report_pdf", "client_document", "refresh_report"], re: /\b(?:i|we)(?:'ve|\s+have|\s+just)?\s+(?:sent|attached|posted|uploaded|shared|dropped)\b[^.\n]{0,50}\b(?:pdf|report|file|document|draft|doc)\b|\b(?:pdf|report|file|document|draft|doc)\b[^.\n]{0,50}\b(?:is|are|has been|have been|was)\s+(?:now\s+)?(?:attached|sent|posted|uploaded)\b|\battached above\b|\bhere(?:'s| is) the (?:pdf|report|file|draft)\b/i },
-  { kind: "logged a request", actions: ["log_request"], re: /\b(?:i|we)(?:'ve|\s+have|\s+just)?\s+(?:logged|filed|raised)\b|\b(?:request|it|that)\b[^.\n]{0,20}\b(?:is|has been|was)\s+logged\b/i },
-  { kind: "closed a task", actions: ["close_work"], re: /\b(?:i|we)(?:'ve|\s+have|\s+just)?\s+(?:closed|marked)\b[^.\n]{0,60}\b(?:done|complete|closed)\b|\b(?:marked|closed)\s+(?:it\s+)?(?:as\s+)?done\b/i },
+  // First person only, or "the report/draft/PDF has been refreshed": a read answer says "5 tasks were marked done" or "request #12 was logged on 14 Nov"
+  // about the past, and that is data, not a claim that I just did something.
+  { kind: "refreshed or rebuilt a report", actions: ["refresh_report"], re: /\b(?:i|we)(?:'ve|\s+have|\s+just|\s+also|\s+did)?\s+(?:just\s+)?(?:refreshed|rebuilt|re-built|rebuild)\b|\b(?:report|draft|pdf)\b[^.\n]{0,50}\b(?:has been|have been|is now|are now)\s+(?:refreshed|rebuilt|re-built)\b/i },
+  { kind: "sent or attached a file", actions: ["report_pdf", "client_document", "refresh_report"], re: /\b(?:i|we)(?:'ve|\s+have|\s+just)?\s+(?:sent|attached|posted|uploaded|shared|dropped)\b[^.\n]{0,50}\b(?:pdf|report|file|document|draft|doc)\b|\b(?:pdf|report|file|document|draft|doc)\b[^.\n]{0,50}\b(?:is|are|has been|have been)\s+(?:now\s+)?attached\b|\b(?:pdf|report|file|document|draft|doc)\b[^.\n]{0,30}\b(?:is|are)\s+(?:now\s+)?posted\s+(?:above|here|below|in this thread)\b|\battached above\b|\bhere(?:'s| is) the (?:pdf|report|file|draft)\b/i },
+  { kind: "logged a request", actions: ["log_request"], re: /\b(?:i|we)(?:'ve|\s+have|\s+just)?\s+(?:logged|filed|raised)\b/i },
+  { kind: "closed a task", actions: ["close_work"], re: /\b(?:i|we)(?:'ve|\s+have|\s+just)?\s+(?:closed|marked)\b[^.\n]{0,60}\b(?:done|complete|closed)\b/i },
 ];
 
 /**
@@ -134,7 +136,7 @@ export function checkedLine(names) {
 }
 /** The answer with any "Checked:" line the AI wrote taken out, then the real one added when reads ran. */
 export function withChecked(text, names) {
-  const body = String(text ?? "").replace(/^\s*_?\*?Checked:?\*?_?[^\n]*$/gim, "").replace(/\n{3,}/g, "\n\n").trim();
+  const body = String(text ?? "").replace(/^\s*[_*]*Checked[_*]*:[^\n]*$/gim, "").replace(/\n{3,}/g, "\n\n").trim();
   const line = checkedLine(names);
   return line ? `${body}\n\n${line}` : body;
 }

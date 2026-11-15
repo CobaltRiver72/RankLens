@@ -39,9 +39,9 @@ ok("words: build time in Pacific; 'are you sure' and 'what did you do' are recog
 
 // ---- the claim guard (pure) -----------------------------------------------------------------------------------------------------------
 {
-  const said = ["I've refreshed the report.", "I rebuilt Fick's Detailing for October.", "The refreshed draft report is attached above.", "The PDF is attached.", "I sent the PDF to this thread.", "I've logged it for Kalraj.", "I marked it done.", "The report has been rebuilt."];
+  const said = ["I've refreshed the report.", "I rebuilt Fick's Detailing for October.", "The refreshed draft report is attached above.", "The PDF is attached.", "The refreshed draft is attached above.", "I sent the PDF to this thread.", "I've logged it for Kalraj.", "I marked it done.", "The report has been rebuilt."];
   for (const t of said) assert.ok(findUnbackedClaim(t, []), `a claim with no proof is caught: ${t}`);
-  const benign = ["Fick's is #3 for tint fresno (checked 14 Nov 2026).", "The stored draft was built Sun 15 Nov 5:11 AM PT (61 builds).", "Tracked 12 keywords; 4 moved up.", "The October report is a draft, not approved.", "I don't have a report for that month.", "Kalraj logs requests in RankLens.", "Last refreshed data: Search Console through 13 Nov."];
+  const benign = ["Fick's is #3 for tint fresno (checked 14 Nov 2026).", "The stored draft was built Sun 15 Nov 5:11 AM PT (61 builds).", "Tracked 12 keywords; 4 moved up.", "The October report is a draft, not approved.", "I don't have a report for that month.", "Kalraj logs requests in RankLens.", "Last refreshed data: Search Console through 13 Nov.", "5 tasks were marked done this month: 3 citations and 2 titles.", "Request #12 was logged on 14 Nov by Ali and is still new.", "The October report was sent to Ali on 3 Nov.", "Checked: the work plan", "Naveed closed 4 tasks last week.", "Your PDF was posted in the thread above by RankLens at 5 AM."];
   for (const t of benign) assert.equal(findUnbackedClaim(t, []), null, `a data answer is not caught: ${t}`);
   assert.equal(findUnbackedClaim("I've refreshed the report.", [{ action: "refresh_report", happened: true }]), null, "backed by a refresh that happened");
   assert.ok(findUnbackedClaim("I've refreshed the report.", [{ action: "refresh_report", happened: false }]), "a refresh that did NOT happen backs nothing");
@@ -215,6 +215,45 @@ let thread;
   assert.equal(buildCalls, calls0, "an approved report is never built");
   report = draft;
   ok("a failed build and an approved report are said plainly, with what is stored; nothing is queued, nothing is built");
+}
+
+{
+  // A SECOND "are you sure?" in a row is about the same action, not about the first re-check.
+  report = { ...report, builtAt: BUILT, builds: 61 };
+  reset();
+  openaiScript = [callTool("refresh_report", { project: "Fick's Detailing", month: "2026-10" }), say("x")];
+  const t3 = await ask("refresh the Fick's October report", {});
+  reset();
+  openaiScript = [callTool("recheck_last_action", {}), say("x")];
+  await ask("are you sure?", { thread: t3 });
+  assert.match(posts().at(-1), /Checking the stored report now/);
+  reset();
+  openaiScript = [callTool("recheck_last_action", {}), say("x")];
+  await ask("really sure? are you certain?", { thread: t3 });
+  assert.match(posts().at(-1), /Checking the stored report now: Fick's Detailing October 2026 is draft, built Sun 15 Nov 5:11 AM PT \(built 61 times\)/, "the second re-check still finds the action, not 'no action of mine'");
+  assert.doesNotMatch(posts().at(-1), /did not run a refresh/);
+  ok("a second 'are you sure' in a row re-checks the same action");
+}
+{
+  // A top-level direct message is its own thread: "are you sure?" there looks at the DM's last answer.
+  reset();
+  const dm = async (text) => {
+    n++;
+    const ts = `1700003${String(n).padStart(2, "0")}.000100`;
+    await bot.processEvent({ authorizations: [{ user_id: "UBOT00001" }], event: { type: "message", channel_type: "im", user: "UKALRAJ01", channel: "D1", ts, text } });
+    await bot.idle();
+  };
+  openaiScript = [callTool("refresh_report", { project: "Fick's Detailing", month: "2026-10" }), say("x")];
+  await dm("refresh the Fick's October report");
+  reset();
+  openaiScript = [callTool("recheck_last_action", {}), say("x")];
+  await dm("are you sure you did it?");
+  assert.match(posts().at(-1), /Checking the stored report now: Fick's Detailing October 2026 is draft/);
+  assert.match(posts().at(-1), /rebuilt the draft and nothing in its data had changed/);
+  reset();
+  await dm("what did you do?");
+  assert.match(posts().at(-1), /refresh_report/, "'what did you do?' in a top-level DM reads the DM's recent answers");
+  ok("a top-level DM: 'are you sure' and 'what did you do' read the DM's last answers, not an empty thread");
 }
 
 // ---- a claimed action with no tool result cannot be posted -----------------------------------------------------------------------------

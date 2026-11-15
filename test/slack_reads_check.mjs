@@ -77,10 +77,12 @@ const newReads = Object.values(NEW_READS).flat();
   const tools = createSlackTools({ handlers, store, baseUrl: "https://ranklens.test", listClients: async () => [project], readReport: async () => null });
   const args = { project: "fick", keyword: "tint fresno", month: "2026-10" };
   const ran = [];
+  let toResult = 0; // how many got as far as a result (the rest stop on the fake server's thin answers: what they DID send before that is what is checked)
   for (const t of BOT_TOOLS.filter((x) => x.mcp && newReads.includes(x.mcp))) {
     const out = await tools.run(t.name, Object.fromEntries(t.pick.filter((k) => args[k] !== undefined || k === "project").map((k) => [k, args[k]])), { fromName: "Ali", fromSlackId: "U1", text: "t" });
     assert.equal(typeof out.text, "string", `${t.name} answered`);
     assert.equal(out.wrote, false, `${t.name} never writes`);
+    if (!out.isError) toResult++;
     ran.push(t.name);
   }
   assert.deepEqual(refused, [], `no write, run, sync or connect was attempted by any read: ${refused.join(" | ")}`);
@@ -90,7 +92,7 @@ const newReads = Object.values(NEW_READS).flat();
   assert.equal((await tools.run("gbp_extras_read", { project: "fick", feature: "posts" }, { fromName: "A", fromSlackId: "U1", text: "t" })).isError, true);
   assert.equal((await tools.run("gbp_read_now", { project: "fick", confirm: true }, { fromName: "A", fromSlackId: "U1", text: "t" })).isError, true);
   setTransport(null);
-  ok(`${ran.length} new reads run through the real handlers: ${gets.length} GET calls, 0 writes, 0 runs, 0 syncs; a paid/read-now tool is refused by name`);
+  ok(`${ran.length} new reads called through the real handlers behind a GET-only fake server: ${toResult} ran to a result, the rest stopped on the fake's thin answers (no real client data here); every call any of them made was a GET (${gets.length}), none was a write, run, sync or connect. The proof that none CAN write is the table above (no write input, name-picked) plus this`);
 }
 {
   // The numbers the answer is built from come out of the handler, not out of the AI: a handler's JSON is what the AI is shown (capped).
