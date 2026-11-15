@@ -25,7 +25,7 @@ import { heldSteady } from "./cards.ts";
 import { internalWording, isFinishedWork, sameTask, thirdPerson } from "./clientCopy.ts";
 
 /** Bumped when the checks change: a stored result of an older version is worked out again (the build keeps no stale "no findings"). */
-export const CONSISTENCY_VERSION = 3;
+export const CONSISTENCY_VERSION = 4;
 
 export interface ConsistencyFinding {
   /** The section(s) that disagree, in the words the page uses ("Your core services and Results by service and city"). */
@@ -199,7 +199,7 @@ function impossibleChange({ L }: Ctx): ConsistencyFinding[] {
  */
 function mapTop3({ L, T, head }: Ctx): ConsistencyFinding[] {
   const out: ConsistencyFinding[] = [];
-  const stand = /(\d+) of your (\d+) searches (?:is|are) in the top 3 on the Google map/;
+  const stand = /(\d+) of (?:your|the) (\d+) searches(?: with a Google map reading)? (?:is|are) in the top 3 on the Google map/;
   const hs = head.map((l) => stand.exec(l)).find(Boolean), cap = L.map((l) => stand.exec(l)).find(Boolean);
   const hl = /(\d+) search(?:es)? reached the top 3 on the Google map/.exec(T); // (the reference checker's "searches?" misses the singular "1 search reached"; this reads both)
   const ho = /Top 3 on the Google map: (\d+), from (\d+)/.exec(T);
@@ -744,6 +744,49 @@ function wording({ L }: Ctx): ConsistencyFinding[] {
   return out;
 }
 
+/**
+ * FIX 18: the text-level checks of `story_check.py` (SEO-Main PM), each one a finding that stops Approve. The same patterns, read on the same text the export writes (the
+ * owner's headline lines first, then the printed page), so the script and the gate agree on a folder of exported drafts.
+ */
+export function storyText(L: readonly string[], rawHead: readonly string[]): string {
+  return `${rawHead.length ? `Headline (the owner's lines; the page prints them only when edited)\n${rawHead.join("\n")}\n\n` : ""}${L.join("\n")}\n`;
+}
+export function storyFindings(L: readonly string[], rawHead: readonly string[]): ConsistencyFinding[] {
+  const T = storyText(L, rawHead), lines = T.split("\n"), out: ConsistencyFinding[] = [];
+  const at = (re: RegExp) => { const i = L.findIndex((l) => re.test(l)); return i < 0 ? "The report" : sectionOf(L as string[], i); };
+  const totals = /(\d+) of your (\d+) searches are in the top 3 on the Google map.{0,20}?this table lists \d+ of your (\d+) searches/s.exec(T);
+  if (totals && totals[2] !== totals[3]) out.push({ where: SEC.map, what: `One sentence gives two totals for "your searches": ${totals[2]} and ${totals[3]}. Say one total, or name the two sets.` });
+  const gr = T.includes("· Google results") && T.includes("· The map") ? T.split("· Google results")[1].split("· The map")[0] : "";
+  lines.forEach((l, k) => {
+    if (!l.includes("In the Google results table this search is the top shop")) return;
+    let kw: string | null = null;
+    for (let j = k - 1; j > Math.max(k - 8, 0); j--) if (/^[a-z0-9 '&-]{6,}$/.test(lines[j])) { kw = lines[j]; break; }
+    if (kw && !gr.includes(kw)) out.push({ where: SEC.map, what: `A map note says "In the Google results table this search is the top shop" for "${kw}", which is not a row of that table.` });
+  });
+  const PATTERNS: [RegExp, string][] = [
+    [/Choose fitting new types/, "uses schema jargon (\"Choose fitting new types\")"],
+    [/\bSEO blog\b/, "says \"SEO blog\", which is jargon to a shop owner"],
+    [/hidden business and service information/, "uses schema jargon (\"hidden business and service information\")"],
+    [/local TV news sites/, "says \"local TV news sites\"; name the stations that carried the release"],
+    [/First results are shown above/, "says \"First results are shown above\" and there are none"],
+    [/Your press release appeared on\n(Press release)\n/, "prints the placeholder \"Press release\" as the release title"],
+    [/\b301\b|<slug>|Person schema|agency email/, "has internal wording (a redirect code, a placeholder, schema or the agency)"],
+  ];
+  for (const [re, what] of PATTERNS) {
+    const m = re.exec(T);
+    if (m) out.push({ where: at(new RegExp(m[0].split("\n")[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))), what: `The report ${what}.` });
+  }
+  if ((T.match(/^Weakest$/gm) ?? []).length > 1) out.push({ where: SEC.map, what: 'Two map grids are labelled "Weakest". Label one.' });
+  if ((T.match(/^Strongest$/gm) ?? []).length > 1) out.push({ where: SEC.map, what: 'Two map grids are labelled "Strongest". Label one.' });
+  if (T.includes("Developed a new services structure") && /Review your Google listing against the services you offer/.test(T)) out.push({ where: "Next priorities", what: `"Review your Google listing against the services you offer" repeats the finished work "Developed a new services structure". A priority says what is new.` });
+  if (T.includes("Mapped out your Google posts") && /Prepare Google listing posts/.test(T)) out.push({ where: "Next priorities", what: `"Prepare Google listing posts" repeats the finished work "Mapped out your Google posts". A priority says what is new.` });
+  if (T.includes("Benchmarked your Google listing") && /(Compare|Review) your (\w+ )?listing.{0,40}compet/.test(T)) out.push({ where: "Next priorities", what: `A listing comparison with competing shops repeats the finished work "Benchmarked your Google listing". A priority says what is new.` });
+  const a = /Leads from those visits\n(\d+)/.exec(T), g = /Leads from Google visits\n(\d+)/.exec(T);
+  if (a && g && Number(a[1]) > Number(g[1])) out.push({ where: SEC.listing, what: `The listing's leads (${a[1]}) are more than all the leads from Google (${g[1]}). A part cannot be bigger than the whole: say they are not a part, or fix the numbers.` });
+  if (/No earlier reading/.test(T) && /\n0% before/.test(T)) out.push({ where: at(/^No earlier reading$/), what: `"No earlier reading" sits next to "0% before". Say one thing about the earlier month.` });
+  return out;
+}
+
 const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
   ["impossible change", impossibleChange],
   ["map top 3", mapTop3],
@@ -768,6 +811,7 @@ const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
   ["priority copy", priorityCopy],
   ["AI in a report without AI", aiInNoAiReport],
   ["wording", wording],
+  ["story", ({ L, rawHead }) => storyFindings(L, rawHead)],
 ];
 
 /**

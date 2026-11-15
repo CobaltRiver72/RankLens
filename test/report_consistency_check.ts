@@ -88,7 +88,7 @@ ok("a consistent report has no findings");
 
 // --- 2b. stage 3: one N of M for the map top 3 (headline, line under the table, honest part, card) ---
 {
-  const h = (n: number, m: number) => [`${n} of your ${m} searches ${n === 1 ? "is" : "are"} in the top 3 on the Google map.`];
+  const h = (n: number, m: number) => [`${n} of the ${m} searches with a Google map reading ${n === 1 ? "is" : "are"} in the top 3 on the Google map.`];
   const g4 = () => good().replace("Top 3 on the Google map: 1, from 2", "Top 3 on the Google map: 4, from 6");
   const only = (f: { where: string; what: string }[]) => f.filter((x) => /top 3 on the Google map/.test(x.what));
   assert.deepEqual(only(consistencyFindings(rep({ headline: h(4, 10) }), g4())), [], "4 of 10 is the card's 40%");
@@ -96,7 +96,7 @@ ok("a consistent report has no findings");
   assert.ok(has(f, /the Google map box card says 40%; 5 of 10 is 50%/), JSON.stringify(f));
   const g = only(consistencyFindings(rep({ headline: h(4, 10) }), g4().replace("Top 3 on the Google map: 4, from 6", "Top 3 on the Google map: 3, from 5")));
   assert.ok(has(g, /The headline says 4; The honest part says 3/), JSON.stringify(g));
-  const cap = g4().replace("</main>", `<p class="small">6 of your 10 searches are in the top 3 on the Google map; this table lists 3 of your 20 searches.</p></main>`);
+  const cap = g4().replace("</main>", `<p class="small">6 of the 10 searches with a Google map reading are in the top 3 on the Google map. This table lists 3 of the 20 searches we track.</p></main>`);
   assert.ok(has(only(consistencyFindings(rep({ headline: h(4, 10) }), cap)), /The headline and The honest part say 4; The line under the Google results table says 6/));
   ok("map top 3: headline, the line under the table, the honest part and the card are one N of M");
 }

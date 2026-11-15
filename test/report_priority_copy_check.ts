@@ -103,7 +103,9 @@ const withNext = (priorities: { text: string; date: string }[], o: { owner?: boo
   const g = (html: string) => consistencyFindings({ headline: [], client: { name: "Huncho Tints LLC" }, month: "2026-10" } as never, html);
   assert.deepEqual(g(page(work("Benchmarked your Google listing against the leading shops near you."), next("Apply the competitor gaps we found to your listing.", "Publish weekly posts."))), []);
   // an owner's line that repeats the work list is kept and is a NOTE (it does not stop Approve), not a finding
-  const dup = page(work("Benchmarked your Google listing against the leading shops near you."), next("Compare your listing with real competing shops."));
+  const dup = page(work("Reviewed your website for issues that affect how Google reads your pages."), next("Your website, easier for Google to read."));
+  // the three repeats story_check.py names (listing services, posts, competitor listing review) DO block
+  assert.ok(has(g(page(work("Benchmarked your Google listing against the leading shops near you."), next("Compare your listing with real competing shops."))), /repeats the finished work "Benchmarked your Google listing"/));
   assert.deepEqual(g(dup), [], "a repeated priority does not block");
   assert.ok(has(consistencyNotes({ headline: [], client: { name: "Huncho Tints LLC" }, month: "2026-10" } as never, dup), /repeats what this month's work list already says/));
   assert.deepEqual(consistencyOf({ headline: [], client: { name: "Huncho Tints LLC" }, month: "2026-10" } as never, dup).findings, []);

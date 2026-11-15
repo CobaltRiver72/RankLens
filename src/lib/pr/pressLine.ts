@@ -17,6 +17,8 @@ const hostOf = (url: string | undefined): string => {
 /** A wire service that carries the release, not a place it was published. */
 const isDistributor = (p: { url?: string; outlet?: string }) => /(?:^|\.)abnewswire\.com$/.test(hostOf(p.url)) || /\bab\s*newswire\b/i.test(p.outlet ?? "");
 const looksLikeTv = (p: { url?: string; outlet?: string }) => /\b(?:abc|cbs|nbc|fox|news|television)\b/i.test(p.outlet ?? "") || /^(?:k|w)[a-z]{3}(?:\.|\d)/i.test(hostOf(p.url));
+/** A TV station by its call letters or network ("WBOC", "KTEN", "WFXG FOX 54", "ABC 12"); a word like "news" in a name does not make one. */
+const isStation = (p: { url?: string; outlet?: string }) => { const n = outletDisplayName(p.outlet, p.url); return /^[KW][A-Z]{2,3}(?:\b|\d)/.test(n) || /\b(?:ABC|CBS|NBC|FOX|CW)\b/.test(n); };
 
 const rankOf = (p: { url?: string; outlet?: string }): number => {
   const i = HOSTS_FIRST.indexOf(hostOf(p.url));
@@ -46,8 +48,8 @@ const andList = (xs: readonly string[]) => (xs.length < 2 ? xs.join("") : `${xs.
 export function pressClientLine(rel: { focusService?: string; focusCity?: string }, placements: readonly { url?: string; outlet?: string }[]): string {
   const outlets = topOutlets(placements);
   const named = new Set(outlets.map((n) => n.toLowerCase()));
-  const tv = new Set(placements.filter((p) => !isDistributor(p) && looksLikeTv(p)).map((p) => outletDisplayName(p.outlet, p.url).toLowerCase()).filter((n) => n && !named.has(n)));
-  const tail = tv.size >= 2 ? "local TV news sites" : tv.size === 1 ? "a local TV news site" : "";
-  const where = andList([...outlets, ...(tail ? [tail] : [])]) || "news websites";
+  // FIX 18 R9: the stations are NAMED (never "local TV news sites": a release on one station was called that). Only real stations (call letters or a network) count.
+  const tv = [...new Set(placements.filter((p) => !isDistributor(p) && isStation(p)).map((p) => outletDisplayName(p.outlet, p.url)).filter((n) => n && !named.has(n.toLowerCase())))].slice(0, 2);
+  const where = andList([...outlets, ...tv]) || "news websites";
   return `Wrote and sent your press release about ${pressTopic(rel)}. It went live on ${where}.`;
 }

@@ -57,8 +57,9 @@ const L = (r: ClientReport) => printedLines(renderReportHtml(r));
   const rel = { focusService: "window tinting", focusCity: "Waco" };
   const base = [p("AP News", "apnews.com"), p("StreetInsider", "streetinsider.com"), p("USA Today", "usatoday.com")];
   assert.equal(pressClientLine(rel, base), "Wrote and sent your press release about window tinting in Waco. It went live on AP News, USA Today and StreetInsider.", "no TV station: no TV words");
-  assert.match(pressClientLine(rel, [...base, p("KAKE", "kake.com")]), /AP News, USA Today, StreetInsider and a local TV news site\.$/, "one station");
-  assert.match(pressClientLine(rel, [...base, p("KAKE", "kake.com"), p("WBOC", "wboc.com")]), /AP News, USA Today, StreetInsider and local TV news sites\.$/, "two or more");
+  assert.match(pressClientLine(rel, [...base, p("KAKE", "kake.com")]), /AP News, USA Today, StreetInsider and KAKE\.$/, "one station: named");
+  assert.match(pressClientLine(rel, [...base, p("KAKE", "kake.com"), p("WBOC", "wboc.com")]), /AP News, USA Today, StreetInsider, KAKE and WBOC\.$/, "two stations: both named, never \"local TV news sites\"");
+  assert.doesNotMatch(pressClientLine(rel, [...base, p("Business News Daily", "bnd.com"), p("Wire Journal", "wire.com")]), /TV|station/i, "a word like news or a host like wire.com is not a station");
   assert.equal(pressClientLine(rel, []), "Wrote and sent your press release about window tinting in Waco. It went live on news websites.");
   ok("'local TV news sites' is said only when two or more stations carried the release");
 }

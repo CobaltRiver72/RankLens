@@ -9,7 +9,8 @@ import { mapReadRows, mapTop3Reading } from "../src/lib/report/mapDefinition.ts"
 import { localHeadline } from "../src/lib/report/local.ts";
 import { syncHeadlineNumbers } from "../src/lib/report/headlineNumbers.ts";
 import { top3Spots, type ReportGridPicture } from "../src/lib/report/gridPicture.ts";
-import { consistencyFindings, printedLines } from "../src/lib/report/consistency.ts";
+import { consistencyFindings, printedLines, storyFindings } from "../src/lib/report/consistency.ts";
+import { displayedRankRows } from "../src/lib/report/numericResults.ts";
 import { platformCardValues } from "../src/lib/report/layoutV2.ts";
 import { autoCards } from "../src/lib/report/cards.ts";
 
@@ -28,10 +29,10 @@ const tags = (lines: string[]) => mapLines(lines).filter((l) => /^(?:Main search
   assert.ok(m.of > 0 && m.now <= m.of);
   assert.equal(mapReadRows(r.rankings).length, m.of);
   const line = r.headline.find((h) => /top 3 on the Google map/.test(h))!;
-  assert.match(line, new RegExp(`^${m.now} of your ${m.of} searches ${m.now === 1 ? "is" : "are"} in the top 3 on the Google map, 1 of them new this month: ceramic coating naples\\.$`), line);
+  assert.match(line, new RegExp(`^${m.now} of the ${m.of} searches with a Google map reading ${m.now === 1 ? "is" : "are"} in the top 3 on the Google map, 1 of them new this month: ceramic coating naples\\.$`), line);
   const html = renderReportHtml(r);
   const lines = printedLines(html);
-  assert.ok(lines.some((l) => l === `${m.now} of your ${m.of} searches ${m.now === 1 ? "is" : "are"} in the top 3 on the Google map; this table lists 3 of your 20 searches.`) || lines.some((l) => /of your \d+ searches (?:is|are) in the top 3 on the Google map/.test(l)), "the line under the Google results table says the same count");
+  assert.ok(lines.some((l) => /of the \d+ searches with a Google map reading (?:is|are) in the top 3 on the Google map/.test(l)), "the line under the Google results table says the same count");
   const card = platformCardValues(r).find((c) => c.key === "map")!;
   assert.equal(card.value === null ? null : card.value, Math.round((100 * m.now) / m.of), "the card is that count as a percent");
   assert.deepEqual(consistencyFindings(r, html), [], "and the gate finds nothing");
@@ -95,6 +96,19 @@ const tags = (lines: string[]) => mapLines(lines).filter((l) => /^(?:Main search
   assert.ok(consistencyFindings(r, stripped).some((f) => /top shop on the map in the Google results table and the weakest grid \(11%\)/.test(f.what)), JSON.stringify(consistencyFindings(r, stripped)));
   assert.deepEqual(consistencyFindings(r, renderReportHtml(r)).filter((f) => /map section|weakest/i.test(f.what)), []);
   ok("a search that is the top shop in the table and the weakest grid says why (one spot, the whole area); the gate asks for it");
+}
+
+// --- FIX 18 R2: the note names the Google results table only for a search that is a row of it ---
+{
+  const r = withPics([pic("window tint naples", 1, 9), pic("ceramic coating naples", 9, 9)]);
+  const hidden = { ...r, custom: { ...(r.custom ?? { order: [], notes: {}, charts: { donut: true, bars: true } }), content: { "rankings/table/tbody/row.window-tint-naples-x": { hidden: true } } } } as typeof r;
+  const rows = displayedRankRows(hidden).map((k) => k.keyword);
+  assert.ok(!rows.includes("window tint naples"), "fixture: the table does not show this search");
+  const lines = L(hidden);
+  assert.ok(!mapLines(lines).some((l) => /In the Google results table this search is the top shop/.test(l)), "no pointer to a row that is not there");
+  assert.ok(mapLines(lines).some((l) => /Checked from your shop's own spot, this search is the top shop on the map\./.test(l)), "explained in place instead");
+  assert.deepEqual(storyFindings(lines, []).filter((f) => /not a row of that table/.test(f.what)), []);
+  ok("R2: a map note never points to a table row that is not there; it explains in place");
 }
 
 // --- before and after only when there is an after ---
