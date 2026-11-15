@@ -10,6 +10,10 @@
 //                        free text). A Slack user not listed here is treated as team. A person is added or updated, never removed.
 //   slack_setting        small settings (the AI model the bot uses).
 //   slack_event          the Slack event ids already handled (Slack sends an event again when it is slow to be answered); old ones are dropped.
+//   slack_trace          one row per Slack message the bot handled: who asked, the question (first 200 characters), the model. INSERT-ONLY.
+//   slack_trace_step     the steps of that message, inserted as they happen: each tool call (name, short arguments, outcome, milliseconds, the
+//                        proof it returned) and the final answer (first 200 characters, how it ended). INSERT-ONLY: nothing here is ever
+//                        updated or deleted; reads show the last 90 days (TRACE_DAYS), older rows stay in the file (it is in the daily backup).
 //
 // Nothing here calls Slack or spends anything.
 // ---------------------------------------------------------------------------
@@ -22,6 +26,9 @@ export const REQUEST_STATUSES = ["new", "accepted", "done", "declined"];
 export const ROLES = ["owner", "team"];
 /** The statuses Slack hears about: the others are Kalraj's own bookkeeping. */
 export const NOTIFY_STATUSES = ["done", "declined"];
+/** How far back the trace reads go. Rows are never deleted: older ones stay in the file, they are just not shown. */
+export const TRACE_DAYS = 90;
+const TRACE_TEXT = 200;
 const MAX_TEXT = 4000;
 const MAX_DOES = 300;
 
@@ -84,6 +91,33 @@ CREATE TABLE IF NOT EXISTS slack_ai_usage (
   tokens_out INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS slack_trace (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,
+  channel TEXT,
+  thread_ts TEXT,
+  message_ts TEXT,
+  asker_id TEXT,
+  asker_name TEXT,
+  is_owner INTEGER NOT NULL DEFAULT 0,
+  question TEXT NOT NULL,
+  model TEXT
+);
+CREATE INDEX IF NOT EXISTS slack_trace_thread ON slack_trace (channel, thread_ts, at);
+CREATE INDEX IF NOT EXISTS slack_trace_at ON slack_trace (at);
+CREATE TABLE IF NOT EXISTS slack_trace_step (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  trace_id INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  kind TEXT NOT NULL,                -- 'tool' | 'answer'
+  name TEXT,
+  args TEXT,
+  outcome TEXT,
+  detail TEXT,
+  proof_json TEXT,
+  ms INTEGER
+);
+CREATE INDEX IF NOT EXISTS slack_trace_step_trace ON slack_trace_step (trace_id, id);
 CREATE TABLE IF NOT EXISTS slack_setting (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
@@ -93,6 +127,13 @@ CREATE TABLE IF NOT EXISTS slack_setting (
 
 const text = (v, max = MAX_TEXT) => String(v ?? "").replace(/xox[a-z]-[A-Za-z0-9-]+|sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+/gi,"[removed]").trim().slice(0, max);
 const bad = (message) => Object.assign(new Error(message), { status: 400 });
+const parse = (v, fallback = null) => {
+  try {
+    return v == null ? fallback : JSON.parse(v);
+  } catch {
+    return fallback;
+  }
+};
 
 const rowOut = (r) =>
   r && {
@@ -306,6 +347,54 @@ function create(db, now) {
     setSetting(key, value) {
       if (value == null || value === "") q("DELETE FROM slack_setting WHERE key = ?").run(String(key));
       else q("INSERT INTO slack_setting (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(String(key), String(value), now());
+    },
+
+    // ---- the trace: what the bot did for each message (insert-only; see the header) ------------------------------------------------
+    /** Starts the trace of one Slack message. Returns its id. */
+    beginTrace({ channel, threadTs, messageTs, askerId, askerName, isOwner, question, model }) {
+      const info = q("INSERT INTO slack_trace (at, channel, thread_ts, message_ts, asker_id, asker_name, is_owner, question, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+        now(), text(channel, 40) || null, text(threadTs, 40) || null, text(messageTs, 40) || null, text(askerId, 40) || null, text(askerName, 120) || null, isOwner ? 1 : 0,
+        text(question, TRACE_TEXT), text(model, 80) || null);
+      return Number(info.lastInsertRowid);
+    },
+    /**
+     * One step of a trace: kind "tool" (name, short args, outcome, ms, and the proof the tool returned) or "answer" (the first 200 characters of the
+     * answer and how it ended: answered, capped, error, timeout, ...). Insert-only.
+     */
+    addTraceStep(traceId, { kind, name, args, outcome, detail, proof, ms }) {
+      if (!Number.isInteger(traceId)) return;
+      if (kind !== "tool" && kind !== "answer") throw bad("A trace step is a tool call or an answer.");
+      q("INSERT INTO slack_trace_step (trace_id, at, kind, name, args, outcome, detail, proof_json, ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+        traceId, now(), kind, text(name, 80) || null, text(args, 160) || null, text(outcome, 120) || null, text(detail, kind === "answer" ? TRACE_TEXT : 300) || null,
+        // a proof is small; one cut off at the limit reads back as null, never as broken JSON
+        proof ? text(JSON.stringify(proof), 1200) : null, Number.isFinite(ms) ? Math.max(0, Math.round(ms)) : null);
+    },
+    /**
+     * The latest traces (newest first), each with its steps, from the last TRACE_DAYS days. Filter by thread (channel + thread), asker (Slack id or
+     * name) or tool name. Read-only: the app, the MCP's slack_trace and the owner's "what did you do?" all read through this.
+     */
+    traces({ limit = 100, channel, threadTs, asker, tool, days = TRACE_DAYS, order = "desc" } = {}) {
+      const where = ["t.at >= ?"];
+      const args = [now() - Math.min(Math.max(Number(days) || TRACE_DAYS, 1), TRACE_DAYS) * 86400_000];
+      if (channel) (where.push("t.channel = ?"), args.push(text(channel, 40)));
+      if (threadTs) (where.push("t.thread_ts = ?"), args.push(text(threadTs, 40)));
+      if (asker) (where.push("(t.asker_id = ? OR lower(t.asker_name) LIKE ?)"), args.push(text(asker, 40), `%${text(asker, 120).toLowerCase()}%`));
+      if (tool) (where.push("EXISTS (SELECT 1 FROM slack_trace_step s WHERE s.trace_id = t.id AND s.kind = 'tool' AND s.name = ?)"), args.push(text(tool, 80)));
+      const w = `WHERE ${where.join(" AND ")}`;
+      const total = q(`SELECT count(*) AS n FROM slack_trace t ${w}`).get(...args).n;
+      const rows = q(`SELECT t.* FROM slack_trace t ${w} ORDER BY t.at ${order === "asc" ? "ASC" : "DESC"}, t.id ${order === "asc" ? "ASC" : "DESC"} LIMIT ?`).all(...args, Math.min(Math.max(Number(limit) || 100, 1), 200));
+      const steps = q("SELECT * FROM slack_trace_step WHERE trace_id = ? ORDER BY id");
+      const out = rows.map((r) => {
+        const all = steps.all(r.id);
+        const ans = all.filter((x) => x.kind === "answer").at(-1);
+        return {
+          id: r.id, at: r.at, channel: r.channel, threadTs: r.thread_ts, messageTs: r.message_ts,
+          asker: { id: r.asker_id, name: r.asker_name, isOwner: !!r.is_owner }, question: r.question, model: r.model,
+          tools: all.filter((x) => x.kind === "tool").map((x) => ({ name: x.name, args: x.args, outcome: x.outcome, detail: x.detail, ms: x.ms, at: x.at, proof: parse(x.proof_json, null) })),
+          answer: ans ? { text: ans.detail, outcome: ans.outcome, at: ans.at } : null,
+        };
+      });
+      return { total, windowDays: TRACE_DAYS, traces: out };
     },
 
     rememberThread(channel, threadTs) {
