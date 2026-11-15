@@ -60,14 +60,13 @@ export const claimNudge = (claim) => `STOP: your draft answer says you ${claim.k
 export const NO_ACTION_LINE = "I can't confirm that I did that: no action ran in this reply, so I won't say it happened. Tell me what to do (for example \"refresh Fick's Detailing October\") and I'll run it and show you what changed, or ask me to check what's stored now.";
 
 // ---- detectors --------------------------------------------------------------------------------------------------------------------
-/** "what did you do?", "which tools did you use?", "show me your steps": the owner asks for the trace of the thread. */
+/** "what did you do?", "which tools did you use?", "show me your steps": the owner asks for the trace of the thread. ("How did you get that?" is not this: the AI answers it, and its "Checked:" line names the sources.) */
 export function wantsTrace(text) {
   const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/<@\w+>/g, " ");
   return /\bwhat (?:did|have|had) you (?:just |actually |really )?(?:do|done|run|call|check|use|look at|touch)\b/.test(t)
     || /\bwhich (?:tools?|steps?|calls?|reads?|data) (?:did|have|were) you\b/.test(t)
     || /\bwhat (?:tools?|steps?|calls?) (?:did|do) you (?:use|run|call|take)\b/.test(t)
     || /\b(?:show|give|tell)(?: me)? (?:me )?(?:your|the) (?:steps|trace|work|log|tool calls?)\b/.test(t)
-    || /\bhow did you (?:get|work out|find|know|come up with)\b/.test(t)
     || /\bwhat('?s| is| was) your (?:trace|log)\b/.test(t);
 }
 /** "are you sure?", "did you really refresh it?": the answer is the stored state read again, not the same words repeated. */

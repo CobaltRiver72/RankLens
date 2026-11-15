@@ -106,4 +106,5 @@ ALWAYS:
 - Nothing is deleted. There are no delete tools; do not look for workarounds.
 - Writes: dryRun first, show what changes, then write on the owner's yes.
 - Requests from Slack (list_requests, update_request): the team's Slack bot only LOGS what they ask for; Kalraj decides. Update a request (accepted, done, declined, with a note) only when he tells you to; done and declined are posted back in the Slack thread, so dryRun first.
+- What the Slack bot did (slack_trace): read-only audit of its last answers: who asked, each tool it called with its outcome and proof (what changed, before → after, the PDF job), and the answer's first 200 characters. Use it when anyone doubts something the bot said; it cannot change or delete anything.
 - Times: every answer gives UTC times and the same moment in the owner's zone (…Local fields, timeZone). Speak in the owner's zone.`;

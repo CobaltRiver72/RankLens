@@ -3417,6 +3417,12 @@ window into RankLens; they do not need app access. See `docs/SLACK-BOT.md` and
   are team. Keys stay in Keys and tokens. OpenAI usage stays under the existing daily guard
   and is recorded in `slack_ai_usage`. No paid tool, Google connection or arbitrary write is
   reachable. Owners may receive app links; the team receives files.
+- **Bot v2 (2026-11-15, `docs/SLACK-BOT.md`):** every action tool returns a proof (what changed, before → after, the job) and an exactReply; a
+  refresh with no data change says "nothing changed" and quotes the stored build time and count; "are you sure" re-reads the stored state; a claimed
+  action with no tool result in the same turn is never posted. The default model is gpt-4.1 (1,500 output tokens, up to 10 model calls). 20 more read tools
+  (rankings and changes, map grid rivals, Google listing, AI visibility, Search Console, links, alerts, GA4, change log). **Settings → Slack bot → What the bot
+  did** lists the last 100 answers with the tools each called (read-only; the table is insert-only, reads show 90 days); MCP `slack_trace` reads the same. The
+  owner asking "what did you do?" in a thread gets that thread's trace.
 - **Jobs v1 (2026-11-13, `docs/JOBS.md`):** a report PDF, a report build and build-all are jobs in one list
   (`jobs` table in `reports.sqlite`): one PDF and one report build at a time, people before the schedule, the same
   ask joins the open job, a restart re-queues free work once (and tells the thread), nothing that spends is ever

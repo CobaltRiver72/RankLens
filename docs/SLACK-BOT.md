@@ -19,6 +19,8 @@ Messages use short words. Owners are called “Sir” in greetings.
 | Signed-in settings and request routes | `server/slackApi.mjs` |
 | Settings and Requests screens | `src/components/SlackSettings.tsx`, `src/views/Requests.tsx` |
 | MCP inbox reads and owner updates | `mcp/tools/requests.mjs` |
+| Proof words, the claim guard, "are you sure" / "what did you do" detectors, the trace as text | `server/slackTrace.mjs` |
+| MCP `slack_trace` (read-only audit of the bot's answers) | `mcp/tools/slackTrace.mjs` |
 | Slack app manifest | `docs/SLACK-APP-MANIFEST.yml` |
 
 ## Hard rules
@@ -29,7 +31,7 @@ Messages use short words. Owners are called “Sir” in greetings.
   scope or prices are stated plainly. A quote is never approval to start work.
 - OpenAI answers reserve against `openaiUsd` before each call, including the full output
   allowance. Usage returned by OpenAI is recorded by Pacific day in `slack_ai_usage`.
-  Model defaults to `gpt-6-luna`; Settings → Slack bot also offers `gpt-5-nano` (retires December 11, 2026).
+  Model defaults to `gpt-4.1` (Kalraj, 2026-11-15); Settings → Slack bot also offers `gpt-6-luna` and `gpt-5-nano` (retires December 11, 2026).
   Existing saved selections stay in effect until changed. Settings → Daily limits controls the existing limit.
 - Nothing goes to a client. Generated documents and refreshed reports are drafts. Only a
   signed, explicit press by Kalraj can approve a report. The AI has no approval tool.
@@ -45,7 +47,10 @@ GPT-5 nano $0.05 input / $0.40 output ($0.005 cached input). The $1.50 and $0.90
 Settings are examples for 1,000 AI calls of 10,000 input and 1,000 output tokens each, before caching.
 One Slack answer can use several AI calls. Completion usage includes billable reasoning tokens.
 
-Chat Completions tool calling uses `reasoning_effort: none` for Luna. GPT-5 nano uses `low`,
+GPT-4.1 $2 input / $8 output ($0.50 cached input).
+
+Chat Completions tool calling uses `reasoning_effort: none` for Luna; GPT-4.1 (not a reasoning model) uses `temperature: 0.2` and
+allows 1,500 completion tokens and up to 10 model calls per answer (the others 900 tokens and 6 calls). GPT-5 nano uses `low`,
 omits temperature, and allows 4,096 completion tokens so reasoning leaves room for the answer.
 The spending guard reserves the full allowance. Dated model IDs use the same pricing and request settings.
 The OpenAI connection test also reports whether the account lists each model; this is a free model-list call.
@@ -67,6 +72,41 @@ invoice reconciliation; provider credits, taxes and calls outside RankLens are n
 Sources: [Luna](https://developers.openai.com/api/docs/models/gpt-6-luna),
 [GPT-5 nano](https://developers.openai.com/api/docs/models/gpt-5-nano),
 [retirement dates](https://developers.openai.com/api/docs/deprecations).
+
+## Bot v2: truthful, auditable, deeper (2026-11-15)
+
+Why: on 15 Nov the bot said it had refreshed Fick's Detailing October and, asked "are you sure?", said yes, but the draft's build time had not moved (a
+rebuild with no data change returns the stored draft). The tool only said `reportReady`, so the bot could not know.
+
+**Proof on every action.** `refresh_report`, `report_pdf`, `log_request`, `close_work`, `client_document` and `request_info` return a `proof`
+(`action`, `happened`, `changed`, before → after, the job id and state) and an `exactReply` the bot posts as it is. A refresh reads the stored report
+BEFORE and AFTER the build (never the build's own return value): "I rebuilt Fick's Detailing October 2026: nothing in its data changed since Sun 15 Nov
+5:11 AM PT, so it's the same draft (built 61 times)." A changed build says before → after; a failed or locked one says what is stored. A queued PDF is a
+job ("job 3f2a9c1d"), never "attached". Code, not only the prompt, holds the rule: a first-person claim of an action ("I refreshed it", "the PDF is
+attached") in the AI's own words is posted only when a tool result of THIS turn has `proof.happened === true` for it; otherwise the AI gets one nudge and
+then `NO_ACTION_LINE` is posted instead (trace outcome `claim-blocked`). "Are you sure?" / "did you really…?" forces `recheck_last_action`: it re-reads the
+stored report row (build time, count, status) and the PDF job and says what the last action was and what is stored now. It never runs the build again.
+
+**A trace of what the bot did.** Per Slack message: who asked, the question (first 200 characters), each tool call (name, short arguments, outcome,
+milliseconds, the proof) and the answer (first 200 characters and how it ended). Tables `slack_trace` and `slack_trace_step` in `slack.sqlite`: INSERT-ONLY
+(steps are inserted as they happen, so a time-out or crash still leaves them); no code updates or deletes a row. Reads show the last 90 days
+(`TRACE_DAYS`); older rows stay in the file, which is in the daily backup. Keys and tokens are blanked before storing.
+- **"What did you do?"** (also "which tools did you use", "show me your steps"): the OWNER asks in a thread and the bot answers from that thread's trace,
+  written in code (no AI, so it works with the allowance used up). The team gets one line telling them to ask Kalraj.
+- **Settings → Slack bot → What the bot did:** the last 100 answers with their tools, read-only. Route `GET /api/slack/trace` (GET only).
+- **MCP `slack_trace`:** the same, read-only; filters by asker, tool, thread, days.
+
+**Thinking.** Default model `gpt-4.1`. For a data question the prompt says: read every relevant tool first (several in one step), answer with the actual
+numbers, the client and the month, then a last line `Checked: <tools>`. That line is also added in code from the read tools that really ran (a line the AI
+wrote is replaced), so it cannot name a source that was not read. One short question only when the client or month is truly unclear. Never pad.
+
+**Reach.** 20 new read tools on top of 22 (42 tools; MCP reads reachable 10 → 29): `rank_history`, `serp_changes`, `competitor_positions`,
+`map_grid_competitors`, `gbp_reviews`, `gbp_posts_photos`, `gbp_profile_checklist`, `gbp_changes`, `ai_visibility`, `ai_competitors`,
+`search_console_status`, `search_opportunities`, `monthly_summaries`, `alerts`, `link_plan`, `link_results`, `issue_summary`, `ga4_summary`, `change_log`,
+and `recheck_last_action`. Each is a stored, free MCP read picked by name; `captureMcpReads` drops any tool whose inputs include `dryRun`, `confirm`,
+`confirmToken` or `force`, and `confirm`, `dryRun` and the like are never passed on. Not reachable, on purpose: anything that spends, approves, sends, deletes
+or connects an account, and the reads that live inside `mcp/server.mjs` (`summary`, `top_pages`, `work_log`: it is not imported by the server).
+Tests: `slack_truthful_check.mjs`, `slack_reads_check.mjs`, `slack_trace_mcp_check.mjs`.
 
 ## Intake, routing and missing details
 
@@ -128,7 +168,7 @@ and is told how many are still drafts. Never a list of refusals. The same reply 
 in one thread: the second says what changed or what to do next.
 
 “Refresh the SoFlo report” calls `refresh_report`: the app's free rebuild path, from stored
-data, followed by its DRAFT PDF. A named month is used, otherwise the last full month.
+data, with proof of what changed (see Bot v2), followed by its DRAFT PDF job. A named month is used, otherwise the last full month.
 Approved reports are refused both before the rebuild and by the app's locked-store path.
 
 ## Digests and alerts

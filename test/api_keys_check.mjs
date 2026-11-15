@@ -109,7 +109,7 @@ await keys.load();
   await keys.save("openai", { key: "sk-test-model-availability" });
   const result = await keys.test("openai");
   assert.equal(result.ok, true);
-  assert.deepEqual(result.details.slackModels, [{ id: "gpt-6-luna", available: false }, { id: "gpt-5-nano", available: true }]);
+  assert.deepEqual(result.details.slackModels, [{ id: "gpt-4.1", available: false }, { id: "gpt-6-luna", available: false }, { id: "gpt-5-nano", available: true }]);
   assert.ok(!JSON.stringify(result).includes(env.OPENAI_API_KEY));
   ok("OpenAI connection test reports model access without inference calls or exposing the key");
 }

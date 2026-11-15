@@ -33,8 +33,8 @@ assert.equal(whenPt(BUILT), "Sun 15 Nov 5:11 AM PT");
 assert.equal(whenPt(null), "an unknown time");
 for (const t of ["are you sure?", "Okay, but are you sure you have refreshed/rebuilt the report?", "did you really refresh it", "you sure", "Is that really true?"]) assert.equal(wantsRecheck(t), true, t);
 for (const t of ["refresh the report", "how is Fick's doing", "double check the rankings for nvs", "which clients do we have"]) assert.equal(wantsRecheck(t), false, t);
-for (const t of ["what did you do?", "What did you do in this thread", "which tools did you use", "show me your steps", "how did you get that"]) assert.equal(wantsTrace(t), true, t);
-for (const t of ["what should Naveed do?", "what did we finish this month", "how did NVS do"]) assert.equal(wantsTrace(t), false, t);
+for (const t of ["what did you do?", "What did you do in this thread", "which tools did you use", "show me your steps", "give me your trace"]) assert.equal(wantsTrace(t), true, t);
+for (const t of ["what should Naveed do?", "what did we finish this month", "how did NVS do", "how did you get that number?"]) assert.equal(wantsTrace(t), false, t);
 ok("words: build time in Pacific; 'are you sure' and 'what did you do' are recognised, ordinary questions are not");
 
 // ---- the claim guard (pure) -----------------------------------------------------------------------------------------------------------
