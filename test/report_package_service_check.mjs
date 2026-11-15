@@ -18,7 +18,7 @@ try {
  assert.equal(built.report.nextClientPackage.state,'set');
  assert.equal(built.report.nextClientPackage.effective.scope,'maps-only');
  assert.doesNotMatch(built.html,/Fix website speed/);
- assert.ok(built.html.includes('Google Business Profile post'));
+ assert.match(built.html,/Google Business Profile post|post on your Google listing/);
  assert.deepEqual(store.custom.prefs('c').prefs.content.comingFromChatgpt,{hidden:true,auto:false});
  assert.ok(!built.report.readiness.exceptions.some(e=>e.message.includes('comingFromChatgpt')));
  const layout=await svc.layoutRead({clientId:'c',month:'2026-10'});

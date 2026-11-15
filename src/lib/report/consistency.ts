@@ -15,6 +15,7 @@
 //
 // It works on the finished page's printed text (printedLines: one line per block, so a table cell is a line, the shape consistency_check.py reads) and, where the
 // report data holds the same fact, on the data too. Pure: no reads, no clock. A check that cannot run is itself a finding (fail closed), never a crash.
+import { sameShop } from "./rivalNames.ts";
 import { aiInReportOf } from "../packages/model.ts";
 import { hasAiTrace } from "./aiOff.ts";
 import type { ClientReport } from "./monthly.ts";
@@ -22,10 +23,10 @@ import { presentedReport } from "./layoutV2.ts";
 import { WORK, promiseCovered } from "./numericResults.ts";
 import { aiTotalOf } from "./aiSearch.ts";
 import { heldSteady } from "./cards.ts";
-import { internalWording, isFinishedWork, sameTask, thirdPerson } from "./clientCopy.ts";
+import { internalWording, isFinishedWork, NEXT_STEP_AFTER, plainStep, repeatsFinishedWork, sameTask, taskOf, thirdPerson } from "./clientCopy.ts";
 
 /** Bumped when the checks change: a stored result of an older version is worked out again (the build keeps no stale "no findings"). */
-export const CONSISTENCY_VERSION = 3;
+export const CONSISTENCY_VERSION = 4;
 
 export interface ConsistencyFinding {
   /** The section(s) that disagree, in the words the page uses ("Your core services and Results by service and city"). */
@@ -70,6 +71,8 @@ export function printedLines(html: string): string[] {
     // a map grid is a picture: its label is the line, its squares are not text (a reader of the text saw "3 3 3 2 4 5 11" as stray numbers)
     .replace(/<div class="g" role="img" aria-label="([^"]*)"[^>]*>(?:<div class="r\d">[^<]*<\/div>)*<\/div>/g, "\n$1\n")
     .replace(/<div class="win"[^>]*>[\s\S]*?<\/p><\/div>/g, (m) => `\n${m.replace(/<[^>]+>/g, " ")}\n`)
+    // an EMPTY table cell is a line of its own ("–"): otherwise the cells after it slide one place left and a reader of the text takes a rating for a count (FIX 18 R12)
+    .replace(/<td\b[^>]*>(?:\s|&nbsp;)*<\/td>/gi, "<td>–</td>")
     .replace(BLOCK, "\n")
     .replace(/<[^>]+>/g, " ");
   const lines = `${title ? `${title}\n` : ""}${t}`.split("\n").map((l) => decode(l).replace(/[\s ]+/g, " ").trim());
@@ -199,7 +202,7 @@ function impossibleChange({ L }: Ctx): ConsistencyFinding[] {
  */
 function mapTop3({ L, T, head }: Ctx): ConsistencyFinding[] {
   const out: ConsistencyFinding[] = [];
-  const stand = /(\d+) of your (\d+) searches (?:is|are) in the top 3 on the Google map/;
+  const stand = /(\d+) of (?:your|the) (\d+) searches(?: with a Google map reading)? (?:is|are) in the top 3 on the Google map/;
   const hs = head.map((l) => stand.exec(l)).find(Boolean), cap = L.map((l) => stand.exec(l)).find(Boolean);
   const hl = /(\d+) search(?:es)? reached the top 3 on the Google map/.exec(T); // (the reference checker's "searches?" misses the singular "1 search reached"; this reads both)
   const ho = /Top 3 on the Google map: (\d+), from (\d+)/.exec(T);
@@ -228,31 +231,48 @@ function mapSection({ L }: Ctx): ConsistencyFinding[] {
   const S = sectionRange(L, /^\d+ · The map/, [/^\d+ · /, /^Part 2/]);
   if (!S.length) return [];
   const out: ConsistencyFinding[] = [];
+  const TAG = /^(?:Main search|Strongest|Weakest)(?: (?:Main search|Strongest|Weakest))*$/, SCAN = /^(?:Before|Starting point|First scan|After|Later preview[^·]*) · /;
   const cards: { share: number; tags: string; keyword: string; at: number }[] = [];
-  let tags: string | null = null, keyword = "";
   S.forEach((l, i) => {
-    if (/^(?:Main search|Strongest|Weakest)(?: (?:Main search|Strongest|Weakest))*$/.test(l)) { tags = l; keyword = S[i + 1] ?? ""; return; }
-    const cur = /^(?:Starting point|First scan|After) · /.test(l);
-    const m = cur ? /^Top 3: (\d+)%/.exec(S[i + 1] ?? "") : null;
-    if (m) { cards.push({ share: Number(m[1]), tags: tags ?? "", keyword: tags ? keyword : "", at: i }); tags = null; }
+    // a card: [tags] keyword, then its scan lines ("Starting point · 28 Oct", "Top 3: 55% …"); the CURRENT scan's percent is the card's
+    if (SCAN.test(l) || /^Top 3:/.test(l) || TAG.test(l) || !SCAN.test(S[i + 1] ?? "")) return;
+    const tags = TAG.test(S[i - 1] ?? "") ? S[i - 1] : "";
+    let share: number | null = null;
+    for (let k = i + 1; k < Math.min(S.length, i + 10) && share == null; k++) {
+      if (/^(?:Starting point|First scan|After) · /.test(S[k])) { const m = /^Top 3: (\d+)%/.exec(S[k + 1] ?? ""); if (m) share = Number(m[1]); }
+    }
+    if (share != null) cards.push({ share, tags, keyword: l, at: i });
   });
   if (cards.length > 1) {
     const hi = Math.max(...cards.map((c) => c.share)), lo = Math.min(...cards.map((c) => c.share));
     for (const c of cards) {
       const strong = /Strongest/.test(c.tags), weak = /Weakest/.test(c.tags);
       if (strong && (hi === lo || c.share !== hi)) out.push({ where: SEC.map, what: `"Strongest" is on a grid at ${c.share}%, and the highest grid is ${hi}%.` });
+      if (strong && c.share < 25) out.push({ where: SEC.map, what: `"Strongest" is on a grid at ${c.share}%. A grid under 25% is not strong.` });
       if (weak && (hi === lo || c.share !== lo)) out.push({ where: SEC.map, what: `"Weakest" is on a grid at ${c.share}%, and the lowest grid is ${lo}%.` });
-      if (hi > lo && c.share === lo && !weak) out.push({ where: SEC.map, what: `The weakest grid (${lo}%) is not marked "Weakest".` });
-      if (hi > lo && c.share === hi && !strong) out.push({ where: SEC.map, what: `The strongest grid (${hi}%) is not marked "Strongest".` });
     }
+    // one of each: the lowest grid is marked (one of a tie), the highest too when it is a real level
+    if (hi > lo && !cards.some((c) => /Weakest/.test(c.tags))) out.push({ where: SEC.map, what: `The weakest grid (${lo}%) is not marked "Weakest".` });
+    if (hi > lo && hi >= 25 && !cards.some((c) => /Strongest/.test(c.tags))) out.push({ where: SEC.map, what: `The strongest grid (${hi}%) is not marked "Strongest".` });
   }
   if (S.some((l) => /Before and after use matching grids/.test(l)) && !S.some((l) => /^After · /.test(l))) out.push({ where: SEC.map, what: `The map says "Before and after use matching grids" but no grid is an "After": there is only a starting point.` });
+  // a search that is top 3 on the map in the Google results table (the shop's own spot) beside a grid under 70% says why (one spot against the whole area)
   const table = sectionRange(L, /^\d+ · Google results/, [/^\d+ · /]);
+  // a map note may only cite a reading the page shows: the search it names is a row of the Google results table (FIX 18 R2, batch 7)
+  const inGoogleTable = (kw: string) => table.some((l) => l.toLowerCase() === kw.toLowerCase() || l.toLowerCase().startsWith(`${kw.toLowerCase()} (`));
+  cards.forEach((c, n) => {
+    const end = Math.min(S.length, n + 1 < cards.length ? cards[n + 1].at : c.at + 16);
+    const note = S.slice(c.at, end).find((l) => /this search is (?:the top shop on the map|#\d on the map)/.test(l));
+    if (note && c.keyword && !inGoogleTable(c.keyword)) {
+      out.push({ where: `${SEC.map} and ${SEC.rankings}`, what: `The map note for "${c.keyword}" says "${note.replace(/ That is the map.*$/, "")}" but this search is not a row of the Google results table: add the search to that table or remove the note.` });
+    }
+  });
   for (const c of cards) {
-    if (!/Weakest/.test(c.tags) || !c.keyword) continue;
+    if (!c.keyword || c.share >= 70) continue;
     const at = table.findIndex((l) => l.toLowerCase() === c.keyword.toLowerCase() || l.toLowerCase().startsWith(`${c.keyword.toLowerCase()} (`));
-    if (at >= 0 && table[at + 3] === "Top shop on the map" && !S.slice(c.at, c.at + 14).some((l) => /the top shop on the map\. That is the map as seen from your shop's own spot/.test(l))) {
-      out.push({ where: `${SEC.map} and ${SEC.rankings}`, what: `"${c.keyword}" is the top shop on the map in the Google results table and the weakest grid (${c.share}%), and the page does not say why: one spot against the whole area.` });
+    const note = at >= 0 ? table[at + 3] : "";
+    if ((note === "Top shop on the map" || note === "Top 3 on the map") && !S.slice(c.at, c.at + 14).some((l) => /the map as seen from your shop's own spot/.test(l))) {
+      out.push({ where: `${SEC.map} and ${SEC.rankings}`, what: `"${c.keyword}" is ${note === "Top shop on the map" ? "the top shop" : "in the top 3"} on the map in the Google results table and its grid is ${c.share}%, and the page does not say why: one spot against the whole area.` });
     }
   }
   return out;
@@ -526,10 +546,10 @@ function aiRivalRows({ L, aiOn }: Ctx): ConsistencyFinding[] {
   const out: ConsistencyFinding[] = [];
   const seen = new Set<string>();
   for (let i = at + 1; i < S.length; i++) {
-    if (!/^[\d,]+ of [\d,]+ answers$/.test(S[i + 1] ?? "") || /^(?:Shop|Named in)$/.test(S[i])) continue;
-    const k = S[i].toLowerCase().replace(/\b(?:llc|inc|co|the)\b/g, "").replace(/[^a-z0-9]+/g, "");
-    if (seen.has(k)) out.push({ where: SEC.ai, what: `"${S[i]}" is listed twice in the AI table.` });
-    seen.add(k);
+    if (!/^[\d,]+ (?:of [\d,]+ )?answers$/.test(S[i + 1] ?? "") || /^(?:Shop|Named in)$/.test(S[i])) continue;
+    const dup = [...seen].find((n) => sameShop(n, S[i]));
+    if (dup) out.push({ where: SEC.ai, what: dup === S[i] ? `"${S[i]}" is listed twice in the AI table.` : `"${dup}" and "${S[i]}" are the same shop, listed twice in the AI table with their own counts.` });
+    seen.add(S[i]);
   }
   return out;
 }
@@ -556,22 +576,38 @@ function honestPart({ L, head, r }: Ctx): ConsistencyFinding[] {
     const line = rowAt >= 0 ? S[rowAt] : "";
     const split = /^(?:Why (.*?))?(?:(?:^| )What we do (.*))?$/.exec(line);
     const why = split?.[1] ?? "", doing = split?.[2] ?? "";
-    if (!line || !why.trim()) out.push({ where: SEC.honest, what: "A drop is listed with no Why. A Why names a cause, or says plainly that the cause is not known yet and what is being checked." });
-    else if (!/do not know the cause yet/i.test(why)) {
+    if (!line || !why.trim()) out.push({ where: SEC.honest, what: "A drop is listed with no Why. A Why names where the drop was, or says what was checked and what comes next." });
+    else if (!/\bWe checked /i.test(why)) {
       const restate = [/^Clicks from Google fell from/, /^Your site was shown .*(?:up|down) from/, /^Your average place on Google moved from/, /held steady\.?$/, /^Clicks themselves went from/, /^Leads from Google visits fell from/, /^The share of times your site was shown/, /^Visits from Google fell from/];
       const sentences = why.split(/(?<=[.!?])\s+/).filter(Boolean);
-      if (sentences.every((x) => restate.some((re) => re.test(x)))) out.push({ where: SEC.honest, what: `The Why only repeats the numbers: "${clip(why)}". It should name a cause, or say the cause is not known yet and what is being checked.` });
+      if (sentences.every((x) => restate.some((re) => re.test(x)))) out.push({ where: SEC.honest, what: `The Why only repeats the numbers: "${clip(why)}". It should name where the drop was, or say what was checked and what comes next.` });
     }
     // parts never add up to more than the total
     const total = /Clicks from Google fell from ([\d,]+) to ([\d,]+)/.exec(why);
-    if (total && !/Together that is/.test(why)) {
+    if (total && !/Together those two lost|more than the [\d,]+ the whole site lost/.test(why)) {
       const drop = toNum(total[1]) - toNum(total[2]);
       const parts = [...why.matchAll(/Searches for your [a-z' ]+ fell from ([\d,]+) to ([\d,]+) clicks/g)].map((m) => toNum(m[1]) - toNum(m[2]));
       const sum = parts.reduce((n, x) => n + x, 0);
       if (parts.length && sum > drop) out.push({ where: SEC.honest, what: `The parts add up to more than the whole: the searches listed fell by ${sum} clicks, and clicks fell by ${drop} in all.` });
     }
+    // FIX 18 R4: facts inside the Why must be right: a "fell" that rose, "fewer clicks" in a month clicks rose, a "Together" that is not the sum of its parts
+    for (const m of why.matchAll(/\b(fell|dropped|went down|rose|grew|went up) from ([\d,.]+) to ([\d,.]+)/g)) {
+      const a0 = toNum(m[2]), b0 = toNum(m[3]), down = /fell|dropped|went down/.test(m[1]);
+      if ((down && b0 > a0) || (!down && b0 < a0)) out.push({ where: SEC.honest, what: `The Why says "${m[0]}", and the numbers go the other way.` });
+    }
+    const cl = r?.search?.vsPrevious?.clicks;
+    if (cl != null && cl >= 0 && /\bfewer clicks from Google search\b/i.test(why)) out.push({ where: `${SEC.honest} and ${SEC.search}`, what: `The Why says "fewer clicks from Google search", and clicks rose ${fmt(cl)}%.` });
+    const tg = /Together those two lost ([\d,]+) clicks/.exec(why);
+    if (tg) {
+      const parts = [...why.matchAll(/Searches for your [a-z' ]+ (?:fell|rose) from ([\d,]+) to ([\d,]+) clicks/g)].map((m) => toNum(m[1]) - toNum(m[2]));
+      if (parts.length && parts.reduce((n, x) => n + x, 0) !== toNum(tg[1])) out.push({ where: SEC.honest, what: `"Together those two lost ${tg[1]} clicks" is not the sum of the parts just said (${parts.reduce((n, x) => n + x, 0)}).` });
+    }
     // what we do promises no work that Next priorities does not name
     const next = sectionRange(L, /^\d+ · Next$/, [/^\d+ · /, /^Part 2/]).filter((l) => !/^\d+ · /.test(l));
+    // "What we do: We will check the next results." is filler: it names no step
+    if (/(?:^|\s)We will check the next results\.?$/.test(doing.trim())) out.push({ where: SEC.honest, what: `The "What we do" line has the filler "We will check the next results." Name the next step from Next priorities, or leave the filler out.` });
+    // a stray promise line in the section (the leads "Next month, we will review …") is a promise too
+    for (const l of S) if (/^(?:Next month, )?we will\b/i.test(l) && l !== line && WORK.test(l) && !promiseCovered(l, next)) out.push({ where: `${SEC.honest} and Next priorities`, what: `The honest part promises "${clip(l)}" but Next priorities does not name that work.` });
     for (const x of doing.split(/(?<=[.!?])\s+/).filter((y) => WORK.test(y))) {
       if (!promiseCovered(x, next)) out.push({ where: `${SEC.honest} and Next priorities`, what: `What we do promises "${clip(x)}" but Next priorities does not name that work.` });
     }
@@ -579,11 +615,11 @@ function honestPart({ L, head, r }: Ctx): ConsistencyFinding[] {
   // a count that held steady, a point or less
   const clicks = r?.search, drop = clicks?.previous ? clicks.previous.clicks - clicks.totals.clicks : 0;
   if (S.some((l) => /^Clicks from Google: /.test(l)) && clicks?.previous && drop > 0 && heldSteady(clicks.previous.clicks, clicks.totals.clicks)) {
-    out.push({ where: SEC.honest, what: `Clicks from Google is listed as a dip, but ${fmt(clicks.previous.clicks)} to ${fmt(clicks.totals.clicks)} held steady (under 5% and under 10 clicks).` });
+    out.push({ where: SEC.honest, what: `Clicks from Google is listed as a dip, but ${fmt(clicks.previous.clicks)} to ${fmt(clicks.totals.clicks)} held steady (under 5%, or two or fewer).` });
   }
   for (const l of S) {
     const m = /^(.+?): ([\d.,]+)%, from ([\d.,]+)%$/.exec(l);
-    if (m && Math.abs(toNum(m[2]) - toNum(m[3])) <= 1) out.push({ where: SEC.honest, what: `"${l}" is listed as a dip, but a point or less is not one.` });
+    if (m && Math.abs(toNum(m[2]) - toNum(m[3])) <= 3) out.push({ where: SEC.honest, what: `"${l}" is listed as a dip, but three points or less is not one.` });
   }
   // an average place is better or worse, never "down N places"
   L.forEach((l, k) => { if (/\b(?:down|up) [\d.]+ places\b/i.test(l)) out.push({ where: sectionOf(L, k), what: `"${clip(l)}" reads a worse average place as "down" (and a better one as "up"). Say worse or better.` }); });
@@ -601,7 +637,7 @@ function honestPart({ L, head, r }: Ctx): ConsistencyFinding[] {
   }
   // clicks and visits moving apart by a lot: the page says so
   const cp = r?.search?.vsPrevious?.clicks;
-  if (cp != null && visits != null && Math.abs(visits) >= 20 && Math.abs(cp) >= 2 && cp > 0 !== visits > 0 && L.some((l) => /^Visits from Google$/.test(l)) && !L.some((l) => /The two tools do not always move together/.test(l))) {
+  if (cp != null && visits != null && Math.abs(visits) >= 20 && Math.abs(cp) >= 2 && cp > 0 !== visits > 0 && L.some((l) => /^Visits from Google$/.test(l)) && !L.some((l) => /The two tools count in different ways, so they do not always move together|The two tools do not always move together/.test(l))) {
     out.push({ where: `${SEC.search} and ${SEC.analytics}`, what: `Clicks ${cp > 0 ? "rose" : "fell"} ${fmt(Math.abs(cp))}% while visits ${visits > 0 ? "rose" : "fell"} ${fmt(Math.abs(visits))}%, and the page does not say why they differ.` });
   }
   return out;
@@ -744,6 +780,140 @@ function wording({ L }: Ctx): ConsistencyFinding[] {
   return out;
 }
 
+/**
+ * FIX 18: the text-level checks of `story_check.py` (SEO-Main PM), each one a finding that stops Approve. The same patterns, read on the same text the export writes (the
+ * owner's headline lines first, then the printed page), so the script and the gate agree on a folder of exported drafts.
+ */
+export function storyText(L: readonly string[], rawHead: readonly string[]): string {
+  return `${rawHead.length ? `Headline (the owner's lines; the page prints them only when edited)\n${rawHead.join("\n")}\n\n` : ""}${L.join("\n")}\n`;
+}
+export function storyFindings(L: readonly string[], rawHead: readonly string[]): ConsistencyFinding[] {
+  const T = storyText(L, rawHead), out: ConsistencyFinding[] = [];
+  const LL = L as string[];
+  const at = (re: RegExp) => { const i = L.findIndex((l) => re.test(l)); return i < 0 ? "The report" : sectionOf(LL, i); };
+  // (1) one total per sentence: two different unqualified totals for "your searches" in one line. A set that is named ("with a Google map reading", "we track") is a different set.
+  for (const line of [...rawHead, ...L]) {
+    const totals = [...line.matchAll(/\bof (?:your|the) (\d+) searches\b(?! with\b| we track\b)/g)].map((m) => m[1]);
+    if (new Set(totals).size > 1) out.push({ where: sectionOf(LL, Math.max(0, L.indexOf(line))), what: `One sentence gives two totals for "your searches": ${[...new Set(totals)].join(" and ")}. Say one total, or name the two sets.` });
+  }
+  // (2) a map note that points at "the Google results table" for a search the table does not list (read from the table's own rows)
+  const table = sectionRange(LL, /^\d+ · Google results/, [/^\d+ · /, /^Part 2/]).map((l) => l.toLowerCase());
+  L.forEach((l, k) => {
+    if (!l.includes("In the Google results table this search is")) return;
+    let kw: string | null = null;
+    for (let j = k - 1; j > Math.max(k - 8, 0); j--) if (/^[a-z0-9 '&-]{6,}$/.test(L[j])) { kw = L[j]; break; }
+    if (kw && !table.some((row) => row === kw || row.startsWith(`${kw} (`))) out.push({ where: SEC.map, what: `A map note says "In the Google results table this search is …" for "${kw}", which is not a row of that table.` });
+  });
+  // (3) wording that never reaches a client
+  const PATTERNS: [RegExp, string][] = [
+    [/Choose fitting new types/, "uses schema jargon (\"Choose fitting new types\")"],
+    [/\bSEO blog\b/, "says \"SEO blog\", which is jargon to a shop owner"],
+    [/hidden business and service information/, "uses schema jargon (\"hidden business and service information\")"],
+    [/Your press release appeared on\n(Press release)\n/, "prints the placeholder \"Press release\" as the release title"],
+    [/<slug>|Person schema|agency email|(?<![\d,.])301(?![\d,.%]| (?:clicks?|visits?|leads?|searches|answers|times|people|views))/, "has internal wording (a redirect code, a placeholder, schema or the agency)"],
+  ];
+  for (const [re, what] of PATTERNS) {
+    const m = re.exec(T);
+    if (!m) continue;
+    // say exactly which line, in which section, and what to change it to (the line may be the owner's own words: it is never rewritten here)
+    const hit = m[0].split("\n")[0];
+    const li = L.findIndex((l) => l.includes(hit));
+    const sentence = li < 0 ? "" : (L[li].split(/(?<=[.!?])\s+/).find((x) => x.includes(hit)) ?? L[li]);
+    const suggestion = sentence ? plainStep(sentence) : "";
+    out.push({ where: li < 0 ? "The report" : sectionOf(LL, li), what: `The report ${what}.${sentence ? ` The line is "${clip(sentence, 160)}".${suggestion && suggestion !== sentence ? ` Change it to, for example, "${clip(suggestion, 160)}".` : " Reword it in plain words or take the sentence out."}` : ""}` });
+  }
+  // "local TV news sites" is true only for two or more TV stations: count the stations the press section lists
+  if (/local TV news sites/.test(T)) {
+    const press = sectionRange(LL, /^\d+ · Press release and links/, [/^\d+ · /, /^Part 2/]).join(" ");
+    const outlets = press.split(/\s+Published [A-Z][a-z]+ \d{4}(?: Indexing:[^.]*\.)?\s*/).map((x) => x.trim()).filter(Boolean);
+    const stations = new Set(outlets.filter((n) => /^[KW][A-Z]{2,3}(?:\b|\d)/.test(n) || /\b(?:ABC|CBS|NBC|FOX|CW)\b/.test(n)));
+    if (stations.size < 2) out.push({ where: at(/local TV news sites/), what: `The report says "local TV news sites" and the press section lists ${stations.size} TV station${stations.size === 1 ? "" : "s"}. Name the station, or say nothing about TV.` });
+  }
+  // "First results are shown above" needs first results above it (a first-look block or a baseline heading)
+  const fr = L.findIndex((l) => /First results are shown above/.test(l));
+  if (fr >= 0 && !L.slice(0, fr).some((l) => /^First look\b|^Your \w+ baseline\b|^Starting point$|^Your first tracked results were checked /.test(l) || /^Starting point · /.test(l))) out.push({ where: at(/First results are shown above/), what: `The report says "First results are shown above" and there are none above it.` });
+  // the first look says the first results were checked AFTER the report month: the same page must print NO result of the report month (rank rows, service ranks, map grids,
+  // a baseline, a win, a card) (FIX 18 option B, Kalraj 14 Nov)
+  const late = L.map((l) => /^Your first tracked results were checked ([A-Z][a-z]+) (\d{4})/.exec(l)).find(Boolean);
+  const monthName = (/^(?:.*? · )?(?:the )?([A-Z][a-z]+) \d{4} SEO report/.exec(L[0] ?? "") ?? [])[1];
+  if (late && monthName && late[1] !== monthName) {
+    const abbr = monthName.slice(0, 3);
+    const printed: string[] = [];
+    if (L.some((l) => /^\d+ · Google results$/.test(l))) printed.push("a Google results table");
+    if (L.some((l) => /^\d+ · The map$/.test(l))) printed.push("a map section");
+    if (L.some((l) => /^\d+ · Search results$/.test(l))) printed.push("Results by service and city");
+    if (L.some((l) => new RegExp(`checked \\d{1,2} ${abbr}\\b`).test(l))) printed.push(`a rank "checked … ${abbr}"`);
+    if (L.some((l) => new RegExp(`^Your ${monthName} baseline\\b`).test(l))) printed.push(`"Your ${monthName} baseline"`);
+    if (L.some((l) => /^Map grid for /.test(l))) printed.push("a map grid");
+    if (L.some((l) => /^(?:Top shop on the Google map|Top 3 on the Google map|First page of Google) /.test(l))) printed.push("a rank win");
+    if (printed.length) out.push({ where: at(/^Your first tracked results were checked /), what: `The page says the first tracked results were checked in ${late[1]} ${late[2]}, so ${monthName}'s own checks count as setup, and it still prints ${printed.join(", ")}. A client under that rule prints no ${monthName} result.${L.some((l) => new RegExp(`^Your ${monthName} baseline\\b`).test(l)) ? ` The heading "Your ${monthName} baseline" is a result's label: change it to "First look (checked ${late[1]} ${late[2]})".` : ""}` });
+  }
+  // the cover's start line agrees with the page: it names no starting month that the first look or "first month we measured it this way" contradicts
+  {
+    const cover = L.slice(0, 20).join("\n");
+    const named = new RegExp(`(${MONTHS}) (\\d{4}) is your starting month`).exec(cover);
+    const trackedSince = new RegExp(`Tracking since (${MONTHS}) (\\d{4})`).exec(cover);
+    const reportMonth = (/^(?:.*? · )?(?:the )?([A-Z][a-z]+) (\d{4}) SEO report/.exec(L[0] ?? "") ?? []);
+    if (named && late && `${named[1]} ${named[2]}` !== `${late[1]} ${late[2]}`) out.push({ where: "The top of the report", what: `The cover says "${named[1]} ${named[2]} is your starting month", and the first tracked results were checked in ${late[1]} ${late[2]}. Say "Working with us since … · Tracking since ${late[1]} ${late[2]}".` });
+    if (trackedSince && late && `${trackedSince[1]} ${trackedSince[2]}` !== `${late[1]} ${late[2]}`) out.push({ where: "The top of the report", what: `The cover says tracking began ${trackedSince[1]} ${trackedSince[2]}, and the first tracked results were checked in ${late[1]} ${late[2]}.` });
+    if (named && reportMonth[1] && /This is the first month we have measured it this way/.test(T) && `${named[1]} ${named[2]}` !== `${reportMonth[1]} ${reportMonth[2]}`) out.push({ where: "The top of the report", what: `The cover says "${named[1]} ${named[2]} is your starting month", and the visibility line says this is the first month it was measured (${reportMonth[1]} ${reportMonth[2]}). Say "Working with us since ${named[1]} ${named[2]} · Tracking since ${reportMonth[1]} ${reportMonth[2]}".` });
+  }
+  // (4) one Weakest and one Strongest
+  if ((T.match(/^Weakest$/gm) ?? []).length > 1) out.push({ where: SEC.map, what: 'Two map grids are labelled "Weakest". Label one.' });
+  if ((T.match(/^Strongest$/gm) ?? []).length > 1) out.push({ where: SEC.map, what: 'Two map grids are labelled "Strongest". Label one.' });
+  // (5) a next priority is the same TASK, at the same stage, as finished work (by what the line is about, not by its words)
+  const next = sectionRange(LL, /^\d+ · Next$/, [/^\d+ · /, /^Part 2/]).slice(1);
+  const done = sectionRange(LL, /^\d+ · Our work$/, [/^\d+ · /, /^Part 2/]).slice(1).filter((l) => l.length > 12);
+  const seen = new Set<string>();
+  for (const line of next) for (const sentence of line.split(/(?<=[.!?])\s+/)) {
+    const d = repeatsFinishedWork(sentence, done);
+    if (d && !seen.has(sentence)) { seen.add(sentence); const fix = NEXT_STEP_AFTER[taskOf(sentence) ?? ""]; out.push({ where: "Next priorities", what: `"${clip(sentence, 90)}" is the same task, at the same stage, as the finished work "${clip(d, 70)}". A priority says what is new.${fix ? ` Reword it as the step that follows, for example "${fix}"` : " Reword it as the step that follows, or take it out."}` }); }
+  }
+  // (6) a part cannot be bigger than the whole; the evidence is checked in `listing` below with the numbers
+  const a = /Leads from those visits\n(\d+)/.exec(T), g = /Leads from Google visits\n(\d+)/.exec(T);
+  if (a && g && Number(a[1]) > Number(g[1])) out.push({ where: SEC.listing, what: `The listing's leads (${a[1]}) are more than all the leads from Google (${g[1]}). A part cannot be bigger than the whole: say they are not a part, or fix the numbers.` });
+  if (/No earlier reading/.test(T) && /\n0% before/.test(T)) out.push({ where: at(/^No earlier reading$/), what: `"No earlier reading" sits next to "0% before". Say one thing about the earlier month.` });
+  return out;
+}
+
+/** FIX 18 R13: small things a client sees: an address in copy, a search operator, a system page, "0 places better". */
+function smallThings({ L }: Ctx): ConsistencyFinding[] {
+  const out: ConsistencyFinding[] = [];
+  L.forEach((l, k) => {
+    const w = sectionOf(L, k);
+    if (/\(\/[a-z0-9][a-z0-9\/_-]*\)/i.test(l)) out.push({ where: w, what: `"${clip(l, 90)}" shows a web address in the report's own copy. Say it in words.` });
+    if (/^\s*(?:site|inurl|intitle|intext|cache|related|link|filetype):\S/i.test(l)) out.push({ where: w, what: `"${clip(l, 90)}" is a search operator, not a search a customer made.` });
+    if (/\b(?:Crm|Terms conditions|Privacy policy|Cookie policy|Login|Cart|Checkout) page\b/i.test(l) && l.length < 60) out.push({ where: w, what: `"${clip(l, 90)}" is a page of the site's plumbing, not a page to report on.` });
+    if (/^0(?:\.0)? (?:places|points?) (?:better|worse)$|^(?:up|down) 0(?:\.0)? points?$|\b0 places (?:better|worse)\b/.test(l)) out.push({ where: w, what: `"${l}" is a change of nothing. Say "No change".` });
+    if (/^[a-z0-9-]+\.(?:com|net|org|tv|news|us|co)$/i.test(l) && /Press release/.test(w)) out.push({ where: w, what: `"${l}" is a web address shown as an outlet's name.` });
+    const win = /^(\d[\d,]*) of (\d[\d,]*) .*? answers name your shop .*? named your shop in (\d[\d,]*) of (\d[\d,]*) answers\.?$/.exec(l);
+    if (win && (win[1] !== win[3] || win[2] !== win[4])) out.push({ where: w, what: `The AI win says ${win[1]} of ${win[2]} in its title and ${win[3]} of ${win[4]} in its sentence.` });
+    if (/^\d[\d,]* of \d[\d,]* AI tools mention your shop\b/.test(l)) out.push({ where: w, what: `"${clip(l, 90)}" counts answers of one AI tool as "AI tools". Say which tool and that they are answers.` });
+    if (/^Form sent$/.test(l)) out.push({ where: w, what: `"Form sent" is listed as if it were a page. Say that no page was recorded.` });
+  });
+  return out;
+}
+
+/** FIX 18 R7: the pages of "Google results by page" against the site totals of the same section: a page bigger than the whole is a finding; pages that add up to more than the whole need the line that says they are counted on their own. */
+function pageRowsVsTotals({ L }: Ctx): ConsistencyFinding[] {
+  const S = sectionRange(L, /^\d+ · Google search/, [/^\d+ · /, /^Part 2/]);
+  const at = S.indexOf("Google results by page");
+  if (at < 0) return [];
+  const n = (re: RegExp) => { const i = S.findIndex((l, k) => re.test(l) && /^[\d,]+$/.test(S[k + 1] ?? "")); return i < 0 ? null : toNum(S[i + 1]); };
+  const tClicks = n(/^Clicks$/), tShown = n(/^Times shown$/);
+  const heads = ["Page", "Clicks", "Times shown", "Clicked", "Average place"].filter((h) => S.slice(at + 1, at + 7).includes(h));
+  const w = heads.length;
+  const rows: string[][] = [];
+  for (let i = at + 1 + w; i + w <= S.length && /^[\d,]+$/.test(S[i + 1] ?? ""); i += w) rows.push(S.slice(i, i + w));
+  const col = (name: string) => heads.indexOf(name);
+  const out: ConsistencyFinding[] = [];
+  const said = S.some((l) => /counts each page on its own/.test(l));
+  const clicks = rows.reduce((a, r) => a + (col("Clicks") >= 0 ? toNum(r[col("Clicks")]) : 0), 0);
+  if (tClicks != null && col("Clicks") >= 0 && clicks > tClicks && !said) out.push({ where: SEC.search, what: `The pages add up to ${clicks} clicks and the site total is ${tClicks}, and the page does not say pages are counted on their own.` });
+  if (tShown != null && col("Times shown") >= 0) for (const r of rows) if (toNum(r[col("Times shown")]) > tShown) out.push({ where: SEC.search, what: `"${r[0]}" is shown ${r[col("Times shown")]} times, more than the whole site (${tShown}).` });
+  return out;
+}
+
 const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
   ["impossible change", impossibleChange],
   ["map top 3", mapTop3],
@@ -768,6 +938,9 @@ const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
   ["priority copy", priorityCopy],
   ["AI in a report without AI", aiInNoAiReport],
   ["wording", wording],
+  ["story", ({ L, rawHead }) => storyFindings(L, rawHead)],
+  ["small things", smallThings],
+  ["page rows vs totals", pageRowsVsTotals],
 ];
 
 /**

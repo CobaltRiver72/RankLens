@@ -36,7 +36,8 @@ const q = (query: string, clicks: number, branded: boolean) => ({ query, clicks,
   const titles = (x: ClientReport) => autoCards(x).drops.map((d) => d.title).join("|");
   assert.doesNotMatch(titles(mk(0.703, 0.71)), /Shown and clicked/, "70% from 71%");
   assert.doesNotMatch(titles(mk(0.04, 0.05)), /Shown and clicked/, "exactly one point");
-  assert.match(titles(mk(0.03, 0.05)), /Shown and clicked: 3%, from 5%/, "two points are a dip");
+  assert.doesNotMatch(titles(mk(0.03, 0.05)), /Shown and clicked/, "two points are not a dip (FIX 18 R4: three or fewer)");
+  assert.match(titles(mk(0.03, 0.09)), /Shown and clicked: 3%, from 9%/, "six points are a dip");
   ok("a move of one point or less in a percent is not listed as a dip");
 }
 
@@ -60,24 +61,26 @@ const q = (query: string, clicks: number, branded: boolean) => ({ query, clicks,
   const r = withSearch(70, 100, { queryRows: [], previousQueryRows: [] });
   const drop = [{ title: "Clicks from Google: 70, down 30%", why: "These readings do not tell us why this changed.", whatWeDo: "" }];
   const h = groupedHonest(r, drop)!;
-  assert.match(h.why, /Clicks from Google fell from 100 to 70\. .*We do not know the cause yet\. We are checking which pages and searches lost clicks\.$/, h.why);
+  assert.match(h.why, /We checked which pages and searches lost clicks( and found no single change that explains it)?\. We will check the same again next month\.$/, h.why);
+  assert.doesNotMatch(h.why, /fell from 100 to 70|do not know the cause/, "the card prints its figures; the Why neither repeats them nor says 'we do not know yet' (FIX 18 R4)");
   assert.doesNotMatch(h.why, /do not know the reason|reason needs checking/, "the report_check.py words are not used");
   const cause = groupedHonest(r, [{ ...drop[0], why: "Google changed how the page appears in results on October 12." }])!;
   assert.match(cause.why, /^Google changed how the page appears in results on October 12\./);
   assert.doesNotMatch(cause.why, /do not know the cause/, "a real cause is not followed by 'we do not know'");
-  assert.equal(unknownCause(["map", "leads", "ai"]), "We do not know the cause yet. We are checking the map results for these searches and whether every call and form was counted.");
-  assert.equal(unknownCause(["other"]), "We do not know the cause yet. We are checking the next results.");
-  ok("a Why names a real cause, or says 'We do not know the cause yet' and what is checked (never the figures alone)");
+  assert.equal(unknownCause(["map", "leads", "ai"]), "We checked the map results for these searches and whether every call and form was counted and found no single change that explains it. We will check the same again next month.");
+  assert.equal(unknownCause(["other"]), "We checked the results behind this and found no single change that explains it. We will check the same again next month.");
+  assert.equal(unknownCause(["clicks"], true), "We checked which pages and searches lost clicks. We will check the same again next month.", "where the drop was is said: only what is looked at next");
+  ok("a Why names a real cause or where the drop was, or says what was checked and what comes next (never the figures alone, never 'we do not know yet')");
 }
 
 // --- parts never add up to more than the total ---
 {
   // Fick's: the name searches lost 28, the service searches gained 14, the site lost 14
   const r = withSearch(186, 200, { previousQueryRows: [q("fick's detailing", 120, true), q("window tint auburn", 80, false)], queryRows: [q("fick's detailing", 92, true), q("window tint auburn", 94, false)], previousPageRows: [], pageRows: [] });
-  assert.equal(searchDecline(r).why, "Searches for your shop's name fell from 120 to 92 clicks. Searches for your services rose from 80 to 94 clicks. Together that is 14 fewer clicks.");
+  assert.equal(searchDecline(r).why, "Searches for your shop's name fell from 120 to 92 clicks. Searches for your services rose from 80 to 94 clicks. These are the searches Search Console lists by name; it leaves some out, so they are not all of your clicks. Together those two lost 14 clicks.");
   // no offsetting segment: the old sentence stays
-  const plain = withSearch(80, 100, { previousQueryRows: [q("fick's detailing", 20, true), q("window tint auburn", 10, false)], queryRows: [q("fick's detailing", 12, true), q("window tint auburn", 10, false)], previousPageRows: [], pageRows: [] });
-  assert.equal(searchDecline(plain).why, "Searches for your shop's name fell from 20 to 12 clicks. Searches for your services held steady.");
+  const plain = withSearch(80, 100, { previousQueryRows: [q("fick's detailing", 20, true), q("window tint auburn", 40, false)], queryRows: [q("fick's detailing", 12, true), q("window tint auburn", 40, false)], previousPageRows: [], pageRows: [] });
+  assert.equal(searchDecline(plain).why, "Searches for your shop's name fell from 20 to 12 clicks. Searches for your services held steady. These are the searches Search Console lists by name; it leaves some out, so they are not all of your clicks.");
   // a page that lost more than the whole site did
   const page = withSearch(186, 200, { queryRows: [], previousQueryRows: [], previousPageRows: [{ page: "https://x.invalid/", clicks: 60, impressions: 600, position: 2 }], pageRows: [{ page: "https://x.invalid/", clicks: 40, impressions: 400, position: 2 }, { page: "https://x.invalid/b/", clicks: 6, impressions: 60, position: 4 }] });
   assert.match(searchDecline(page).why, /lost 20 clicks, more than the 14 the whole site lost, because other pages gained\./);
@@ -91,7 +94,7 @@ const q = (query: string, clicks: number, branded: boolean) => ({ query, clicks,
   const no = [{ text: "Post about winter ceramic coating offers on your Google Business Profile." }];
   const yes = [{ text: "Rewrite the page titles and search descriptions on your ceramic coating page." }];
   assert.match(groupedHonest(r, [ctr])!.whatWeDo, /review how your most-shown pages appear in Google/, "no priorities passed: unchanged");
-  assert.equal(groupedHonest(r, [ctr], no)!.whatWeDo, CHECK_ONLY, "the titles promise is not in the priorities: only the check is promised");
+  assert.equal(groupedHonest(r, [ctr], no)!.whatWeDo, "", "the titles promise is not in the priorities and no priority is about it: no 'What we do' line (FIX 18)");
   assert.match(groupedHonest(r, [ctr], yes)!.whatWeDo, /review how your most-shown pages appear in Google/, "named in a priority: kept");
   const own = groupedHonest(r, [{ ...ctr, whatWeDo: "In November we will rebuild your home page." }], no)!;
   assert.equal(own.whatWeDo, "In November we will rebuild your home page.", "the owner's own words are never cut");
@@ -103,7 +106,7 @@ const q = (query: string, clicks: number, branded: boolean) => ({ query, clicks,
 // --- clicks and visits moving apart ---
 {
   const plain = "Visits come from Google Analytics and clicks from Google Search Console. They are counted in different ways, so visits are not the same number as clicks.";
-  assert.equal(clicksVisitsNote(8, -63), `${plain} This month clicks rose 8% while visits fell 63%. The two tools do not always move together. We do not know the cause yet.`);
+  assert.equal(clicksVisitsNote(8, -63), `${plain} This month clicks rose 8% while visits fell 63%. The two tools count in different ways, so they do not always move together.`);
   assert.equal(clicksVisitsNote(8, 12), plain);
   assert.equal(clicksVisitsNote(8, -10), plain, "visits under 20% apart: no note");
   assert.equal(clicksVisitsNote(null, -63), plain);
@@ -116,7 +119,7 @@ const q = (query: string, clicks: number, branded: boolean) => ({ query, clicks,
   const html = renderReportHtml(r);
   const lines = printedLines(html);
   const why = lines.find((l) => /^Why /.test(l))!;
-  assert.match(why, /Clicks from Google fell from 100 to 70\. Searches for your shop's name fell from 50 to 40 clicks\. Searches for your services fell from 50 to 30 clicks\. .*We do not know the cause yet\. We are checking which pages and searches lost clicks/, why);
+  assert.match(why, /Searches for your shop's name fell from 50 to 40 clicks\. Searches for your services fell from 50 to 30 clicks\. .*We checked which pages and searches lost clicks.*We will check the same again next month\./, why);
   assert.deepEqual(consistencyFindings(r, html).filter((f) => /honest|Why|promises|dip/i.test(`${f.where} ${f.what}`)), [], "the drawn honest part passes the gate");
   ok("a real drawn honest part has a Why that says it plainly and passes the gate");
 }
@@ -130,7 +133,7 @@ const gate = (html: string, over: Record<string, unknown> = {}) => consistencyFi
 const row = (why: string, doing: string) => `<b>Why</b><span>${why}</span><b>What we do</b><span>${doing}</span>`;
 const GOOD_NEXT = next("Rewrite the page titles and search descriptions on your ceramic coating page.");
 {
-  const goodWhy = "Clicks from Google fell from 100 to 70. We do not know the cause yet. We are checking which pages and searches lost clicks.";
+  const goodWhy = "Clicks from Google fell from 100 to 70. We checked which pages and searches lost clicks and found no single change that explains it. We will check the same again next month.";
   assert.deepEqual(gate(page(honest(["Clicks from Google: 70, down 30%"], row(goodWhy, "We will review how your most-shown pages appear in Google (titles and descriptions).")), GOOD_NEXT)), [], "a good honest part is quiet");
   assert.ok(has(gate(page(honest(["Clicks from Google: 70, down 30%"], "<b>What we do</b><span>We will check the next results.</span>"), GOOD_NEXT)), /A drop is listed with no Why/), "no Why");
   const restated = gate(page(honest(["Clicks from Google: 70, down 30%"], row("Clicks from Google fell from 100 to 70.", "We will check the next results.")), GOOD_NEXT));
@@ -138,13 +141,13 @@ const GOOD_NEXT = next("Rewrite the page titles and search descriptions on your 
   assert.ok(!has(gate(page(honest(["Clicks from Google: 70, down 30%"], row("Google changed how your page appears on October 12.", "We will check the next results.")), GOOD_NEXT)), /Why/), "a real cause is quiet");
   ok("gate: a Why with no cause, or only the figures, is a finding");
 
-  const sum = gate(page(honest(["Clicks from Google: 96, down 4%"], row("Clicks from Google fell from 100 to 96. Searches for your shop's name fell from 20 to 7 clicks. We do not know the cause yet.", "We will check the next results.")), GOOD_NEXT));
+  const sum = gate(page(honest(["Clicks from Google: 96, down 4%"], row("Clicks from Google fell from 100 to 96. Searches for your shop's name fell from 20 to 7 clicks. We checked which pages and searches lost clicks.", "We will check the next results.")), GOOD_NEXT));
   assert.ok(has(sum, /The parts add up to more than the whole: the searches listed fell by 13 clicks, and clicks fell by 4 in all/), JSON.stringify(sum));
-  assert.ok(!has(gate(page(honest(["x"], row("Clicks from Google fell from 100 to 96. Searches for your shop's name fell from 20 to 7 clicks. Searches for your services rose from 10 to 19 clicks. Together that is 4 fewer clicks. We do not know the cause yet.", "We will check the next results.")), GOOD_NEXT)), /add up to more/));
+  assert.ok(!has(gate(page(honest(["x"], row("Clicks from Google fell from 100 to 96. Searches for your shop's name fell from 20 to 7 clicks. Searches for your services rose from 10 to 19 clicks. Together those two lost 4 clicks. We checked which pages and searches lost clicks.", "We will check the next results.")), GOOD_NEXT)), /add up to more/));
   ok("gate: parts that add up to more than the total are a finding, unless the net is said");
 
   const dips = gate(page(honest(["Shown and clicked: 70%, from 71%", "Clicks from Google: 136, down 0.7%"], row(goodWhy, "We will check the next results.")), GOOD_NEXT), { search: { totals: { clicks: 136 }, previous: { clicks: 137 } } });
-  assert.ok(has(dips, /"Shown and clicked: 70%, from 71%" is listed as a dip, but a point or less is not one/), JSON.stringify(dips));
+  assert.ok(has(dips, /"Shown and clicked: 70%, from 71%" is listed as a dip, but three points or less is not one/), JSON.stringify(dips));
   assert.ok(has(dips, /Clicks from Google is listed as a dip, but 137 to 136 held steady/), JSON.stringify(dips));
   ok("gate: a 1-point dip and a held-steady count listed as a dip are findings");
 

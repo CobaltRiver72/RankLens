@@ -57,8 +57,9 @@ const L = (r: ClientReport) => printedLines(renderReportHtml(r));
   const rel = { focusService: "window tinting", focusCity: "Waco" };
   const base = [p("AP News", "apnews.com"), p("StreetInsider", "streetinsider.com"), p("USA Today", "usatoday.com")];
   assert.equal(pressClientLine(rel, base), "Wrote and sent your press release about window tinting in Waco. It went live on AP News, USA Today and StreetInsider.", "no TV station: no TV words");
-  assert.match(pressClientLine(rel, [...base, p("KAKE", "kake.com")]), /AP News, USA Today, StreetInsider and a local TV news site\.$/, "one station");
-  assert.match(pressClientLine(rel, [...base, p("KAKE", "kake.com"), p("WBOC", "wboc.com")]), /AP News, USA Today, StreetInsider and local TV news sites\.$/, "two or more");
+  assert.match(pressClientLine(rel, [...base, p("KAKE", "kake.com")]), /AP News, USA Today, StreetInsider and KAKE\.$/, "one station: named");
+  assert.match(pressClientLine(rel, [...base, p("KAKE", "kake.com"), p("WBOC", "wboc.com")]), /AP News, USA Today, StreetInsider, KAKE and WBOC\.$/, "two stations: both named, never \"local TV news sites\"");
+  assert.doesNotMatch(pressClientLine(rel, [...base, p("Business News Daily", "bnd.com"), p("Wire Journal", "wire.com")]), /TV|station/i, "a word like news or a host like wire.com is not a station");
   assert.equal(pressClientLine(rel, []), "Wrote and sent your press release about window tinting in Waco. It went live on news websites.");
   ok("'local TV news sites' is said only when two or more stations carried the release");
 }
@@ -111,11 +112,11 @@ const L = (r: ClientReport) => printedLines(renderReportHtml(r));
   assert.equal(lateTrackingLine({ firstAt: Date.parse("2026-11-05T12:00:00Z"), searches: 1, ranks: [], ai: [] }, "November"), "Your first tracked results were checked November 2026. They are below, and your November report will show the change.", "it no longer says 'Tracking started', which read as a second start month");
   const r = buildReport(monthlyInput());
   const lines = L(r);
-  assert.ok(lines.some((l) => /March 2026 is your starting month/.test(l)));
+  assert.ok(lines.some((l) => /March 2026 is your starting month|Working with us since March 2026 · Tracking since /.test(l)), "the cover names the month the work began (and the tracking month when it differs)");
   assert.deepEqual(consistencyFindings(r, renderReportHtml(r)).filter((f) => /starting month|Starting point|Tracking started/.test(f.what)), []);
   const html = renderReportHtml(r);
-  assert.ok(has(consistencyFindings(r, html.replace("March 2026 is your starting month", "July 2026 is your starting month").replace("</main>", "<p>March 2026 is your starting month.</p></main>")), /more than one starting month: July 2026 and March 2026/));
-  assert.ok(has(consistencyFindings(r, html.replace("</main>", "<section><div class=\"ey\">9 · At a glance</div><p>Tracking started November 2026. Your first results are below.</p></section></main>")), /Tracking started November 2026.*starting month is March 2026/));
+  assert.ok(has(consistencyFindings(r, html.replace(/Working with us since March 2026 · Tracking since \w+ \d{4}/, "July 2026 is your starting month").replace("</main>", "<p>March 2026 is your starting month.</p></main>")), /more than one starting month: July 2026 and March 2026/));
+  assert.ok(has(consistencyFindings(r, html.replace("</main>", "<p>March 2026 is your starting month.</p><section><div class=\"ey\">9 · At a glance</div><p>Tracking started November 2026. Your first results are below.</p></section></main>")), /Tracking started November 2026.*starting month is March 2026/));
   // a card beside first results never says "Not measured"
   const late = structuredClone(r);
   late.rankings = null; late.local = undefined; late.ai = null; late.aiKeywords = undefined; late.marketShare = undefined;
@@ -202,8 +203,8 @@ const L = (r: ClientReport) => printedLines(renderReportHtml(r));
   assert.ok(!has(g("Leads from Google visits fell from 27 to 20. We do not know the cause yet. We are checking whether every call and form was counted."), /says fewer people came/.source ? /visits fell.*says fewer people came|Leads from Google visits fell.*says fewer/ : /x/), "'Leads from Google visits fell' is about leads");
   // Buffalo: an owner-written card that says a percent moved by a point is not printed as a dip
   const b = buildReport(monthlyInput());
-  b.custom = { ...(b.custom ?? { order: [], hidden: [], blocks: [], notes: {}, charts: { donut: true, bars: true } }), drops: [{ title: "Shown and clicked: 0.6%, from 0.7%", why: "", whatWeDo: "" }, { title: "Shown and clicked: 3%, from 5%", why: "", whatWeDo: "" }] } as never;
-  assert.deepEqual(resolvedCards(b).drops.map((d) => d.title), ["Shown and clicked: 3%, from 5%"]);
+  b.custom = { ...(b.custom ?? { order: [], hidden: [], blocks: [], notes: {}, charts: { donut: true, bars: true } }), drops: [{ title: "Shown and clicked: 0.6%, from 0.7%", why: "", whatWeDo: "" }, { title: "Shown and clicked: 3%, from 9%", why: "", whatWeDo: "" }, { title: "Shown and clicked: 3%, from 5%", why: "", whatWeDo: "" }] } as never;
+  assert.deepEqual(resolvedCards(b).drops.map((d) => d.title), ["Shown and clicked: 3%, from 9%"], "three points or less is not a dip (FIX 18 R4)");
   ok("fewer clicks with more visits are said together; an owner's cause is kept; 'Leads from Google visits fell' is not about visits; a point-or-less percent card is not a dip");
 }
 

@@ -64,6 +64,84 @@ export function sameTask(priority: string, done: string): boolean {
   return hit >= 3 && hit / p.size >= 0.75;
 }
 
+// --- FIX 18 R5/R6: plain owner words for a next priority, and a NEW step, never this month's work said again ---
+/** Capitalised verbs a run-on ("Check technical issues before making fixes Prepare an SEO blog") starts a new sentence with. */
+const STEP_VERBS = "Prepare|Review|Add|Choose|Check|Compare|Improve|Fix|Publish|Start|Remove|Use|Show|Write|Make|Update|Connect";
+/** Whole sentences of stored plan copy that are shop-owner-unfriendly or repeat finished work, and the plain NEW step each one says instead. First match wins; "" drops the sentence. */
+const PLAIN_STEPS: [RegExp, (m: RegExpExecArray) => string][] = [
+  [/^review your google listing against the services you offer\.?$/i, () => "Add the services you offer that are still missing from your Google listing."],
+  [/^(?:weekly updates:\s*)?(?:prepare|start|publish)\b[^.]*?\b(?:google )?(?:listing )?posts?\b(?: on your google listing)?(?: about (.+?))?\.?$/i, (m) => `Publish a new post on your Google listing every week${m[1] ? ` about ${m[1]}` : ""}.`],
+  [/^(?:compare|review|benchmark) your (?:\w+ )?listing (?:with|against) (?:real |the )?(?:competing|leading|top) (?:shops|businesses)\.?$/i, () => "Use what we found about the top shops to close the gaps on your Google listing."],
+  [/^review (?:the )?hidden (?:business|website|service)(?: and (?:business|website|service))? information on (.+?)\.?$/i, (m) => `Add the behind-the-scenes business details Google reads to ${m[1]}.`],
+  [/^choose fitting new types\.?$/i, () => ""],
+  [/^check technical issues before making fixes\.?$/i, () => "Fix the technical problems we found on your website."],
+  [/^add suitable hidden website information and fix technical issues for your services\.?$/i, () => "Add the behind-the-scenes details Google reads on your service pages and fix the technical problems we found."],
+  [/^prepare (?:an?|\d+) (?:seo )?blog(?: post)?s? and (?:an?|\d+) location pages?(?: for your website)?\.?$/i, () => "Write a new blog post and a page for a nearby area you serve."],
+  [/^prepare (?:an?|\d+) (?:seo )?blog(?: post)?s?(?: for your website)?\.?$/i, () => "Write a new blog post for your website."],
+  [/^prepare (?:an?|\d+) location pages?(?: for your website)?\.?$/i, () => "Add a page for a nearby area you serve."],
+];
+/** Inline replacements inside a sentence that stays. */
+const PLAIN_WORDS: [RegExp, string][] = [
+  [/\bpoint your old blog addresses to the new ones\b/gi, "make sure links to your old blog posts reach the right pages"],
+  [/\bmissing-page responses?\b/gi, "pages that no longer exist"],
+  [/\bhidden (?:business|website|service)(?: and (?:business|website|service))? information\b/gi, "behind-the-scenes business details"],
+  [/\bhidden (business|website|service|address)((?: and (?:business|website|service))?) (details|information)\b/gi, "behind-the-scenes $1$2 $3"],
+  [/\b(?:add|adding) suitable schema types\b/gi, "add the right behind-the-scenes details"],
+  [/\bschema(?: types| markup)?\b/gi, "behind-the-scenes details"],
+  [/\bSEO blogs\b/g, "blog posts"],
+  [/\bSEO blog\b/g, "blog post"],
+];
+/** One sentence of a next priority in plain words: the sentence, a replacement, or "" (left out). */
+export function plainStep(sentence: string): string {
+  let t = sentence.trim();
+  for (const [re, say] of PLAIN_STEPS) { const m = re.exec(t); if (m) return say(m); }
+  for (const [re, to] of PLAIN_WORDS) t = t.replace(re, to);
+  return /[.!?]$/.test(t) ? t : `${t}.`;
+}
+/** A priority card's text with run-on sentences split where a new step begins ("…before making fixes Prepare…"). */
+const splitRunOns = (t: string) => t.replace(new RegExp(`([a-z])\\s+(?=(?:${STEP_VERBS})\\b)`, "g"), "$1. ");
+
+// --- FIX 18: the TASK behind a line, and the stage it is at ---
+/** What a line of work is about, whatever its words ("Developed a new services structure for your Google listing" and "Review your Google listing against the services you offer" are one task). */
+const TASKS: [string, RegExp][] = [
+  ["listing-competitors", /(?:compar|benchmark|top shops|competing|leading shops|rival)/i],
+  ["listing-posts", /\bposts?\b/i],
+  ["listing-services", /\b(?:services?|categor(?:y|ies))\b/i],
+];
+const IS_LISTING = /\b(?:google (?:business )?(?:profile|listing)|your (?:\w+ ){0,2}listing)\b/i;
+const TASKS_SITE: [string, RegExp][] = [
+  ["blog", /\bblog/i],
+  ["location-page", /\blocation pages?\b|page for a nearby area/i],
+  ["site-technical", /\b(?:technical|schema|behind-the-scenes|redirects?|sitemap|indexing)\b/i],
+  ["links", /\b(?:cloud links|directories|citations|backlinks?)\b/i],
+  ["press", /\bpress release\b/i],
+  ["keywords", /\bsearches your customers use\b|\bkeywords?\b/i],
+];
+/** The task a line is about, or null. */
+export function taskOf(line: string): string | null {
+  if (/\bgoogle (?:listing |business profile )?posts?\b|\bposts? on your google\b/i.test(line)) return "listing-posts";
+  if (IS_LISTING.test(line)) for (const [id, re] of TASKS) if (re.test(line)) return id;
+  for (const [id, re] of TASKS_SITE) if (re.test(line)) return id;
+  return null;
+}
+/** "plan": looking, comparing, mapping, preparing (the thinking before the work); "do": the change itself. */
+export function stageOf(line: string): "plan" | "do" {
+  const t = line.trim().replace(/^(?:we\s+(?:will\s+)?|weekly updates:\s*|in \w+,? )/i, "");
+  return /^(?:review|compar|benchmark|mapp?ed? out|map out|identif|research|audit|check|plan|prepar|develop|analy|select|draft|assess|look)/i.test(t) ? "plan" : "do";
+}
+/** The NEW step that follows a planning task that is already done this month. */
+export const NEXT_STEP_AFTER: Record<string, string> = {
+  "listing-competitors": "Use what we found about the top shops to close the gaps on your Google listing.",
+  "listing-services": "Add the services you offer that are still missing from your Google listing.",
+  "listing-posts": "Publish a new post on your Google listing every week.",
+};
+/** True when a next priority is the same task at the same planning stage as finished work: a repeat, not a next step. */
+export function repeatsFinishedWork(next: string, done: readonly string[]): string | null {
+  const task = taskOf(next);
+  if (!task || stageOf(next) !== "plan") return null;
+  return done.find((d) => taskOf(d) === task && stageOf(d) === "plan") ?? null;
+}
+
 const sentences = (t: string) => t.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean);
 export interface PriorityCardLike { text: string; date?: string }
 /**
@@ -76,8 +154,14 @@ export function cleanPriorities<T extends PriorityCardLike>(cards: readonly T[],
   const out: T[] = [];
   for (const c of cards) {
     const keep: string[] = [];
-    for (const s of sentences(c.text)) {
-      const bad = internalWording(s) ? `it has ${internalWording(s)}` : thirdPerson(s, o.clientName) ? "it talks about the shop in the third person" : isFinishedWork(s) ? "it is written as finished work" : o.done.some((d) => sameTask(s, d)) ? "this month's work list already says it" : null;
+    for (const s0 of sentences(splitRunOns(c.text))) {
+      const bad0 = internalWording(s0);
+      let s = bad0 || thirdPerson(s0, o.clientName) || isFinishedWork(s0) ? s0 : plainStep(s0);
+      if (!s) continue;
+      // the same planning task as finished work becomes the NEW step that follows it (a repeat of "benchmarked" is "use what we found"), once per card
+      const again = repeatsFinishedWork(s, o.done), task = taskOf(s);
+      if (again && task && NEXT_STEP_AFTER[task]) { s = NEXT_STEP_AFTER[task]; if (keep.includes(s)) continue; }
+      const bad = internalWording(s) ? `it has ${internalWording(s)}` : thirdPerson(s, o.clientName) ? "it talks about the shop in the third person" : isFinishedWork(s) ? "it is written as finished work" : o.done.some((d) => sameTask(s, d)) || repeatsFinishedWork(s, o.done) ? "this month's work list already says it" : null;
       if (bad) removed.push({ text: s, why: bad });
       else keep.push(s);
     }

@@ -13,7 +13,7 @@ export function syncHeadlineNumbers(lines: string[], r: ClientReport): string[] 
     .replace(/(You appeared in Google )[\d,]+( times)/gi, (all,start,end)=>impressions == null ? all : start+impressions+end)
     .replace(/(they named [^.]*? in )\d+( of )\d+( answers this month)/gi, (all,start,of,end)=>aiHits == null ? all : start+aiHits+of+aiOf+end));
   const mapNow = mapTop3Reading(r.rankings);
-  if (mapNow) for (let i = 0; i < refreshed.length; i++) refreshed[i] = refreshed[i].replace(/\b\d+( of your )\d+( searches (?:is|are) in the top 3 on the Google map)/gi, `${mapNow.now}$1${mapNow.of}$2`);
+  if (mapNow) for (let i = 0; i < refreshed.length; i++) refreshed[i] = refreshed[i].replace(/\b\d+( of (?:your|the) )\d+( searches(?: with a Google map reading)? (?:is|are) in the top 3 on the Google map)/gi, `${mapNow.now}$1${mapNow.of}$2`);
   if (!s) return refreshed;
   return refreshed.map(line => {
     if (/page 1/i.test(line) && s.sinceStart) line = line.replace(/\(\d+( at the start)\)/gi, `(${s.sinceStart.page1.start}$1)`);

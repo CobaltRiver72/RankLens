@@ -77,7 +77,7 @@ const scan = (id, keyword, day, share, over = {}) => ({ id, keyword, size: 7, sp
   const r = buildReport({ ...base, local: { grid: [scan("a1", "k1", "2026-08-26", 20), scan("a2", "k1", "2026-09-26", 41, { previousId: "a1" })], shots } });
   assert.ok(r.local.grid && r.local.shots.length);
   assert.ok(r.headline.some((h) => /more visible around the area for 1 of 1 keywords scanned/.test(h)), r.headline.join(" | "));
-  assert.ok(r.headline.some((h) => /in the top 3 at 41% of the spots scanned around it \(1 keyword\)/.test(h)), "a report with only local data still opens with what it found: " + r.headline.join(" | "));
+  assert.ok(r.headline.some((h) => /in the top 3 at 41% of the spots scanned around it \(the average of 1 map grid\)/.test(h)), "a report with only local data still opens with what it found: " + r.headline.join(" | "));
   assert.ok(!r.headline.some((h) => /No traffic numbers/.test(h)));
   const page = renderReportHtml(r);
   assert.match(page, /Visibility on the map/);

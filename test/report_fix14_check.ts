@@ -129,14 +129,14 @@ const shine = (pkg: unknown, extra: Partial<Parameters<typeof monthlyInput>[0]> 
     previousPageRows: [{ page: "https://shop.invalid/", clicks: 90, impressions: 100, position: 3 }],
     pageRows: [{ page: "https://www.shop.invalid/?utm_source=x", clicks: 40, impressions: 100, position: 3 }],
     queryRows: [{ query: "shop", branded: true, clicks: 20, impressions: 20, position: 1 }, { query: "auto detailing", clicks: 20, impressions: 80, position: 5, brandClass: "non-brand" }],
-    previousQueryRows: [{ query: "shop", branded: true, clicks: 20, impressions: 20, position: 1 }, { query: "auto detailing", clicks: 80, impressions: 80, position: 5, brandClass: "non-brand" }],
+    previousQueryRows: [{ query: "shop", branded: true, clicks: 20, impressions: 20, position: 1 }, { query: "auto detailing", clicks: 60, impressions: 80, position: 5, brandClass: "non-brand" }],
     watch: { pages: [] },
   };
   const real = groupedHonest(fell, [{ title: "Clicks from Google: 50, down 50%", why: "These readings do not tell us why this changed.", whatWeDo: "" }])!;
-  assert.match(real.why, /Clicks from Google fell from 100 to 50/);
+  assert.doesNotMatch(real.why, /Clicks from Google fell from 100 to 50/, "the card prints its own figures; the Why does not say them again (FIX 18 R4)");
   assert.match(real.why, /Most of the drop was on your home page/, "a URL variant of the home page still counts as the same page");
   assert.match(real.why, /Searches for your shop's name held steady/);
-  assert.match(real.why, /Searches for your services fell from 80 to 20 clicks/);
+  assert.match(real.why, /Searches for your services fell from 60 to 20 clicks/);
   // A cause that is recorded on the card wins over a generated one.
   const stored = groupedHonest(r, [{ ...ctr, why: "Google changed how the page appears in results on October 12." }])!;
   assert.match(stored.why, /^Google changed how the page appears/);
@@ -234,7 +234,7 @@ const shine = (pkg: unknown, extra: Partial<Parameters<typeof monthlyInput>[0]> 
   const names = pageLabels(merged.map((p) => p.page), (p) => pageName(p, { cap: true }));
   assert.equal(new Set(names).size, names.length, "no name is listed twice");
   assert.ok(names.includes("Home page"));
-  assert.ok(names.some((n) => n === "Ceramic coating page (/ceramic-coating)") && names.some((n) => n === "Ceramic coating page (/services/ceramic-coating)"));
+  assert.ok(names.some((n) => n === "Ceramic coating page (ceramic coating)") && names.some((n) => n === "Ceramic coating page (services, ceramic coating)"));
 
   // End to end: the table in the report, seven variants of the home page.
   const variants = ["https://808shine.invalid/", "https://808shine.invalid/?a=1", "https://www.808shine.invalid/", "http://808shine.invalid/", "https://808shine.invalid/#x", "https://808shine.invalid/index.php", "https://808shine.invalid/?gclid=z"];
@@ -326,7 +326,7 @@ const shine = (pkg: unknown, extra: Partial<Parameters<typeof monthlyInput>[0]> 
   const html = renderReportHtml(r0);
   const table = text(section(html, "Pages that brought the leads", "</table>"));
   assert.doesNotMatch(table, /thank/i, "no thank-you page in the table");
-  assert.match(table, /Form sent – 9/, "the rest sits under 'Form sent'");
+  assert.match(table, /Form sent \(no page recorded\) – 9/, "the rest sits under 'Form sent', which says no page was recorded");
   assert.equal((table.match(/Home page/g) ?? []).length, 1);
   assert.equal(buildAnalytics({ month: ga([{ page: "shop.invalid/thank-you", visits: 4, leads: 2 }]) as never, previous: null })!.topPages.length, 1);
   ok("8: leads are credited to the landing page; thank-you / confirmation / success pages and unknown landing pages become 'Form sent'");

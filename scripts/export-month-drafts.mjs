@@ -5,6 +5,7 @@
 //   <client>-2026-10-draft.txt    the printed text, one line per block (a table cell, a tile's  -> consistency_check.py reads *-draft.txt
 //                                 label and its number are each a line); the owner's headline lines
 //                                 are put first, because the page prints them only when edited
+//   <client>-2026-10-draft.report.json  the stored report data (what the page is drawn from), so the builder can draw the same page again offline and test a fix on real data
 //   consistency.json              what the build-time gate (src/lib/report/consistency.ts) finds, per client
 //
 //   node scripts/export-month-drafts.mjs --month=2026-10 --out=/absolute/folder
@@ -47,6 +48,7 @@ export async function exportMonth({ read, month, outDir, write = (file, data) =>
     const gate = consistencyOf(one.report, one.html);
     await write(path.join(outDir, `${name}.html`), one.html);
     await write(path.join(outDir, `${name}.txt`), draftText(one.report, one.html));
+    await write(path.join(outDir, `${name}.report.json`), `${JSON.stringify(one.report)}\n`);
     clients.push({ ...base, file: name, builtAt: one.builtAt ?? null, findings: gate.findings, count: gate.findings.length });
   }
   const drafts = clients.filter((c) => c.file);

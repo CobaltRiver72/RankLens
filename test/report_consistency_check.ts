@@ -33,7 +33,7 @@ const good = () =>
 const HEAD = [
   "412 people clicked through to your site from Google in October 2026, up 1.7% compared with September.",
   "1 search reached the top 3 on the Google map: window tinting naples.",
-  "On the map, the shop is in the top 3 at 55% of the spots scanned around it (2 keywords).",
+  "On the map, the shop is in the top 3 at 55% of the spots scanned around it (the average of 2 map grids).",
   "Your Business Profile has 12 of the 14 things the top shops have.",
   "When we asked the AI tools, they named Test Shop in 8 of 24 answers this month.",
   "31 leads from Google in October 2026 (22 the month before).",
@@ -88,7 +88,7 @@ ok("a consistent report has no findings");
 
 // --- 2b. stage 3: one N of M for the map top 3 (headline, line under the table, honest part, card) ---
 {
-  const h = (n: number, m: number) => [`${n} of your ${m} searches ${n === 1 ? "is" : "are"} in the top 3 on the Google map.`];
+  const h = (n: number, m: number) => [`${n} of the ${m} searches with a Google map reading ${n === 1 ? "is" : "are"} in the top 3 on the Google map.`];
   const g4 = () => good().replace("Top 3 on the Google map: 1, from 2", "Top 3 on the Google map: 4, from 6");
   const only = (f: { where: string; what: string }[]) => f.filter((x) => /top 3 on the Google map/.test(x.what));
   assert.deepEqual(only(consistencyFindings(rep({ headline: h(4, 10) }), g4())), [], "4 of 10 is the card's 40%");
@@ -96,7 +96,7 @@ ok("a consistent report has no findings");
   assert.ok(has(f, /the Google map box card says 40%; 5 of 10 is 50%/), JSON.stringify(f));
   const g = only(consistencyFindings(rep({ headline: h(4, 10) }), g4().replace("Top 3 on the Google map: 4, from 6", "Top 3 on the Google map: 3, from 5")));
   assert.ok(has(g, /The headline says 4; The honest part says 3/), JSON.stringify(g));
-  const cap = g4().replace("</main>", `<p class="small">6 of your 10 searches are in the top 3 on the Google map; this table lists 3 of your 20 searches.</p></main>`);
+  const cap = g4().replace("</main>", `<p class="small">6 of the 10 searches with a Google map reading are in the top 3 on the Google map. This table lists 3 of the 20 searches we track.</p></main>`);
   assert.ok(has(only(consistencyFindings(rep({ headline: h(4, 10) }), cap)), /The headline and The honest part say 4; The line under the Google results table says 6/));
   ok("map top 3: headline, the line under the table, the honest part and the card are one N of M");
 }
@@ -205,9 +205,9 @@ ok("a consistent report has no findings");
 
 // --- 9. map grid % (808 Shine: headline 82% vs card 55%) ---
 {
-  const f = consistencyFindings(rep({ headline: [...HEAD.slice(0, 2), "On the map, the shop is in the top 3 at 82% of the spots scanned around it (3 keywords)."] }), good());
+  const f = consistencyFindings(rep({ headline: [...HEAD.slice(0, 2), "On the map, the shop is in the top 3 at 82% of the spots scanned around it (the average of 3 map grids)."] }), good());
   assert.ok(has(f, /Share of the map grid in the top 3: The Map grids card says 55%; The headline says 82%/), JSON.stringify(f));
-  assert.deepEqual(consistencyFindings(rep({ headline: [...HEAD.slice(0, 2), "On the map, the shop is in the top 3 at 56% of the spots scanned around it (3 keywords)."] }), good()), [], "a rounding point is not a disagreement");
+  assert.deepEqual(consistencyFindings(rep({ headline: [...HEAD.slice(0, 2), "On the map, the shop is in the top 3 at 56% of the spots scanned around it (the average of 3 map grids)."] }), good()), [], "a rounding point is not a disagreement");
   ok("map grid %: the headline and the Map grids card are one percent");
 }
 

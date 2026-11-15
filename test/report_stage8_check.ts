@@ -36,7 +36,7 @@ const has = (fs: { where: string; what: string }[], re: RegExp) => fs.some((f) =
   assert.deepEqual(got.findings, [], "an owner's repeated priority is not a finding");
   assert.equal(got.notes?.length, 1);
   assert.match(got.notes![0].what, /repeats what this month's work list already says/);
-  assert.equal(got.version, 3);
+  assert.equal(got.version, 4);
   assert.deepEqual(Object.keys(got.notes![0]).sort(), ["what", "where"], "a stored note has only where and what");
   const clean = consistencyOf(rep, page(work, sec(3, "Next", `<div class="steps"><div class="step"><div class="n">1</div><p>Publish weekly posts.</p><span class="d">In November 2026</span></div></div>`)));
   assert.equal(clean.notes, undefined);

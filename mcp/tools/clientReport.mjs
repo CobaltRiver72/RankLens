@@ -155,6 +155,11 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   }
   // Where the tracked keywords stand: the owner's main (money) searches come first in the report's table.
   if (rankings) rankings = withTiers(rankings, (tables.trackedKeyword || []).filter((k) => k.projectId === p.id));
+  // FIX 18 (Kalraj, 14 Nov 2026, option B): a client whose first tracked results are dated AFTER the report month (the first-look rule in server/marketApi.mjs: Eclipse Auto Pros,
+  // Eco Wash Hawaii and Portland Window Tinting ENM in 2026-10) treats the month's own rank checks as setup: no result of that month is printed. The rank rows, the service
+  // ranks, the map grids and everything built from them are left out; the first look is the only place ranks appear, and its numbers are its own.
+  const heldAsSetup = !!firstLook;
+  if (heldAsSetup) { rankings = null; marketChanges = []; workNotes = undefined; if (local) { local.grid = []; local.gridPictures = []; local.shots = []; } }
   // The Business Profile against the top 3, from the stored reads (nothing when there is no Maps data: then no section).
   let gbp = null;
   try {
@@ -229,7 +234,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
     }
   }
   // Your share of the market: the stored snapshots of the month and the month before, handed in by the server (nothing is read or spent here).
-  const marketShare = share ? buildMarketShare(share.now, share.before, { aiFree: !aiInReport }) : null;
+  const marketShare = share && !heldAsSetup ? buildMarketShare(share.now, share.before, { aiFree: !aiInReport }) : null;
   const dataStates={analytics:analyticsSourceState(analyticsSnapshot,{enabled:sources.analytics,configured:!!p.ga4?.propertyId,error:analyticsError})};
   if(!analytics&&sources.analytics)analyticsNote=dataStates.analytics.reason;
   const gatherInput=reportSources({ client: { id: p.id, name: p.name, domain: p.domain || undefined, cities:p.cities??[], knownQueryAreas:(tables.project??[]).flatMap(x=>x.cities??[]) }, month, today, preparedBy, marketShare, hidden, readers, gscNote, tables: { ...tables, issueEvents }, workNotes, range, ai, local, rankings, authority, market: marketChanges, issueAfter, analytics, analyticsNote, gbp, aiKeywords }, settings);
