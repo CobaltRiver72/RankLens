@@ -9,7 +9,9 @@ import { autoCards } from "../src/lib/report/cards.ts";
 import { mergeRivals, sameShop } from "../src/lib/report/rivalNames.ts";
 import { isOwnServiceIdea, isOffTradeCategory, isAttributeIdea } from "../src/lib/report/gbpPart.ts";
 import { isSystemPage, pageLabels } from "../src/lib/report/pageUrl.ts";
-import { dropEmptyColumns } from "../src/lib/report/neverEmpty.ts";
+import { dropEmptyColumns, unifyCutoffs } from "../src/lib/report/neverEmpty.ts";
+import { winningNow, namedStep } from "../src/lib/report/numericResults.ts";
+import { startLine, clicksVisitsNote } from "../src/lib/report/layoutV2.ts";
 
 const ok = (m: string) => console.log(`  ✓ ${m}`);
 const has = (fs: { where: string; what: string }[], re: RegExp) => fs.some((f) => re.test(`${f.where} ${f.what}`));
@@ -85,17 +87,23 @@ const has = (fs: { where: string; what: string }[], re: RegExp) => fs.some((f) =
   const beta = gl.indexOf("Beta Detail Co");
   assert.equal(gl[beta + 3], "–", "the replies cell of the rival with none is a line of its own (no shifted row): " + gl.slice(beta, beta + 5).join("|"));
   // R12: ideas
-  const ideas = gbp(null, [{ line: "Main category: Window tinting service", topShops: "2 of 3" }, { line: "Extra category: Window treatment store", topShops: "1 of 3" }, { line: "Extra category: Auto glass shop", topShops: "1 of 3" }, { line: "Wheelchair accessible entrance", topShops: "2 of 3" }]);
+  const ideas = gbp(null, [{ line: "Main category: Window tinting service", topShops: "2 of 3" }, { line: "Extra category: Window treatment store", topShops: "1 of 3" }, { line: "Extra category: Auto glass shop", topShops: "1 of 3" }, { line: "Extra category: Auto body shop", topShops: "1 of 3" }, { line: "Extra category: Paint correction service", topShops: "1 of 3" }, { line: "Wheelchair accessible entrance", topShops: "2 of 3" }]);
   ideas.setup = { ...(ideas.setup ?? {}), services: [{ name: "Window Tinting" }] } as never;
   const il = printedLines(renderReportHtml(ideas));
   const at = il.indexOf("Ideas from the top shops");
-  assert.ok(at >= 0 && il.slice(at, at + 3).some((l) => /Auto glass shop: 1 of 3 shops\./.test(l)), "a real category idea stays");
+  assert.ok(at >= 0 && il.slice(at, at + 4).some((l) => /Paint correction service: 1 of 3 shops\./.test(l)), "a category inside the shop's trade stays");
+  assert.ok(!il.some((l) => /Auto glass shop|Auto body shop/.test(l)), "Auto glass and auto body are other trades for a tint shop");
   assert.ok(!il.some((l) => /Window treatment store/.test(l)), "no off-trade category");
   assert.ok(!il.some((l) => /Main category: Window tinting service/.test(l)), "the shop's own core service is not an idea (Window Tinting is one of its services)");
   assert.ok(il.includes("Details the top shops list on their profile") && il.some((l) => /^Wheelchair accessible entrance: 2 of 3 shops\.$/.test(l)));
   assert.ok(il.indexOf("Details the top shops list on their profile") > il.findIndex((l) => /^Only add categories/.test(l)), "the attribute sits after the category caution, not under it");
   assert.equal(isOwnServiceIdea("Extra category: Boat detailing service", ["Boat Detailing & Coating"]), true);
   assert.equal(isOffTradeCategory("Extra category: Window treatment store"), true);
+  assert.equal(isOffTradeCategory("Extra category: Auto glass shop", ["Window Tinting"]), true);
+  assert.equal(isOffTradeCategory("Extra category: Auto glass shop", ["Windshield Repair"]), false, "a glass shop keeps it");
+  assert.equal(isOffTradeCategory("Extra category: Car detailing service", ["Window Tinting"]), false);
+  assert.equal(isOffTradeCategory("Extra category: Boat detailing service", ["Window Tinting"]), true, "boat detailing for a car shop");
+  assert.equal(isOffTradeCategory("Extra category: Boat detailing service", ["Boat Detailing & Coating"]), false);
   assert.equal(isAttributeIdea("Wheelchair accessible restroom"), true);
   ok("R7/R12: a listing part bigger than its whole is not called a part; no empty cell; no own service, attribute or off-trade category as a category idea");
 
@@ -227,6 +235,52 @@ const has = (fs: { where: string; what: string }[], re: RegExp) => fs.some((f) =
   const rows = mergeRivals([{ name: "Atomic Auto Spa", named: { hits: 9, of: 100 } }, { name: "Atomic Auto Spa LLC", named: { hits: 4, of: 100 } }, { name: "Other", named: { hits: 2, of: 100 } }]);
   assert.deepEqual(rows.map((x) => [x.name, x.named.hits]), [["Atomic Auto Spa", 9], ["Other", 2]]);
   ok("R10: a shop is one row however its name is written");
+}
+
+// --- PM's engine list (14 Nov, after the five-report read) ---
+{
+  const base = buildReport(monthlyInput());
+  // 1. the AI win names the tool and says answers; the gate checks its own numbers
+  base.ai = { ...(base.ai as never), platforms: [{ platform: "chatgpt", label: "ChatGPT", named: { hits: 13, of: 33 }, cited: { hits: 0, of: 33 }, firstAt: 1, lastAt: 2 }] } as never;
+  const w = winningNow(base).find((x) => /ChatGPT/.test(x.sentence));
+  assert.ok(w && w.title === "ChatGPT answers name your shop" && w.number === "13 of 33" && /ChatGPT named your shop in 13 of 33 answers/.test(w.sentence), JSON.stringify(w));
+  const f = (l: string) => consistencyFindings({ headline: [], client: { name: "x" }, month: "2026-10" } as never, `<html><head><title>x</title></head><body><section><div class="ey">7 · Wins</div><p>${l}</p></section></body></html>`).map((x) => x.what);
+  assert.ok(f("13 of 33 ChatGPT answers name your shop ChatGPT named your shop in 12 of 33 answers.").some((x) => /AI win says 13 of 33 .* 12 of 33/.test(x)));
+  assert.ok(f("13 of 33 AI tools mention your shop ChatGPT named your shop in 13 of 33 answers.").some((x) => /one AI tool as "AI tools"/.test(x)));
+  assert.deepEqual(f("13 of 33 ChatGPT answers name your shop ChatGPT named your shop in 13 of 33 answers."), []);
+
+  // 2. the cover agrees with the page
+  const cover = (head: string, extra: string[] = []) => ["Shop · October 2026 SEO report", head, ...extra];
+  const fx = (lines: string[]) => consistencyFindings({ headline: [], client: { name: "x" }, month: "2026-10" } as never, `<html><head><title>${lines[0]}</title></head><body>${lines.slice(1).map((l) => `<p>${l}</p>`).join("")}</body></html>`).map((x) => x.what);
+  assert.ok(fx(cover("shop.com · July 2026 is your starting month", ["Your first tracked results were checked November 2026. They are below."])).some((x) => /first tracked results were checked in November 2026/.test(x)));
+  assert.ok(fx(cover("shop.com · June 2026 is your starting month", ["Your search visibility is about 22 out of 100. This is the first month we have measured it this way, so there is nothing to compare with yet."])).some((x) => /Working with us since June 2026 · Tracking since October 2026/.test(x)));
+  assert.deepEqual(fx(cover("shop.com · Working with us since June 2026 · Tracking since November 2026", ["Your first tracked results were checked November 2026. They are below."])).filter((x) => /cover/.test(x)), []);
+  const r = buildReport(monthlyInput());
+  r.startedOn = "2026-06-29";
+  assert.match(startLine(r), /^Working with us since June 2026 · Tracking since /, "tracked later than the work began: both are named");
+  r.startedOn = "2026-10-05";
+  assert.equal(startLine(r), "October 2026 is your starting month", "tracked from the same month: one line");
+  r.startedOn = "2026-07-23"; r.firstLook = { firstAt: Date.parse("2026-11-03"), searches: 1, ranks: [], ai: [] } as never;
+  assert.equal(startLine(r), "Working with us since July 2026 · Tracking since November 2026");
+
+  // 3. one cut-off per rank column
+  const tbl = (rows: string[][]) => `<table><thead><tr><th>Search</th><th>Google</th><th>Google map</th></tr></thead><tbody>${rows.map((r2) => `<tr>${r2.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  const unified = unifyCutoffs(tbl([["a", "#25", "#3"], ["b", "Not in top 20", "Not in top 100"], ["c", "Not in top 50", "#12"], ["d", "#4", "Not in top 100"]]));
+  assert.deepEqual([...unified.matchAll(/<td>([^<]*)<\/td>/g)].map((m) => m[1]), ["a", "Not in top 20", "#3", "b", "Not in top 20", "Not in top 100", "c", "Not in top 20", "#12", "d", "#4", "Not in top 100"]);
+  assert.equal(unifyCutoffs(tbl([["a", "#5", "#1"]])), tbl([["a", "#5", "#1"]]), "nothing to unify: unchanged");
+
+  // 4. "What we do" names a real step or is left out
+  assert.equal(namedStep(["clicks"], ["Google listing and posts. Publish a new post on your Google listing every week.", "Website technical work. Add the behind-the-scenes business details Google reads to your paint protection page."]), "This is in Next priorities: Add the behind-the-scenes business details Google reads to your paint protection page.");
+  assert.equal(namedStep(["clicks"], ["Publish a new post on your Google listing every week."]), "", "no priority is about the website: the line is left out");
+  const hOut = groupedHonest(base, [{ title: "Clicks from Google: 70, down 30%", why: "", whatWeDo: "" }], [{ text: "Publish a new post on your Google listing every week." }])!;
+  assert.equal(hOut.whatWeDo, "");
+  assert.ok(!printedLines(renderReportHtml({ ...base, custom: { ...(base.custom ?? { order: [], notes: {}, charts: { donut: true, bars: true } }), drops: [{ title: "Clicks from Google: 70, down 30%", why: "", whatWeDo: "" }] } as never })).some((l) => /^What we do We will check the next results\.$/.test(l)));
+  assert.ok(consistencyFindings({ headline: [], client: { name: "x" }, month: "2026-10" } as never, `<html><head><title>x</title></head><body><section><div class="ey">6 · The honest part</div><div class="down"><ul><li>Clicks from Google: 70, down 30%</li></ul><div class="row"><b>Why</b><span>We checked which pages lost clicks.</span><b>What we do</b><span>We will check the next results.</span></div></div></section></body></html>`).some((x) => /has the filler "We will check the next results."/.test(x.what)));
+
+  // 5. never "we do not know" in the visits note
+  assert.doesNotMatch(clicksVisitsNote(8, -63), /do not know/);
+  assert.match(clicksVisitsNote(8, -63), /count in different ways, so they do not always move together/);
+  ok("PM list: AI win label, cover start line, one cut-off per column, a real 'What we do' or none, no 'we do not know' in the visits note");
 }
 
 // --- R11: one Weakest, one Strongest; the map card says average ---

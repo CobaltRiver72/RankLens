@@ -112,11 +112,11 @@ const L = (r: ClientReport) => printedLines(renderReportHtml(r));
   assert.equal(lateTrackingLine({ firstAt: Date.parse("2026-11-05T12:00:00Z"), searches: 1, ranks: [], ai: [] }, "November"), "Your first tracked results were checked November 2026. They are below, and your November report will show the change.", "it no longer says 'Tracking started', which read as a second start month");
   const r = buildReport(monthlyInput());
   const lines = L(r);
-  assert.ok(lines.some((l) => /March 2026 is your starting month/.test(l)));
+  assert.ok(lines.some((l) => /March 2026 is your starting month|Working with us since March 2026 · Tracking since /.test(l)), "the cover names the month the work began (and the tracking month when it differs)");
   assert.deepEqual(consistencyFindings(r, renderReportHtml(r)).filter((f) => /starting month|Starting point|Tracking started/.test(f.what)), []);
   const html = renderReportHtml(r);
-  assert.ok(has(consistencyFindings(r, html.replace("March 2026 is your starting month", "July 2026 is your starting month").replace("</main>", "<p>March 2026 is your starting month.</p></main>")), /more than one starting month: July 2026 and March 2026/));
-  assert.ok(has(consistencyFindings(r, html.replace("</main>", "<section><div class=\"ey\">9 · At a glance</div><p>Tracking started November 2026. Your first results are below.</p></section></main>")), /Tracking started November 2026.*starting month is March 2026/));
+  assert.ok(has(consistencyFindings(r, html.replace(/Working with us since March 2026 · Tracking since \w+ \d{4}/, "July 2026 is your starting month").replace("</main>", "<p>March 2026 is your starting month.</p></main>")), /more than one starting month: July 2026 and March 2026/));
+  assert.ok(has(consistencyFindings(r, html.replace("</main>", "<p>March 2026 is your starting month.</p><section><div class=\"ey\">9 · At a glance</div><p>Tracking started November 2026. Your first results are below.</p></section></main>")), /Tracking started November 2026.*starting month is March 2026/));
   // a card beside first results never says "Not measured"
   const late = structuredClone(r);
   late.rankings = null; late.local = undefined; late.ai = null; late.aiKeywords = undefined; late.marketShare = undefined;

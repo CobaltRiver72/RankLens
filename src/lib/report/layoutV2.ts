@@ -46,7 +46,7 @@ import { outletDisplayName } from "../pr/outletNames.ts";
 import { comparableScans, top3Spots, type PicScan } from "./gridPicture.ts";
 import { renderKpiHtml, METRICS } from "./kpi.ts";
 import { TRACKING_KINDS, internalSetupLine } from "./workGroups.ts";
-import { cleanTable, cleanTiles, pruneBody, takePending, dropPending, notePending, dropEmptyColumns, type LeftOut } from "./neverEmpty.ts";
+import { cleanTable, cleanTiles, pruneBody, takePending, dropPending, notePending, dropEmptyColumns, unifyCutoffs, type LeftOut } from "./neverEmpty.ts";
 
 /** The default order of every report (Kalraj, 2026-11-12). The first eight are Part 1, the rest Part 2: the details. */
 export const V2_PART1 = ["overview","platformCards","onpageWork","next","analytics","search","honest","wins","baselineSetup"] as const;
@@ -87,7 +87,7 @@ const noEarlier = "No earlier reading";
 export const clicksVisitsNote=(clicksPct:number|null|undefined,visitsPct:number|null|undefined):string=>{
  const plain="Visits come from Google Analytics and clicks from Google Search Console. They are counted in different ways, so visits are not the same number as clicks.";
  if(clicksPct==null||visitsPct==null||Math.abs(visitsPct)<20||Math.abs(clicksPct)<2||(clicksPct>0)===(visitsPct>0))return plain;
- return `${plain} This month clicks ${clicksPct>0?"rose":"fell"} ${num(Math.abs(clicksPct),1)}% while visits ${visitsPct>0?"rose":"fell"} ${num(Math.abs(visitsPct),1)}%. The two tools do not always move together. We do not know the cause yet.`;
+ return `${plain} This month clicks ${clicksPct>0?"rose":"fell"} ${num(Math.abs(clicksPct),1)}% while visits ${visitsPct>0?"rose":"fell"} ${num(Math.abs(visitsPct),1)}%. The two tools count in different ways, so they do not always move together.`;
 };
 const main = (r: ClientReport, word: string) => r.rankings?.keywords.some(k=>k.keyword.toLowerCase()===word.toLowerCase() && k.tier===1);
 const aiTotals = (r:ClientReport) => aiTotalOf(r.ai?.platforms);
@@ -183,6 +183,15 @@ export function namedPressLines(r:ClientReport):ClientReport {
   const tail=wentLiveOn(newest.placements);
   const fix=(l:string)=>/local TV news sites?/i.test(l)?l.replace(/It went live on [^.]*?local TV news sites?/i,`It went live on ${tail}`):l;
   return {...r,workGroups:r.workGroups.map(g=>({...g,items:g.items.map(w=>({...w,line:fix(w.line)}))}))};
+}
+/**
+ * FIX 18: the cover's start line agrees with the page. "June 2026 is your starting month" is the month the work began; when the first tracked results came in a later month (a first-look
+ * client: November; Precision: tracked from October) the page also says "first month we measured it this way", so the cover names both: "Working with us since June 2026 · Tracking since October 2026".
+ */
+export function startLine(r:ClientReport):string {
+  const began=String(r.startedOn).slice(0,7);
+  const tracked=r.firstLook?new Date(r.firstLook.firstAt).toLocaleDateString('en-CA',{timeZone:'America/Los_Angeles'}).slice(0,7):(r.rankings?.keywords??[]).map(k=>k.dates?.before??k.dates?.after).filter((d):d is string=>!!d).sort()[0]?.slice(0,7);
+  return tracked&&/^\d{4}-\d{2}$/.test(tracked)&&tracked>began?`Working with us since ${day(r.startedOn!)} · Tracking since ${day(`${tracked}-01`)}`:`${day(r.startedOn!)} is your starting month`;
 }
 const settled=(input:ClientReport):ClientReport=>namedPressLines(heldAsSetup(input));
 export const presentedReport=(input:ClientReport):ClientReport=>withCardScore(phoneReport(applySelection(packageReport(settled(input)))));
@@ -350,7 +359,7 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
   const cleaned=cleanPriorities(cards.priorities,{done:[...work.map(w=>cloudDone(w.line,w.kind)),...extraWork.map(x=>x.text)],clientName:r.client.name,owner:!!r.custom?.priorities}),priorities=cleaned.cards;
   for(const x of cleaned.removed)left.push({id:"next",label:`Next priorities: "${x.text.length>110?x.text.slice(0,109)+"…":x.text}"`,why:`left out because ${x.why}`,part:true});
   const honest=groupedHonest(r,drops,priorities);
-  add("honest","The honest part","What went down, and what we are doing",honest?`<div class="down" data-report-key="drop.0"><h3>${E(honest.title)}</h3><ul>${[...new Set(drops.map(d=>d.title))].map(t=>`<li>${E(t)}</li>`).join('')}</ul><div class="row">${honest.why.trim()?`<b>Why</b><span>${E(honest.why)}</span>`:""}<b>What we do</b><span>${E(honest.whatWeDo)}</span></div></div>`:empty("No confirmed drop was found in the results for this month."));
+  add("honest","The honest part","What went down, and what we are doing",honest?`<div class="down" data-report-key="drop.0"><h3>${E(honest.title)}</h3><ul>${[...new Set(drops.map(d=>d.title))].map(t=>`<li>${E(t)}</li>`).join('')}</ul><div class="row">${honest.why.trim()?`<b>Why</b><span>${E(honest.why)}</span>`:""}${honest.whatWeDo.trim()?`<b>What we do</b><span>${E(honest.whatWeDo)}</span>`:""}</div></div>`:empty("No confirmed drop was found in the results for this month."));
   const shownHopes=new Set<string>();
   const hope=(text:string)=>{const line=priorityHope(text);if(!line||shownHopes.has(line))return '';shownHopes.add(line);return `<p class="hope">${E(line)}</p>`;};
   add("next","Next",priorities.length===3?"Our next 3 priorities":"Our next priorities",`${!priorities.length?empty("No new work is planned for next month."):""}<div class="steps" data-n="${priorities.length}">${priorities.map((p,i)=>`<div class="step" data-report-key="priority.${i}"><div class="n">${i+1}</div><p${stablePriorities?' data-report-key="description"':''}>${E(cloudPriority(p.text,r.nextClientPackage??r.clientPackage)).replace(/\. (?=\()/g,' ')}</p>${p.text.includes("cloud")?"":hope(p.text)}<span class="d">${E(p.date)}</span></div>`).join("")}</div>${source(`Saved work plan. ${r.monthLabel}. Dates remain unset unless agreed.`)}`);
@@ -426,7 +435,7 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
 
   const b=r.gbp;
   // Fix 13: "Photos: 2 of 3 shops." is the only shape of an idea line. A line with no count is left out, and so is the whole block when none is left.
-  const ideaLines=(()=>{const seen=new Set<string>();return (b?.checklist?.open??[]).filter(x=>x.line?.trim()&&x.topShops&&/\d/.test(x.topShops)).map(x=>({...x,line:plainAttributeWords(x.line),category:/categor/i.test(x.line)})).filter(x=>!isOwnServiceIdea(x.line,(r.setup?.services??[]).map(v=>v.name))&&!isOffTradeCategory(x.line)).filter(x=>{const k=x.line.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();if(seen.has(k))return false;seen.add(k);return true;});})();
+  const ideaLines=(()=>{const seen=new Set<string>();return (b?.checklist?.open??[]).filter(x=>x.line?.trim()&&x.topShops&&/\d/.test(x.topShops)).map(x=>({...x,line:plainAttributeWords(x.line),category:/categor/i.test(x.line)})).filter(x=>!isOwnServiceIdea(x.line,(r.setup?.services??[]).map(v=>v.name))&&!isOffTradeCategory(x.line,(r.setup?.services??[]).map(v=>v.name))).filter(x=>{const k=x.line.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();if(seen.has(k))return false;seen.add(k);return true;});})();
   // FIX 18 R12: details Google lists on a profile (wheelchair entrance, Wi-Fi) are their own short list, not "ideas" under the category caution; a category the shop already offers is no idea
   const attributeIdeas=ideaLines.filter(x=>isAttributeIdea(x.line)),categoryIdeas=ideaLines.filter(x=>!isAttributeIdea(x.line));
   // FIX 17 stage 6: a rival is listed once under the name it has; a same-name business that is not the shop (a body shop called the same) and a stray number on a name ("American Car Craft 3") are not printed.
@@ -624,7 +633,7 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   }).join("");
   const note=noteHtml(editorial.note);
   const closing=`<footer class="end" data-report-scope="closing"><h2>${E(r.monthLabel)} in review</h2><p>Ask us about any part of this report.</p><!--sp:brand--><div class="f">&copy; ${brand.kind==="sp"?"Shop Positioner LLC":esc(brand.name)} ${E((r.builtOn??r.month).slice(0,4))}${r.preparedBy?` · prepared by ${esc(r.preparedBy)}`:""}${brand.website?` · ${esc(brand.website)}`:""}</div><!--/sp:brand--></footer>`;
-  const coverBits=[r.client.domain,r.startedOn&&/^\d{4}-(0[1-9]|1[0-2])(?:-\d{2})?$/.test(r.startedOn)?`${day(r.startedOn)} is your starting month`:null].filter(Boolean).map(E).join(" · ");
+  const coverBits=[r.client.domain,r.startedOn&&/^\d{4}-(0[1-9]|1[0-2])(?:-\d{2})?$/.test(r.startedOn)?startLine(r):null].filter(Boolean).map(E).join(" · ");
   let html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><!--sp:brand--><meta name="report-brand" content="${esc(brandKey(brand))}"><meta name="report-brand-name" content="${esc(brand.name)}"><!--/sp:brand--><title>${E(r.client.name)} · ${E(r.monthLabel)} SEO report</title><style id="sp-assets">@font-face{font-family:Orbitron;font-style:normal;font-weight:400 900;src:url(data:font/ttf;base64,${ORBITRON_TTF}) format('truetype')}${LAYOUT_V2_FONTS}</style><style>${LAYOUT_V2_CSS}${V2_EXTRA_CSS}</style></head><body><main class="page" data-report-layout="v2"><header class="cover" data-report-scope="cover"><div class="k">SEO progress report</div><h1>${E(r.client.name)}<br>${E(r.monthLabel)}<span>SEO Report</span></h1><div class="m">${coverBits}</div><!--sp:toc--><div class="toc">${toc.part1.length?`<div><b>Part 1 · The one-minute read</b><br>${toc.part1.join(" · ")}</div>`:""}<!--toc:part2--></div><!--/sp:toc--></header>${note}${sections}<!--report:glossary-->${closing}</main></body></html>`;
   // Generic edits apply before matching glossary terms. Fixed note/glossary have dedicated controls.
   const stablePriorities=!r.custom?.priorities&&!!(r.next.groups&&priorityGroupCards(r.next.groups,r.next.month));
@@ -650,7 +659,7 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   // pointer sentence relied on (Eclipse Auto Pros, 2026-11-13). The owner headline is still a token, so it is never touched.
   const clientPage=internalCatalog?aiClean:dropRepeatedSentences(dropDeadReferences(aiClean,new Set(laid.filter(numbered).map(s=>s.id))));
   // Fix 15: the guards above blank some cells on purpose (work volumes); a column that ends up empty in every row is not printed.
-  return putBack(internalCatalog?clientPage:dropEmptyColumns(clientPage));
+  return putBack(internalCatalog?clientPage:dropEmptyColumns(unifyCutoffs(clientPage)));
 }
 
 /** Internal editor catalog only: exposes original source-copy IDs; never serve as client HTML. */

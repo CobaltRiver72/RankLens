@@ -36,7 +36,26 @@ export function isOwnServiceIdea(line: string, serviceNames: readonly string[]):
   return serviceNames.some((n) => { const s = toks(n); return s.length > 0 && (s.every((w) => c.includes(w)) || c.every((w) => s.includes(w))); });
 }
 /** A category from another trade (a home-window shop for a tint shop): never suggested. */
-export const isOffTradeCategory = (line: string): boolean => CAT_WORD.test(line) && /\b(?:window treatment|curtain|blind|shade|furniture|home improvement|real estate|contractor|glass repair)\b/i.test(line);
+const TRADE = new Set(["detailing", "detail", "wash", "washing", "polish", "polishing", "coating", "ceramic", "tint", "tinting", "window", "film", "wrap", "wraps", "vinyl", "paint", "protection", "ppf", "spa", "clean", "cleaning", "interior", "exterior", "correction", "restoration", "car", "boat", "marine", "rv", "motorcycle", "truck", "headlight", "stereo", "audio", "sound", "dent", "dents", "repair", "windshield", "glass"]);
+const TRADE_STEM = new Set([...TRADE].map(stem));
+/**
+ * A category from another trade is never suggested (a home-window shop, an auto body shop or an auto glass shop for a detailing, PPF and tint shop). Kept only when a word of it is a word of
+ * the shop's own services, or of the work an auto-appearance shop does at all (detailing, coating, tint, film, wrap, paint protection …) and, for the repair-like words (glass,
+ * windshield, repair, dent, audio), only when the shop's own services use that word.
+ */
+export const isOffTradeCategory = (line: string, serviceNames: readonly string[] = []): boolean => {
+  const cat = CAT_WORD.exec(line)?.[1];
+  if (!cat) return false;
+  if (/\b(?:window treatment|curtain|blind|shade|furniture|home improvement|real estate|contractor)\b/i.test(cat)) return true;
+  const own = new Set(serviceNames.flatMap((n) => toks(n)));
+  if (own.has(stem("windshield")) || own.has(stem("glass"))) { own.add(stem("windshield")); own.add(stem("glass")); }
+  const SPECIFIC = new Set(["glass", "windshield", "repair", "dent", "dents", "stereo", "audio", "sound", "headlight", "marine", "boat", "rv", "motorcycle", "truck", "restoration"].map(stem));
+  const words = (cat.toLowerCase().match(/[a-z]{2,}/g) ?? []).map(stem);
+  const body = /\b(?:body|collision|paintless|bodyshop|auto parts|tires?|oil change|mechanic|transmission|towing|brake)\b/i.test(cat);
+  if (body) return !words.some((w) => own.has(w));
+  if (words.some((w) => SPECIFIC.has(w) && !own.has(w))) return true; // glass, repair, boat, truck, audio … only for a shop whose own services use that word
+  return !words.some((w) => own.has(w) || (TRADE_STEM.has(w) && !SPECIFIC.has(w)));
+};
 /** A detail Google lists on a profile (not a category or a service): "Wheelchair accessible entrance". */
 export const isAttributeIdea = (line: string): boolean => !CAT_WORD.test(line) && /\b(?:wheelchair|accessible|wi-?fi|restroom|parking|appointment|online (?:booking|estimates?)|payment|accepts|credit cards?|nfc|lgbtq|women|veteran|black-owned|gender|welcoming|on-?site|curbside|delivery|pickup|waiting room|seating|entrance|elevator)\b/i.test(line);
 

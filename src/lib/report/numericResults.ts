@@ -90,7 +90,7 @@ export function winningNow(r:ClientReport):WinCard[]{
  if(google)out.push({number:'#'+google.google.rank,title:'First page of Google',sentence:`${winSubject(google)}: #${google.google.rank} on Google.`});
  if(!out.length){const rows=uniqueRankRows(r.rankings?.keywords??[]);const first=rows.find(k=>positionText(k.map.end,k.measurements?.map,k.mapRead!==false).startsWith('#')&&k.map.end!==null&&k.map.end<=3)||rows.find(k=>positionText(k.google.end,k.measurements?.google,k.computerRead!==false).startsWith('#')&&k.google.end!==null&&k.google.end<=10);if(first){const map=first.map.end!==null&&first.map.end<=3;out.push({number:'#'+(map?first.map.end:first.google.end),title:map?'Top 3 on the Google map':'First page of Google',sentence:`${searchSubject(first.keyword,first.location)}${(()=>{const d=rowRank(first,r.rankings?.primaryDevice).date;return d?` (checked ${basedOn({keyword:first.keyword,city:null,date:d}).split(', checked ')[1]})`:'';})()}: #${map?first.map.end:first.google.end} ${map?'on the Google map':'on Google'}.`});}}
  const ai=r.ai?.platforms.find(p=>p.named.of>=5&&p.named.hits>0);
- if(ai)out.push({number:`${number(ai.named.hits)} of ${number(ai.named.of)}`,title:'AI tools mention your shop',sentence:`${ai.label} named your shop in ${number(ai.named.hits)} of ${number(ai.named.of)} answers.`});
+ if(ai)out.push({number:`${number(ai.named.hits)} of ${number(ai.named.of)}`,title:`${ai.label} answers name your shop`,sentence:`${ai.label} named your shop in ${number(ai.named.hits)} of ${number(ai.named.of)} answers.`});
  return out.slice(0,3);
 }
 const placeholder=/these (?:readings|results) do not tell us why this changed|cause is not recorded|do not (?:show|establish) (?:the cause|why)|cause (?:is not|isn't) known|no reason (?:is |was )?recorded/i;
@@ -159,8 +159,9 @@ export function groupedHonest(r:ClientReport,allDrops:readonly DropCard[],priori
  const why=uniqueSentences([stored,...(stored?[]:where.slice(0,3)),...(stored?[]:[search.why]),leads?.title,visitsUp(r,kinds,drops.map(d=>d.title)),...(stored?[]:[unknownCause(kinds,where.length>0||!!search.why)])],drops.map(d=>d.title));
  // A promise of work in "What we do" must be in Next priorities: the automatic words keep only the work the priorities name (an owner's own words are never cut).
  const own=!!action,auto=[leads?.whatWeDo,own?null:kinds.some(k=>['clicks','impressions','position'].includes(k))||search.why?search.action:kindAction(kinds)];
- const doing=uniqueSentences([own?action:null,...auto.map(x=>keepPromised(x,priorities))]);
- return {title,why,whatWeDo:doing||CHECK_ONLY};
+ const doing=uniqueSentences([own?action:null,...auto.map(x=>keepPromised(x,priorities))]).split(/(?<=[.!?])\s+/).filter(x=>x&&x!==CHECK_ONLY).join(' ');
+ // FIX 18: "What we do: We will check the next results." says nothing. With the priorities in hand it names the real next step from them, or the line is left out.
+ return {title,why,whatWeDo:doing&&doing!==CHECK_ONLY?doing:priorities?namedStep(kinds,priorities.map(p=>p.text)):CHECK_ONLY};
 }
 /** Fewer clicks from Google search while Analytics counts MORE visits from Google: both are said, so the page never reads as "fewer people came" (and the visits are not blamed on the clicks). */
 export function visitsUp(r:ClientReport,kinds:readonly DropKind[],titles:readonly string[]=[]):string {
@@ -204,6 +205,13 @@ function keepPromised(text:string|null|undefined,priorities?:readonly {text:stri
  if(!text||!priorities)return text??'';
  const texts=priorities.map(p=>p.text);
  return text.split(/(?<=[.!?])\s+/).filter(x=>!WORK.test(x)||promiseCovered(x,texts)).join(' ');
+}
+/** The Next priority sentence that is the work for what dropped (by topic), as a plain pointer; '' when no priority is about it. */
+export function namedStep(kinds:readonly DropKind[],priorities:readonly string[]):string {
+ const topic=(re:RegExp)=>priorities.flatMap(p=>p.split(/(?<=[.!?])\s+/)).find(x=>re.test(x)&&/^(?:Add|Publish|Write|Fix|Use|Improve|Update|Make|Connect|List|Review|Remove|Ask|Show|Prepare|Start|We are|We will)\b/.test(x.trim())&&!/^(?:Google listing and posts|Website technical work|Stronger trust signals)\b/.test(x.trim()));
+ const re=kinds.some(k=>k==='map'||k==='mapRank')?/\b(?:listing|map|posts?|categories|services)\b/i:kinds.some(k=>k==='leads'||k==='leadRate')?/\b(?:contact|leads?|form|calls?|listing)\b/i:kinds.includes('ai')?/\bAI\b/i:/\b(?:page|pages|website|blog|titles?|descriptions?|behind-the-scenes|technical|links?)\b/i;
+ const step=topic(re);
+ return step?`This is in Next priorities: ${step}`:'';
 }
 function kindAction(kinds:readonly DropKind[]):string {
  if(kinds.includes('ctr'))return 'We will review how your most-shown pages appear in Google (titles and descriptions), so more of the people who see your site click it.';

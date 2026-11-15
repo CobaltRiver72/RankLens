@@ -94,7 +94,7 @@ const q = (query: string, clicks: number, branded: boolean) => ({ query, clicks,
   const no = [{ text: "Post about winter ceramic coating offers on your Google Business Profile." }];
   const yes = [{ text: "Rewrite the page titles and search descriptions on your ceramic coating page." }];
   assert.match(groupedHonest(r, [ctr])!.whatWeDo, /review how your most-shown pages appear in Google/, "no priorities passed: unchanged");
-  assert.equal(groupedHonest(r, [ctr], no)!.whatWeDo, CHECK_ONLY, "the titles promise is not in the priorities: only the check is promised");
+  assert.equal(groupedHonest(r, [ctr], no)!.whatWeDo, "", "the titles promise is not in the priorities and no priority is about it: no 'What we do' line (FIX 18)");
   assert.match(groupedHonest(r, [ctr], yes)!.whatWeDo, /review how your most-shown pages appear in Google/, "named in a priority: kept");
   const own = groupedHonest(r, [{ ...ctr, whatWeDo: "In November we will rebuild your home page." }], no)!;
   assert.equal(own.whatWeDo, "In November we will rebuild your home page.", "the owner's own words are never cut");
@@ -106,7 +106,7 @@ const q = (query: string, clicks: number, branded: boolean) => ({ query, clicks,
 // --- clicks and visits moving apart ---
 {
   const plain = "Visits come from Google Analytics and clicks from Google Search Console. They are counted in different ways, so visits are not the same number as clicks.";
-  assert.equal(clicksVisitsNote(8, -63), `${plain} This month clicks rose 8% while visits fell 63%. The two tools do not always move together. We do not know the cause yet.`);
+  assert.equal(clicksVisitsNote(8, -63), `${plain} This month clicks rose 8% while visits fell 63%. The two tools count in different ways, so they do not always move together.`);
   assert.equal(clicksVisitsNote(8, 12), plain);
   assert.equal(clicksVisitsNote(8, -10), plain, "visits under 20% apart: no note");
   assert.equal(clicksVisitsNote(null, -63), plain);

@@ -133,6 +133,45 @@ export const sayWeReplied = (s: unknown): boolean => {
  * blanks the numbers under "Posts" and "Photos added", for example), so what is empty can only be known here. Rows left with nothing after their name go too.
  * A table is left alone when no data column would remain. `<th>`/`<td>` attributes (classes, data-label) are kept as they are.
  */
+/**
+ * FIX 18 R13: ONE cut-off per rank column on the whole page. A search checked to depth 50 that was found at #25 beside one checked to depth 20 that says "Not in top 20" mixes two
+ * cut-offs ("#25", "Not in top 20" and "Not in top 50" in one table). Every "Google" column and every "Google map" column is read at the smallest depth any of its cells names; a rank
+ * beyond it, and a longer "Not in top N", say "Not in top <that depth>" (which is true of both).
+ */
+export function unifyCutoffs(html: string): string {
+  const kinds = ["Google", "Google map"];
+  const cap = new Map<string, number>(kinds.map((k) => [k, Infinity]));
+  const heads = (table: string) => [...(/<thead>([\s\S]*?)<\/thead>/.exec(table)?.[1] ?? "").matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
+  for (const t of html.matchAll(/<table>[\s\S]*?<\/table>/g)) {
+    const h = heads(t[0]);
+    for (const row of t[0].matchAll(/<tr[^>]*>(?:(?!<th)[\s\S])*?<\/tr>/g)) {
+      [...row[0].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].forEach((c, j) => {
+        const kind = h[j];
+        const m = kinds.includes(kind) ? /^Not in (?:the )?top (\d+)$/.exec(c[1].trim()) : null;
+        if (m) cap.set(kind, Math.min(cap.get(kind)!, Number(m[1])));
+      });
+    }
+  }
+  if (kinds.every((k) => cap.get(k) === Infinity)) return html;
+  return html.replace(/<table>[\s\S]*?<\/table>/g, (table) => {
+    const h = heads(table);
+    if (!h.some((x) => kinds.includes(x))) return table;
+    return table.replace(/<tr([^>]*)>((?:(?!<th)[\s\S])*?)<\/tr>/g, (_whole, attrs: string, inner: string) => {
+      let j = -1;
+      const cells = inner.replace(/<td([^>]*)>([\s\S]*?)<\/td>/g, (cell, props: string, text: string) => {
+        j++;
+        const kind = h[j];
+        if (!kinds.includes(kind) || /</.test(text)) return cell;
+        const c = cap.get(kind)!, t = text.trim();
+        const rank = /^#(\d+)$/.exec(t), out = /^Not in (?:the )?top (\d+)$/.exec(t);
+        if ((rank && Number(rank[1]) > c) || (out && Number(out[1]) > c)) return `<td${props}>Not in top ${c}</td>`;
+        return cell;
+      });
+      return `<tr${attrs}>${cells}</tr>`;
+    });
+  });
+}
+
 export function dropEmptyColumns(html: string): string {
   return html.replace(/<table>([\s\S]*?)<\/table>/g, (whole, inner: string) => {
     const head = /<thead>([\s\S]*?)<\/thead>/.exec(inner)?.[1];

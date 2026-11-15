@@ -595,6 +595,8 @@ function honestPart({ L, head, r }: Ctx): ConsistencyFinding[] {
     }
     // what we do promises no work that Next priorities does not name
     const next = sectionRange(L, /^\d+ · Next$/, [/^\d+ · /, /^Part 2/]).filter((l) => !/^\d+ · /.test(l));
+    // "What we do: We will check the next results." is filler: it names no step
+    if (/(?:^|\s)We will check the next results\.?$/.test(doing.trim())) out.push({ where: SEC.honest, what: `The "What we do" line has the filler "We will check the next results." Name the next step from Next priorities, or leave the filler out.` });
     // a stray promise line in the section (the leads "Next month, we will review …") is a promise too
     for (const l of S) if (/^(?:Next month, )?we will\b/i.test(l) && l !== line && WORK.test(l) && !promiseCovered(l, next)) out.push({ where: `${SEC.honest} and Next priorities`, what: `The honest part promises "${clip(l)}" but Next priorities does not name that work.` });
     for (const x of doing.split(/(?<=[.!?])\s+/).filter((y) => WORK.test(y))) {
@@ -626,7 +628,7 @@ function honestPart({ L, head, r }: Ctx): ConsistencyFinding[] {
   }
   // clicks and visits moving apart by a lot: the page says so
   const cp = r?.search?.vsPrevious?.clicks;
-  if (cp != null && visits != null && Math.abs(visits) >= 20 && Math.abs(cp) >= 2 && cp > 0 !== visits > 0 && L.some((l) => /^Visits from Google$/.test(l)) && !L.some((l) => /The two tools do not always move together/.test(l))) {
+  if (cp != null && visits != null && Math.abs(visits) >= 20 && Math.abs(cp) >= 2 && cp > 0 !== visits > 0 && L.some((l) => /^Visits from Google$/.test(l)) && !L.some((l) => /The two tools count in different ways, so they do not always move together|The two tools do not always move together/.test(l))) {
     out.push({ where: `${SEC.search} and ${SEC.analytics}`, what: `Clicks ${cp > 0 ? "rose" : "fell"} ${fmt(Math.abs(cp))}% while visits ${visits > 0 ? "rose" : "fell"} ${fmt(Math.abs(visits))}%, and the page does not say why they differ.` });
   }
   return out;
@@ -837,6 +839,16 @@ export function storyFindings(L: readonly string[], rawHead: readonly string[]):
     if (L.some((l) => /^(?:Top shop on the Google map|Top 3 on the Google map|First page of Google) /.test(l))) printed.push("a rank win");
     if (printed.length) out.push({ where: at(/^Your first tracked results were checked /), what: `The page says the first tracked results were checked in ${late[1]} ${late[2]}, so ${monthName}'s own checks count as setup, and it still prints ${printed.join(", ")}. A client under that rule prints no ${monthName} result.${L.some((l) => new RegExp(`^Your ${monthName} baseline\\b`).test(l)) ? ` The heading "Your ${monthName} baseline" is a result's label: change it to "First look (checked ${late[1]} ${late[2]})".` : ""}` });
   }
+  // the cover's start line agrees with the page: it names no starting month that the first look or "first month we measured it this way" contradicts
+  {
+    const cover = L.slice(0, 20).join("\n");
+    const named = new RegExp(`(${MONTHS}) (\\d{4}) is your starting month`).exec(cover);
+    const trackedSince = new RegExp(`Tracking since (${MONTHS}) (\\d{4})`).exec(cover);
+    const reportMonth = (/^(?:.*? · )?(?:the )?([A-Z][a-z]+) (\d{4}) SEO report/.exec(L[0] ?? "") ?? []);
+    if (named && late && `${named[1]} ${named[2]}` !== `${late[1]} ${late[2]}`) out.push({ where: "The top of the report", what: `The cover says "${named[1]} ${named[2]} is your starting month", and the first tracked results were checked in ${late[1]} ${late[2]}. Say "Working with us since … · Tracking since ${late[1]} ${late[2]}".` });
+    if (trackedSince && late && `${trackedSince[1]} ${trackedSince[2]}` !== `${late[1]} ${late[2]}`) out.push({ where: "The top of the report", what: `The cover says tracking began ${trackedSince[1]} ${trackedSince[2]}, and the first tracked results were checked in ${late[1]} ${late[2]}.` });
+    if (named && reportMonth[1] && /This is the first month we have measured it this way/.test(T) && `${named[1]} ${named[2]}` !== `${reportMonth[1]} ${reportMonth[2]}`) out.push({ where: "The top of the report", what: `The cover says "${named[1]} ${named[2]} is your starting month", and the visibility line says this is the first month it was measured (${reportMonth[1]} ${reportMonth[2]}). Say "Working with us since ${named[1]} ${named[2]} · Tracking since ${reportMonth[1]} ${reportMonth[2]}".` });
+  }
   // (4) one Weakest and one Strongest
   if ((T.match(/^Weakest$/gm) ?? []).length > 1) out.push({ where: SEC.map, what: 'Two map grids are labelled "Weakest". Label one.' });
   if ((T.match(/^Strongest$/gm) ?? []).length > 1) out.push({ where: SEC.map, what: 'Two map grids are labelled "Strongest". Label one.' });
@@ -865,6 +877,9 @@ function smallThings({ L }: Ctx): ConsistencyFinding[] {
     if (/\b(?:Crm|Terms conditions|Privacy policy|Cookie policy|Login|Cart|Checkout) page\b/i.test(l) && l.length < 60) out.push({ where: w, what: `"${clip(l, 90)}" is a page of the site's plumbing, not a page to report on.` });
     if (/^0(?:\.0)? (?:places|points?) (?:better|worse)$|^(?:up|down) 0(?:\.0)? points?$|\b0 places (?:better|worse)\b/.test(l)) out.push({ where: w, what: `"${l}" is a change of nothing. Say "No change".` });
     if (/^[a-z0-9-]+\.(?:com|net|org|tv|news|us|co)$/i.test(l) && /Press release/.test(w)) out.push({ where: w, what: `"${l}" is a web address shown as an outlet's name.` });
+    const win = /^(\d[\d,]*) of (\d[\d,]*) .*? answers name your shop .*? named your shop in (\d[\d,]*) of (\d[\d,]*) answers\.?$/.exec(l);
+    if (win && (win[1] !== win[3] || win[2] !== win[4])) out.push({ where: w, what: `The AI win says ${win[1]} of ${win[2]} in its title and ${win[3]} of ${win[4]} in its sentence.` });
+    if (/^\d[\d,]* of \d[\d,]* AI tools mention your shop\b/.test(l)) out.push({ where: w, what: `"${clip(l, 90)}" counts answers of one AI tool as "AI tools". Say which tool and that they are answers.` });
     if (/^Form sent$/.test(l)) out.push({ where: w, what: `"Form sent" is listed as if it were a page. Say that no page was recorded.` });
   });
   return out;
