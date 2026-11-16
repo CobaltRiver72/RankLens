@@ -93,6 +93,8 @@ export interface LocalSections {
   grid: null | { rows: LocalGridRow[]; note: string; pictures: ReportGridPicture[]; month?: string; size?: "small" | "medium" | "large" };
   gbp: null | { asOf: string; rows: LocalGbpRow[]; hasPaid: boolean; summary: string[] };
   shots: { keyword: string; location: string | null; searchedOn: string; sha256: string; dataUri?: string }[];
+  /** The client's own time zone the month was cut in (FIX 21 item 1); a report built before has none. */
+  zone?: string;
 }
 
 const day = (ms: number, zone?: string | null) => dayIn(ms, zone);
@@ -356,7 +358,7 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
     .slice(0, 6)
     .map((s) => ({ keyword: s.keyword, location: s.location ?? null, searchedOn: day(s.checkedAt, zone), sha256: s.sha256, ...(s.dataUri ? { dataUri: s.dataUri } : {}) }));
 
-  return { grid, gbp, shots };
+  return { grid, gbp, shots, ...(i.zone ? { zone: i.zone } : {}) };
 }
 
 /** Lines for the report's opening list: what the local sections found, in plain words. */

@@ -5,9 +5,10 @@ import { clientZone, dayIn, monthWindow, zoneOfPlace } from "../src/lib/report/c
 import { hiddenGridsOf, pickGridKeywords, pickGridPairs, type ReportGridScan } from "../src/lib/report/local.ts";
 import { buildReport, renderReportHtml, type ClientReport } from "../src/lib/report/monthly.ts";
 import { monthlyInput } from "./lib/brandFixture.ts";
-import { printedLines } from "../src/lib/report/consistency.ts";
+import { consistencyFindings, printedLines } from "../src/lib/report/consistency.ts";
 import type { ReportGridPicture } from "../src/lib/report/gridPicture.ts";
 import { phoneReport } from "../src/lib/report/phoneView.ts";
+import { aiReportPart, chooseCycles } from "../src/lib/ai/report.ts";
 import { positionText } from "../src/lib/report/numericResults.ts";
 import { mapReadRows } from "../src/lib/report/mapDefinition.ts";
 
@@ -85,11 +86,28 @@ const organic = (rank: number | null) => (rank == null ? [] : [{ type: "organic"
   r.local!.grid!.pictures = [pic("a one", 7), pic("b two", 7), pic("c three", 7), pic("d four", 7), pic("e five", 11, "brightlocal"), pic("f six", 7)];
   const lines = printedLines(renderReportHtml(r));
   for (const k of ["a one", "b two", "c three", "d four", "e five", "f six"]) assert.ok(lines.includes(k), `${k} is drawn`);
-  assert.ok(lines.some((l) => /^BrightLocal · 11×11 · 2 mi$/.test(l) || /BrightLocal · 11×11 · 2 mi/.test(l)), JSON.stringify(lines.filter((l) => /BrightLocal|Top 3:/.test(l))));
+  assert.ok(lines.some((l) => /^(?:After|Starting point|First scan) · .* · BrightLocal · 11×11 · 2 mi/.test(l)), JSON.stringify(lines.filter((l) => /BrightLocal|Top 3:/.test(l))));
   assert.ok(lines.some((l) => /not in top 20$/.test(l) && /^Colors:/.test(l)), "the legend says not in top 20");
   assert.ok(!lines.some((l) => /^Colors:.*not yet/.test(l)), "never 'not yet' for a spot that was checked");
   r.local!.grid!.pictures = [pic("deep", 7, undefined, 100)];
   assert.ok(printedLines(renderReportHtml(r)).some((l) => /^Colors:.*not in top 100$/.test(l)), "a top-100 scan says top 100");
+  // the gate: a grid scanned this month and not drawn; a legend that says "not yet"; an import that is not labelled
+  const row = (keyword: string) => ({ keyword, scannedOn: "2026-10-28", spots: 49, gridText: "7 × 7 spots, 1 mile apart", shareTop3: 40, shareTop3Before: null, beforeOn: null, avgRank: 5, foundAt: 80 });
+  const g = buildReport(monthlyInput());
+  g.local!.grid!.month = "2026-10";
+  g.local!.zone = "America/New_York";
+  g.local!.grid!.rows = [row("a one"), row("b two"), row("c three")] as never;
+  g.local!.grid!.pictures = [pic("a one", 7), pic("b two", 7)];
+  const f = consistencyFindings(g, renderReportHtml(g)).filter((x) => /not drawn/.test(x.what));
+  assert.equal(f.length, 1, JSON.stringify(f));
+  assert.match(f[0].what, /c three/);
+  g.local!.grid!.pictures = [pic("a one", 7), pic("b two", 7), pic("c three", 7)];
+  assert.deepEqual(consistencyFindings(g, renderReportHtml(g)).filter((x) => /not drawn/.test(x.what)), [], "every grid drawn: no finding");
+  const narrowed = { ...g, custom: { ...(g.custom ?? { order: [], notes: {}, charts: { donut: true, bars: true } }), selection: { mapGrid: { include: ["a one", "b two"] } } } } as ClientReport;
+  narrowed.local = { ...g.local!, grid: { ...g.local!.grid!, pictures: [pic("a one", 7), pic("b two", 7)] } };
+  assert.deepEqual(consistencyFindings(narrowed, renderReportHtml(narrowed)).filter((x) => /not drawn/.test(x.what)), [], "the report's own choice of grids is respected");
+  const notYet = renderReportHtml(g).replace("not in top 20", "not yet");
+  assert.ok(consistencyFindings(g, notYet).some((x) => /legend says "not yet"/.test(x.what)));
   ok("item 3: the legend says not in top 20 (100 for a deeper scan), never 'not yet'");
   ok("item 2: no default grid cap; an explicit limit/include still decides; the scheduled scan beats a same-month one-off; BrightLocal is not mistaken for either");
 }
@@ -145,6 +163,37 @@ const organic = (rank: number | null) => (rank == null ? [] : [{ type: "organic"
   const found = buildRankings([org("a b")], [mk("a b", [{ type: "maps", rankGroup: 1, domain: "client.example" }])], ID, "2026-10", { selection: { devices: ["mobile"] } })!.keywords[0];
   assert.equal(positionText(found.map.end, found.measurements?.map, found.mapRead !== false), "#1");
   ok("item 5: a map that listed too few businesses reads 'No usable map reading' and is out of the map denominators");
+}
+
+// --- item 6: each AI tool is read from its newest FULL cycle of the month ---
+{
+  const T = (day: string, h = 12) => Date.parse(`${day}T${String(h).padStart(2, "0")}:00:00Z`);
+  let n = 0;
+  const cycle = (platform: string, startDay: string, answers: number, mentioned: number, extra: Record<string, unknown> = {}) =>
+    Array.from({ length: answers }, (_, i) => ({ id: `r${++n}`, promptId: `p${i}`, promptText: `question ${i}`, platform, sample: 1, at: T(startDay) + i * 1000, cycleAt: T(startDay), kind: "cycle", mentioned: i < mentioned, rank: null, cited: false, citedUrls: [], competitors: [], sources: [], ...extra })) as never[];
+  // ChatGPT: a full cycle on 12 Oct, a half-read one on 28 Oct (30 of 100 answers). Gemini: a full one on 5 Oct and a full one on 26 Oct.
+  const rows = [...cycle("chatgpt", "2026-10-12", 100, 40), ...cycle("chatgpt", "2026-10-28", 30, 3), ...cycle("gemini", "2026-10-05", 100, 10), ...cycle("gemini", "2026-10-26", 100, 20)];
+  const c = chooseCycles(rows, { month: "2026-10" });
+  assert.equal(c.byPlatform.chatgpt.cycleAt, T("2026-10-12"), "the half-read late cycle is skipped for the newest full one");
+  assert.equal(c.byPlatform.gemini.cycleAt, T("2026-10-26"), "the newest full cycle of another tool");
+  assert.equal(c.now.length, 200);
+  const part = aiReportPart(rows, Array.from({ length: 100 }, (_, i) => ({ id: `p${i}`, text: `question ${i}` })), { month: "2026-10" })!;
+  const gpt = part.platforms.find((p) => p.platform === "chatgpt")!, gem = part.platforms.find((p) => p.platform === "gemini")!;
+  assert.equal(gpt.named.hits, 40);
+  assert.equal(gem.named.hits, 20);
+  assert.equal(part.runs, 200);
+  // a cycle the report's choices name
+  const picked = aiReportPart(rows, Array.from({ length: 100 }, (_, i) => ({ id: `p${i}`, text: `question ${i}` })), { month: "2026-10", cycleDay: "2026-10-05" })!;
+  assert.equal(picked.platforms.find((p) => p.platform === "gemini")!.named.hits, 10, "selection.ai.cycle picks the cycle that began that day");
+  assert.equal(picked.platforms.find((p) => p.platform === "chatgpt")!.named.hits, 40, "a tool with no cycle that day keeps its newest full one");
+  // a cycle still waiting on answers is skipped for a settled one, as before
+  const waiting = [...cycle("chatgpt", "2026-10-12", 100, 40), ...cycle("chatgpt", "2026-10-29", 100, 5, { cyclePending: true })];
+  assert.equal(chooseCycles(waiting, { month: "2026-10" }).byPlatform.chatgpt.cycleAt, T("2026-10-12"));
+  // a cycle that began the evening of 31 Oct in Florida (1 Nov UTC) is October's in the client's zone
+  const eve = [...cycle("chatgpt", "2026-10-12", 100, 40), ...cycle("chatgpt", "2026-11-01", 100, 50).map((r: never) => ({ ...(r as object), at: T("2026-11-01", 0) + 1000, cycleAt: T("2026-11-01", 0) + 1800000 })) as never[]];
+  assert.equal(chooseCycles(eve, { month: "2026-10" }).byPlatform.chatgpt.cycleAt, T("2026-10-12"), "UTC: the 1 Nov cycle is not October's");
+  assert.equal(chooseCycles(eve, { month: "2026-10", zone: "America/New_York" }).byPlatform.chatgpt.cycleAt, T("2026-11-01", 0) + 1800000, "the client's October includes it");
+  ok("item 6: each tool reads its newest FULL cycle of the month (a half-read one is skipped); selection.ai.cycle picks a day; the cycle month is the client's");
 }
 
 console.log("report_fix21_check: all passed");

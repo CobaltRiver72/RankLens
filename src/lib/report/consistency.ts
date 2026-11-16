@@ -26,7 +26,7 @@ import { heldSteady } from "./cards.ts";
 import { AFTER_SERVICES_ADDED, internalWording, isFinishedWork, NEXT_STEP_AFTER, SERVICES_ADDED, STILL_MISSING_SERVICES, plainStep, repeatsFinishedWork, sameTask, taskOf, thirdPerson } from "./clientCopy.ts";
 
 /** Bumped when the checks change: a stored result of an older version is worked out again (the build keeps no stale "no findings"). */
-export const CONSISTENCY_VERSION = 6;
+export const CONSISTENCY_VERSION = 7;
 
 export interface ConsistencyFinding {
   /** The section(s) that disagree, in the words the page uses ("Your core services and Results by service and city"). */
@@ -1084,6 +1084,27 @@ function fix20Text({ L, r }: Ctx): ConsistencyFinding[] {
   return out;
 }
 
+/**
+ * FIX 21 (data check of maps, ranks and AI):
+ *  - the grid legend says "not in top N", never "not yet" (a checked spot that found nothing is not a spot nobody checked);
+ *  - every grid the client has for the month is drawn unless the report's own choices narrow them (the old 4-grid cap skewed the grid %, Strongest/Weakest and visibility);
+ *  - a grid imported from another tool says so on the page.
+ */
+function fix21Text({ L, r, pres }: Ctx): ConsistencyFinding[] {
+  const out: ConsistencyFinding[] = [];
+  if (L.some((l) => /^Colors:.*\bnot yet\b/.test(l))) out.push({ where: SEC.map, what: `The map legend says "not yet" for a grey spot. A spot where the shop was not found reads "not in top 20" (or 100 for a deeper scan).` });
+  const grid = (pres ?? r)?.local?.grid;
+  // (only a report built with FIX 21's rules says so: it carries the client's zone; one built before drew at most 4 grids and is rebuilt, not blocked)
+  if (grid && (pres ?? r)?.local?.zone) {
+    const drawn = new Set((grid.pictures ?? []).map((p) => p.keyword.trim().toLowerCase()));
+    const sel = r?.custom?.selection?.mapGrid;
+    const missing = (grid.rows ?? []).filter((x) => !drawn.has(x.keyword.trim().toLowerCase()));
+    if (missing.length && drawn.size && !sel?.include?.length && !sel?.exclude?.length && !sel?.limit) out.push({ where: SEC.map, what: `${missing.length} grid${missing.length === 1 ? "" : "s"} scanned this month ${missing.length === 1 ? "is" : "are"} not drawn (${missing.slice(0, 3).map((x) => x.keyword).join(", ")}). The grid %, Strongest/Weakest and visibility must be worked out over every grid shown: draw them, or choose which grids to show in the report's map grid choices.` });
+    for (const p of grid.pictures ?? []) if (p.now.source && !L.some((l) => l.includes(`${p.now.size}×${p.now.size}`) && /BrightLocal|imported|import/i.test(l)) && /^brightlocal$/i.test(p.now.source)) { out.push({ where: SEC.map, what: `The grid for "${p.keyword}" is an import from BrightLocal and the page does not say so. Label it "BrightLocal · ${p.now.size}×${p.now.size}".` }); break; }
+  }
+  return out;
+}
+
 const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
   ["impossible change", impossibleChange],
   ["map top 3", mapTop3],
@@ -1114,6 +1135,7 @@ const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
   ["click split", clickSplit],
   ["exact search", exactSearch],
   ["FIX 20 labels", fix20Text],
+  ["FIX 21 maps", fix21Text],
 ];
 
 /**

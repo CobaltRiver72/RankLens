@@ -1,4 +1,5 @@
 import {firstAiLook} from './reportFirstLook.mjs';
+import { validZone } from "../src/lib/report/clientZone.ts";
 // ---------------------------------------------------------------------------
 // /api/ai/*: the AI Visibility screen's reads and its "run now" (signed-in only; docs/LOCAL-AND-AI-PLAN.md, Phase AI).
 //
@@ -350,7 +351,9 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
         const { p } = await load(client);
         const month = url.searchParams.get("month") ?? "";
         if (!/^\d{4}-\d{2}$/.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
-        const part = aiReportPart(reportRowsOf(p), (p.aiPrompts ?? []).map((x) => ({ id: x.id, text: x.text })), { month, clientDomain: projectDomain(p) ?? null });
+        // FIX 21 items 1 and 6: the client's own month (zone) and, when the report's choices name one, the AI cycle day. Both are optional: without them, UTC and each tool's newest full cycle.
+        const zoneIn = url.searchParams.get("zone"), cycleIn = url.searchParams.get("cycle");
+        const part = aiReportPart(reportRowsOf(p), (p.aiPrompts ?? []).map((x) => ({ id: x.id, text: x.text })), { month, clientDomain: projectDomain(p) ?? null, zone: validZone(zoneIn) ? zoneIn : null, cycleDay: /^\d{4}-\d{2}-\d{2}$/.test(cycleIn ?? "") ? cycleIn : null });
         return sendJson(res, 200, { ok: true, part: part ? guardPayload(part).payload : null }), true;
       }
       // The AI part of a frozen snapshot (baseline, monthly summary, "now"): the round that stands for the day, brand checks left out, and a few answers' own words.

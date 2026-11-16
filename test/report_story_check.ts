@@ -42,7 +42,7 @@ ok("story_check.py's checks are in the gate");
   const html = `<html><head><title>x</title></head><body><section><div class="ey">3 · Next</div><h2>Next</h2><p>Prepare an SEO blog and a location page.</p></section></body></html>`;
   const c = consistencyOf({ headline: [], client: { name: "Test Shop" }, month: "2026-10" } as never, html);
   assert.ok(c.findings.some((x) => /SEO blog/.test(x.what)));
-  assert.equal(c.version, 6);
+  assert.equal(c.version, 7);
   ok("a story finding is a finding (it stops Approve)");
 }
 
