@@ -18,7 +18,8 @@ const HOME = { lat: 39.7392, lng: -104.9903 };
 const P = { id: "p-f21", name: "Fix Twentyone Detailing", client: "https://client.example/", domain: "client.example", createdAt: 1, updatedAt: 1, homePoint: { ...HOME, source: "gbp", confirmedAt: 1, cid: "777" } };
 const org = (rows) => rows.map(([rank, domain, title, url]) => ({ type: "organic", rankGroup: rank, domain, title: title ?? domain, url: url ?? `https://${domain}/` }));
 const GOOD = org([[1, "rival.example", "Rival PPF Naples, FL"], [2, "client.example", "Fix Twentyone"], [3, "other.example", "Other Naples"]]);
-const OUT = org([[1, "a.example", "Elite Wraps Dallas, TX"], [2, "b.example", "Max Tint Phoenix, AZ"], [3, "c.example", "Pro PPF Atlanta, GA"], [4, "d.example", "Local Shop Naples, FL"]]);
+const OUT = org([[1, "a.example", "Elite Wraps Dallas, TX"], [2, "b.example", "Max Tint Phoenix, AZ"], [3, "c.example", "Pro PPF Atlanta, GA"], [4, "e.example", "Miami Wraps, Miami, FL"], [5, "f.example", "Chicago PPF, Chicago, IL"], [6, "g.example", "Boston Tint Boston, MA"], [7, "d.example", "Local Shop Naples, FL"]]);
+const THREE_OUT = org([[1, "a.example", "Elite Wraps Dallas, TX"], [2, "b.example", "Max Tint Phoenix, AZ"], [3, "c.example", "Pro PPF Atlanta, GA"], [4, "d.example", "Local Shop Denver, CO"]]);
 const goto = (shop) => `https://www.google.com/goto?url=${encodeURIComponent(`https://${shop}/ppf/`)}`;
 
 const srv = await startThrowawayServer({
@@ -29,9 +30,9 @@ const srv = await startThrowawayServer({
     add({ id: "g1", checkedAt: at(6), items: GOOD, resultsCount: 90000 });
     add({ id: "g2", checkedAt: at(5), items: GOOD, resultsCount: 90000 });
     add({ id: "hand-1", checkedAt: at(7), items: GOOD, resultsCount: 90000 }); // a hand-made check: the app also keeps a copy of it in the vault
-    add({ id: "bad1", checkedAt: at(3), items: OUT, resultsCount: 0 }); // the broken one: 0 results, other states' shops
+    add({ id: "bad1", checkedAt: at(3), items: OUT, resultsCount: 0 }); // the broken one: 6 of the top 10 are 600+ miles from the Denver pin
     add({ id: "bad2", keyword: "window tint near me", checkedAt: at(3) + 1000, items: OUT, resultsCount: 0 });
-    add({ id: "held1", keyword: "ceramic near me", checkedAt: at(3) + 2000, items: GOOD, resultsCount: 0 });
+    add({ id: "held1", keyword: "ceramic near me", checkedAt: at(3) + 2000, items: THREE_OUT, resultsCount: 0 }); // 3 of 10 out of area: held for a person
     // A goto-wrapped result stored the old way (domain google.com): the shop is at #3.
     add({ id: "go1", keyword: "paint protection film centennial", device: "desktop", checkedAt: at(4), items: org([[1, "rival.example"], [2, "other.example"]]), resultsCount: 1000 });
     store.db.prepare("INSERT INTO serp_item (check_id, type, pos, domain, url, title) VALUES ('go1', 'organic', 3, 'google.com', ?, 'Client')").run(goto("client.example"));
@@ -146,12 +147,16 @@ async function main() {
   const fs = await import("node:fs");
   const review = fs.readFileSync(dryB.reviewFile, "utf8");
   assert.match(review, /DRY RUN: nothing has been set aside/);
-  assert.match(review, /\| Fix Twentyone Detailing \| ppf near me \| mobile \| \d{4}-\d{2}-\d{2} \| Google reported 0 results/, "the dry run is written as a readable table: client, keyword, device, day, why");
+  assert.match(review, /\| Fix Twentyone Detailing \| ppf near me \| mobile \| \d{4}-\d{2}-\d{2} \| 7 of 7 \| Boston MA/, "the dry run is written as a readable table: client, keyword, device, day, out of area, farthest places");
   assert.match(review, /ceramic near me/, "the held-back list is in it too");
   assert.deepEqual(dryB.checks.map((c) => [c.client, c.keyword, c.device, c.day].join(" | ")).sort(), [`${P.name} | ppf near me | mobile | ${dayOf(at(3))}`, `${P.name} | window tint near me | mobile | ${dayOf(at(3))}`].sort());
-  assert.match(dryB.checks[0].why, /0 results/);
+  assert.match(dryB.checks[0].why, /more than 60 miles/);
   assert.deepEqual(dryB.heldBack.map((c) => c.checkId), ["held1"]);
   assert.equal((await call("list_serp_checks", { keyword: "ppf near me", days: 30 })).checks.length, 4, "the dry run wrote nothing");
+  const dryIds = await call("set_broken_checks_aside", { checkIds: [...dryB.checkIds, "g1", "held1", "no-such-check"] });
+  assert.equal(dryIds.dryRun, true);
+  assert.deepEqual([dryIds.given, dryIds.wouldSetAside, dryIds.alreadyAside, dryIds.skippedShopFound.map((x) => x.checkId), dryIds.notInStore, dryIds.reconciled], [5, 3, 0, ["g1"], ["no-such-check"], true], "an id list dry run says per id what would happen (g1 has the shop at #2)");
+  assert.equal(dryIds.skippedShopFound[0].rank, 2);
   const doneB = await call("set_broken_checks_aside", { from, to, checkIds: dryB.checkIds, confirm: true });
   assert.equal(doneB.setAside, 2);
   const againB = await call("set_broken_checks_aside", { from, to, confirm: true });
@@ -161,8 +166,9 @@ async function main() {
   const left = await call("list_serp_checks", { keyword: "ppf near me", days: 30 });
   assert.deepEqual(left.checks.map((c) => c.id), ["hand-1", "g1", "g2"]);
   const all = await call("list_serp_checks", { keyword: "ppf near me", days: 30, includeSetAside: true });
-  assert.equal(all.checks.find((c) => c.id === "bad1").setAside.by, "auto");
-  ok("set_broken_checks_aside: the dry run lists client / keyword / device / day / why and the held-back one; confirm sets exactly those aside as auto; twice sets nothing twice");
+  assert.equal(all.checks.find((c) => c.id === "bad1").setAside.by, "claude");
+  assert.match(all.checks.find((c) => c.id === "bad1").setAside.reason, /FIX-21 apply list/, "the default reason is kept with each");
+  ok("set_broken_checks_aside: the dry run lists client / keyword / device / day / why and the held-back one; an id list sets exactly those aside (shop found is skipped, the answer reconciles); twice sets nothing twice");
 
   // --- reread_goto_results ------------------------------------------------------------------------------------------------------------------------------------
   const dryG = await call("reread_goto_results", {});

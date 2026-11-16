@@ -71,7 +71,7 @@ export interface AssessInput {
 
 const organic = (items: readonly RankedItem[]) => items.filter((i) => i.type === "organic" && i.rankGroup != null);
 const STATE_NAMES = US_STATES.map((s) => s.name);
-const ABBR_TO_NAME: Record<string, string> = {};
+export const ABBR_TO_NAME: Record<string, string> = {};
 for (const [abbr, name] of Object.entries({
   AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware", FL: "Florida", GA: "Georgia",
   HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland",

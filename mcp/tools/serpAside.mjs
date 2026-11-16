@@ -1,6 +1,6 @@
 // Stored Google checks, FIX 21 (server/serpAside.mjs; src/lib/serp/aside.ts, goto.ts, suspect.ts). Nothing here asks Google or DataForSEO anything: free, reversible, dry run first.
 //   set_serp_check_aside      WRITE (free). Set ONE stored Google check (organic or map) aside, or bring it back. Like set_grid_scan_aside: kept, left out of every number.
-//   set_broken_checks_aside   WRITE (free). Find the broken checks of a date range (Google reported 0 results, most results other states' shops) and set them aside.
+//   set_broken_checks_aside   WRITE (free). Find the broken checks of a date range (shop not in the results, 5+ of the top 10 over 60 miles from the shop pin; FIX 23) and set them aside, or apply an exact checkIds list.
 //   reread_goto_results       WRITE (free). Re-read stored results wrapped as google.com/goto?url=... as the site they point to; shows the client's rank before and after.
 import fs from "node:fs";
 import os from "node:os";
@@ -30,30 +30,42 @@ const range = ({ from, to }) => {
   return `from=${f}&to=${t}`;
 };
 
-/** The dry run as a readable file for review before anything is set aside: a Markdown table (or CSV when the file ends in .csv) of client, keyword, device, day, why. Returns the path written. */
-function writeReview(file, { from, to, scanned, found, heldBack }, name) {
+/** The dry run as a readable file for review before anything is set aside: a Markdown file (or CSV when the path ends in .csv) with totals by client, then Would set aside and Held. Returns the path written. */
+function writeReview(file, { from, to, scanned, found, heldBack, alreadyAside, keepResultsCount }, name) {
   const target = file || path.join(os.tmpdir(), `ranklens-broken-checks-${from}_${to}.md`);
   const csv = /\.csv$/i.test(target);
   const cell = (v) => (csv ? `"${String(v ?? "").replace(/"/g, '""')}"` : String(v ?? "").replace(/\|/g, "\\|").replace(/\n/g, " "));
-  const row = (r, kind) => (csv ? [kind, name(r.client), r.keyword, r.device, r.day, r.checkId, r.why].map(cell).join(",") : `| ${[name(r.client), r.keyword, r.device, r.day, r.why, r.checkId].map(cell).join(" | ")} |`);
+  const cols = (r) => [name(r.client), r.keyword, r.device, r.day, r.outOfArea ?? "", r.farthest ?? "", r.pin ?? "", r.resultsCount ?? "", r.checkId];
+  const row = (r, kind) => (csv ? [kind, ...cols(r), r.why].map(cell).join(",") : `| ${[...cols(r), ...(kind === "held" ? [r.why] : [])].map(cell).join(" | ")} |`);
+  const totals = new Map();
+  for (const r of found) totals.set(r.client, { keep: (totals.get(r.client)?.keep ?? 0) + 1, held: totals.get(r.client)?.held ?? 0 });
+  for (const r of heldBack) totals.set(r.client, { keep: totals.get(r.client)?.keep ?? 0, held: (totals.get(r.client)?.held ?? 0) + 1 });
+  const head = "| Client | Keyword | Device | Day | Out of area (top 10) | Farthest places | Pin used | Google result count | Check id |";
   const text = csv
-    ? ["status,client,keyword,device,day,checkId,why", ...found.map((r) => row(r, "would set aside")), ...heldBack.map((r) => row(r, "held back"))].join("\n") + "\n"
+    ? ["status,client,keyword,device,day,out of area (top 10),farthest places,pin used,google result count,checkId,why", ...found.map((r) => row(r, "would set aside")), ...heldBack.map((r) => row(r, "held"))].join("\n") + "\n"
     : [
-        `# Broken Google checks, ${from} to ${to} (DRY RUN: nothing has been set aside)`,
+        `# Broken Google checks by distance, ${from} to ${to} (DRY RUN: nothing has been set aside)`,
         "",
-        `${scanned} checks read. ${found.length} would be set aside; ${heldBack.length} reported 0 results but do not clearly come from another state (held back, listed below for a person to judge).`,
+        `${scanned} checks read (${alreadyAside} more in the range were already set aside and are left out). ${found.length} would be set aside; ${heldBack.length} held for a person.`,
+        `Rule: the shop is not in the results AND at least 5 of the top 10 results name a place more than 60 miles from the shop pin. Of the ${found.length} to set aside, ${keepResultsCount?.zero ?? 0} had Google result count 0 and ${keepResultsCount?.notZero ?? 0} did not (the count is not used by the rule).`,
         "",
-        "## Would be set aside",
+        "## Totals by client",
         "",
-        "| Client | Keyword | Device | Day | Why | Check id |",
-        "|---|---|---|---|---|---|",
-        ...found.map((r) => row(r)),
+        "| Client | Would set aside | Held |",
+        "|---|---|---|",
+        ...[...totals].sort((a, b) => b[1].keep - a[1].keep).map(([id, t]) => `| ${cell(name(id))} | ${t.keep} | ${t.held} |`),
         "",
-        "## Held back (0 results reported, not clearly out of state)",
+        "## Would set aside",
         "",
-        "| Client | Keyword | Device | Day | Why | Check id |",
-        "|---|---|---|---|---|---|",
-        ...heldBack.map((r) => row(r)),
+        head,
+        "|---|---|---|---|---|---|---|---|---|",
+        ...found.map((r) => row(r, "keep")),
+        "",
+        "## Held for a person",
+        "",
+        `${head} Why |`,
+        "|---|---|---|---|---|---|---|---|---|---|",
+        ...heldBack.map((r) => row(r, "held")),
         "",
       ].join("\n");
   fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -61,8 +73,8 @@ function writeReview(file, { from, to, scanned, found, heldBack }, name) {
   return target;
 }
 
-/** A row of a dry run in words the owner reads: client, keyword, device, day, why. */
-const line = (name) => (r) => ({ client: name(r.client), clientId: r.client, keyword: r.keyword, device: r.device, day: r.day, checkId: r.checkId, why: r.why });
+/** A row of a dry run in words the owner reads: client, keyword, device, day, out of area, farthest places, pin, why. */
+const line = (name) => (r) => ({ client: name(r.client), clientId: r.client, keyword: r.keyword, device: r.device, day: r.day, checkId: r.checkId, ...(r.outOfArea ? { outOfArea: r.outOfArea, farthest: r.farthest, pin: r.pin } : {}), resultsCount: r.resultsCount ?? null, why: r.why });
 
 export function registerSerpAsideTools(server) {
   server.registerTool(
@@ -109,24 +121,40 @@ export function registerSerpAsideTools(server) {
     {
       title: "Find broken Google checks in a date range and set them aside",
       description:
-        "FREE. Finds the BROKEN stored Google checks of a date range and sets them aside (kept, hidden from every number, brought back one by one with set_serp_check_aside aside: false). A check is broken when Google reported 0 results for the search and most of the results it did list are shops from other states: the mobile 'near me' checks of 28-31 Oct 2026 read this way, and show 'Not in top 20' where the shop is #1 to #12. Each check is judged on its own (no earlier good check needed). Checks with 0 results reported but results that do not name another state are NOT set aside: they come back as heldBack for a person to judge (a held-back check named in checkIds IS set aside, after the owner has looked at it). A check whose location name has no state (a ZIP, a pin) is read against the state of the client's other checks. Days are UTC: a map or Google check run on the evening of 31 Oct in Florida is stamped 1 Nov, so run it through 2026-11-01. Without confirm: true this is a DRY RUN: it lists every check it would set aside (client, keyword, device, day, why) and checkIds, and changes nothing. With confirm: true it sets them aside (asideBy auto); pass checkIds from the dry run to set aside exactly those. Running it again sets nothing twice: only checks not yet set aside are found, so it can be run again after recover_lost_checks stores more checks for the same days. project: one client, or leave out for every client. The OWNER decides: run it only after his yes. Only organic Google checks.",
+        "FREE. Finds the BROKEN stored Google checks of a date range and sets them aside (kept, hidden from every number, brought back one by one with set_serp_check_aside aside: false). RULE (FIX 23, by distance): a check is broken when the shop is NOT in its organic results (a google.com/goto-wrapped result is read as the site it points to; subdomains count) AND at least 5 of the top 10 organic results name a place MORE THAN 60 MILES from the shop pin (the confirmed home point, else the centre of the client's map grid, else a not-yet-confirmed home point, said in each row). Places are read from the offline US places database ('Dallas, TX', 'Los Angeles California', 'in Plano', /dallas-tx/); metro neighbours across a state line are local (Vancouver WA and Portland OR, Pennsauken NJ and Philadelphia PA). Google's reported result count is NOT used (it is 0 on nearly every phone check); the answer says how many of the would-set-aside rows reported 0 and how many did not. HELD for a person (never set aside by the range run): 3 or 4 of the top 10 out of area; results that name only a state or a place that cannot be found (out of area plus unclear reaching 5); a client with no shop pin or no website. Checks already set aside are left out (the answer says how many). Days are UTC: a check run on the evening of 31 Oct in Florida is stamped 1 Nov, so for October use from 2026-10-01 to 2026-11-01. At most 120 days. DRY RUN (no confirm): lists every would-set-aside and held check with client, keyword, device, day, out of area ('7 of 10'), farthest places with miles, pin used, Google's result count and check id, writes the same as a review file, and changes nothing. confirm: true with the range sets aside the would-set-aside checks (asideBy auto); running it again sets nothing twice. APPLY AN EXACT LIST: pass checkIds (the ids a person reviewed; from and to may then be left out). Each id is read from the store directly, not through the detector, so an id the detector no longer finds is still handled. Without confirm it is a dry run that says per id: would set aside / shop found / already aside / not in store / failed. With confirm: true it sets EXACTLY those aside, except a check whose result list holds the client's own site (the SHOP FOUND guard: it is skipped and returned in skippedShopFound with the rank). The answer reconciles: setAside + alreadyAside + skippedShopFound + notInStore + failed = ids given. `reason` (a short sentence) is kept with each; default 'Broken check reviewed by SEO-Main PM (FIX-21 apply list)'. project: one client, or leave out for every client. The OWNER decides: run it only after his yes. Only organic Google checks.",
       inputSchema: {
         project: PROJECT.optional().describe("One client. Omit for every client."),
-        from: DAY.describe("First day (UTC), e.g. 2026-10-28."),
-        to: DAY.describe("Last day (UTC), included, e.g. 2026-10-31. At most 120 days after from."),
-        checkIds: z.array(z.string()).max(2000).optional().describe("With confirm: only these checks (the dry run's checkIds; a check from heldBack can be named here too)."),
-        file: z.string().max(500).optional().describe("Dry run: where to write the list as a readable file for review (an absolute path; .md table, or .csv). Default: a file in the temp folder; the answer says the path."),
+        from: DAY.optional().describe("First day (UTC), e.g. 2026-10-01. Needed unless checkIds is given."),
+        to: DAY.optional().describe("Last day (UTC), included, e.g. 2026-11-01. At most 120 days after from."),
+        checkIds: z.array(z.string()).max(2000).optional().describe("An EXACT list of check ids to apply (a reviewed dry run). With confirm: sets aside exactly these, except where the shop is found; without confirm: says what each would do."),
+        reason: z.string().max(300).optional().describe("With checkIds and confirm: the short sentence kept with each check. Default 'Broken check reviewed by SEO-Main PM (FIX-21 apply list)'."),
+        file: z.string().max(500).optional().describe("Range dry run: where to write the list as a readable file for review (an absolute path; .md, or .csv). Default: a file in the temp folder; the answer says the path."),
         confirm: CONFIRM,
       },
     },
-    guarded(async ({ project, from, to, checkIds, file, confirm }) => {
+    guarded(async ({ project, from, to, checkIds, reason, file, confirm }) => {
       const p = project ? await resolveProject(project) : null;
       const name = await namesOf();
-      const qs = `${p ? `client=${q(p.id)}&` : ""}${range({ from, to })}${confirm ? "&confirm=1" : ""}`;
-      const r = await market(`checks/aside-broken?${qs}`, { method: "POST", body: JSON.stringify(checkIds ? { ids: checkIds } : {}), headers: { "content-type": "application/json" } });
       const clients = (byClient) => Object.entries(byClient ?? {}).map(([id, n]) => ({ client: name(id), checks: n }));
+      if (checkIds?.length) {
+        const qs = `${p ? `client=${q(p.id)}&` : ""}${confirm ? "confirm=1" : ""}`;
+        const r = await market(`checks/aside-broken?${qs}`, { method: "POST", body: JSON.stringify({ ids: checkIds, ...(reason ? { reason } : {}) }), headers: { "content-type": "application/json" } });
+        const row = (x) => ({ client: name(x.client), clientId: x.client, keyword: x.keyword, device: x.device, day: x.day, checkId: x.checkId, ...(x.rank != null ? { rank: x.rank } : {}), ...(x.why ? { why: x.why } : {}) });
+        const answer = { given: r.given, ...(r.duplicatesIgnored ? { duplicatesIgnored: r.duplicatesIgnored } : {}), [r.dryRun ? "wouldSetAside" : "setAside"]: r.setAside, alreadyAside: r.alreadyAside, skippedShopFound: r.skippedShopFound.map(row), notInStore: r.notInStore.map((x) => x.checkId), failed: r.failed.map(row), reconciled: r.reconciled };
+        return json({
+          dryRun: !!r.dryRun,
+          wrote: !r.dryRun && r.setAside > 0,
+          ...(p ? { project: projectRef(p) } : { project: "every client" }),
+          ...answer,
+          ...(r.vault ? { vault: r.vault } : {}),
+          summary: `${r.given} id${r.given === 1 ? "" : "s"} given: ${r.setAside} ${r.dryRun ? "would be" : ""} set aside, ${r.alreadyAside} already aside, ${r.skippedShopFound.length} skipped because the shop is in the results, ${r.notInStore.length} not in the store, ${r.failed.length} failed.${r.dryRun ? " Nothing was changed. Call again with confirm: true to apply." : " Kept, not deleted; bring one back with set_serp_check_aside."}`,
+        });
+      }
+      if (!from || !to) throw new Error("Give from and to (UTC days), or checkIds.");
+      const qs = `${p ? `client=${q(p.id)}&` : ""}${range({ from, to })}${confirm ? "&confirm=1" : ""}`;
+      const r = await market(`checks/aside-broken?${qs}`, { method: "POST", body: "{}", headers: { "content-type": "application/json" } });
       if (r.dryRun) {
-        const reviewFile = writeReview(file, { from, to, scanned: r.scanned, found: r.found, heldBack: r.heldBack }, name);
+        const reviewFile = writeReview(file, { from, to, scanned: r.scanned, found: r.found, heldBack: r.heldBack, alreadyAside: r.alreadyAside, keepResultsCount: r.keepResultsCount }, name);
         return json({
           dryRun: true,
           reviewFile,
@@ -134,12 +162,15 @@ export function registerSerpAsideTools(server) {
           ...(p ? { project: projectRef(p) } : { project: "every client" }),
           range: `${from} to ${to}`,
           scanned: r.scanned,
+          alreadyAsideLeftOut: r.alreadyAside,
           wouldSetAside: r.wouldSetAside,
+          wouldSetAsideByGoogleResultCount: { reported0: r.keepResultsCount?.zero ?? 0, reportedMore: r.keepResultsCount?.notZero ?? 0 },
           byClient: clients(r.byClient),
+          heldByClient: clients(r.heldByClient),
           checks: r.found.map(line(name)),
           checkIds: r.found.map((f) => f.checkId),
           heldBack: r.heldBack.map(line(name)),
-          summary: `${r.wouldSetAside} broken check${r.wouldSetAside === 1 ? "" : "s"} of ${r.scanned} read would be set aside${r.heldBack.length ? `; ${r.heldBack.length} more reported 0 results but ${r.heldBack.length === 1 ? "does" : "do"} not clearly come from another state, and ${r.heldBack.length === 1 ? "is" : "are"} held back` : ""}. Nothing was changed. The list is written to ${reviewFile} for review. Call again with confirm: true (and checkIds) only after it has been checked.`,
+          summary: `${r.wouldSetAside} broken check${r.wouldSetAside === 1 ? "" : "s"} of ${r.scanned} read would be set aside (shop not in the results, 5+ of the top 10 more than 60 miles away); ${r.heldBack.length} held for a person; ${r.alreadyAside} already set aside and left out. Nothing was changed. The list is written to ${reviewFile}. Call again with confirm: true (and checkIds) only after it has been checked.`,
         });
       }
       return json({
