@@ -20,13 +20,13 @@ import { aiInReportOf } from "../packages/model.ts";
 import { hasAiTrace } from "./aiOff.ts";
 import type { ClientReport } from "./monthly.ts";
 import { presentedReport } from "./layoutV2.ts";
-import { WORK, promiseCovered, PROMISE, promiseNamed } from "./numericResults.ts";
+import { WORK, promiseCovered, PROMISE, promiseNamed, positionText } from "./numericResults.ts";
 import { aiTotalOf } from "./aiSearch.ts";
 import { heldSteady } from "./cards.ts";
 import { internalWording, isFinishedWork, NEXT_STEP_AFTER, plainStep, repeatsFinishedWork, sameTask, taskOf, thirdPerson } from "./clientCopy.ts";
 
 /** Bumped when the checks change: a stored result of an older version is worked out again (the build keeps no stale "no findings"). */
-export const CONSISTENCY_VERSION = 4;
+export const CONSISTENCY_VERSION = 5;
 
 export interface ConsistencyFinding {
   /** The section(s) that disagree, in the words the page uses ("Your core services and Results by service and city"). */
@@ -82,6 +82,7 @@ export function printedLines(html: string): string[] {
 /** The plain text a person would print: the lines joined. */
 export const printedText = (html: string): string => printedLines(html).join("\n");
 
+const MONTH_LIST = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const NOTE_START = "A Note Before You Read This Report";
 const CARD_NAMES = ["Google search", "SERP top 3 map", "Map grids", "AI answers"];
 const SEC = {
@@ -247,13 +248,18 @@ function mapSection({ L }: Ctx): ConsistencyFinding[] {
     const hi = Math.max(...cards.map((c) => c.share)), lo = Math.min(...cards.map((c) => c.share));
     for (const c of cards) {
       const strong = /Strongest/.test(c.tags), weak = /Weakest/.test(c.tags);
+      const sameShare = cards.filter((x) => x.share === c.share).length;
       if (strong && (hi === lo || c.share !== hi)) out.push({ where: SEC.map, what: `"Strongest" is on a grid at ${c.share}%, and the highest grid is ${hi}%.` });
       if (strong && c.share < 25) out.push({ where: SEC.map, what: `"Strongest" is on a grid at ${c.share}%. A grid under 25% is not strong.` });
       if (weak && (hi === lo || c.share !== lo)) out.push({ where: SEC.map, what: `"Weakest" is on a grid at ${c.share}%, and the lowest grid is ${lo}%.` });
+      // FIX 19 item 1: a tie at the top or the bottom is labelled on no grid
+      if (strong && sameShare > 1) out.push({ where: SEC.map, what: `"Strongest" is on a grid at ${c.share}%, but ${sameShare} grids are at ${c.share}%. A tie has no Strongest: take the label off.` });
+      if (weak && sameShare > 1) out.push({ where: SEC.map, what: `"Weakest" is on a grid at ${c.share}%, but ${sameShare} grids are at ${c.share}%. A tie has no Weakest: take the label off.` });
     }
-    // one of each: the lowest grid is marked (one of a tie), the highest too when it is a real level
-    if (hi > lo && !cards.some((c) => /Weakest/.test(c.tags))) out.push({ where: SEC.map, what: `The weakest grid (${lo}%) is not marked "Weakest".` });
-    if (hi > lo && hi >= 25 && !cards.some((c) => /Strongest/.test(c.tags))) out.push({ where: SEC.map, what: `The strongest grid (${hi}%) is not marked "Strongest".` });
+    // one of each, only when ALONE at that share: the lowest grid is marked Weakest, the highest Strongest when it is a real level
+    const nHi = cards.filter((c) => c.share === hi).length, nLo = cards.filter((c) => c.share === lo).length;
+    if (hi > lo && nLo === 1 && !cards.some((c) => /Weakest/.test(c.tags))) out.push({ where: SEC.map, what: `The weakest grid (${lo}%) is not marked "Weakest".` });
+    if (hi > lo && hi >= 25 && nHi === 1 && !cards.some((c) => /Strongest/.test(c.tags))) out.push({ where: SEC.map, what: `The strongest grid (${hi}%) is not marked "Strongest".` });
   }
   if (S.some((l) => /Before and after use matching grids/.test(l)) && !S.some((l) => /^After · /.test(l))) out.push({ where: SEC.map, what: `The map says "Before and after use matching grids" but no grid is an "After": there is only a starting point.` });
   // a search that is top 3 on the map in the Google results table (the shop's own spot) beside a grid under 70% says why (one spot against the whole area)
@@ -444,7 +450,14 @@ function page1({ L, head }: Ctx): ConsistencyFinding[] {
   const hp = head.map((l) => /(\d+) of (?:the |your )?(\d+) searches (?:we track )?are (?:now )?on page 1/.exec(l)).find(Boolean);
   if (hp) rs.push({ at: SEC.headline, value: Number(hp[1]) });
   const f = disagree("Searches on page 1 of Google", rs);
-  return f ? [f] : [];
+  const out: ConsistencyFinding[] = f ? [f] : [];
+  // FIX 19 item 4: the Google search card names its base ("of your 69 tracked searches on page 1" / "of the 39 searches with a Google reading, on page 1"), and a "tracked" base is the tracked total the Google results table gives
+  const bare = L.findIndex((l) => l === "of your searches on page 1");
+  if (bare >= 0) out.push({ where: SEC.cards, what: `The Google search card says "of your searches on page 1" without saying how many searches. Say "of your N tracked searches on page 1" (N is the tracked total) or "of the N searches with a Google reading, on page 1".` });
+  const cardBase = /^of your (\d+) tracked searches on page 1$/.exec(L.find((l) => /^of your \d+ tracked searches on page 1$/.test(l)) ?? "");
+  const tableBase = /This table lists \d+ of the (\d+) searches we track/.exec(L.join("\n"));
+  if (cardBase && tableBase && cardBase[1] !== tableBase[1]) out.push({ where: SEC.cards, what: `The Google search card says "of your ${cardBase[1]} tracked searches on page 1", and the Google results table says ${tableBase[1]} searches are tracked. One base, one number.` });
+  return out;
 }
 
 /** The big percent on a platform card, by the card's name. */
@@ -702,7 +715,8 @@ function priorityCopy({ L, r }: Ctx): ConsistencyFinding[] {
       if (internal) say(`has ${internal}, which never reaches a client.`);
       else if (thirdPerson(s, name)) say("talks about the shop in the third person; a report says \"you\" and \"your shop\".");
       else if (isFinishedWork(s)) say("is written as finished work. A priority says what is still to do; finished work belongs in the work list.");
-      else if (plainStep(s).replace(/[.!?]$/, "") !== s.replace(/[.!?]$/, "") && /^(?:prepare|review|choose|check|compare|benchmark|weekly updates:|add suitable)\b|\bschema\b|\bhidden (?:business|website|service|address)|\bSEO blogs?\b|\bblog addresses\b|\bmissing-page\b/i.test(s)) say(`is not in plain owner words. Change it to, for example, "${clip(plainStep(s), 160)}".`);
+      else if (plainStep(s).replace(/[.!?]$/, "") !== s.replace(/[.!?]$/, "") && /^(?:prepare|review|choose|check|compare|benchmark|weekly updates:|add suitable)\b|\bschema\b|\bhidden (?:business|website|service|address)|\bSEO blogs?\b|\bblog addresses\b|\bmissing-page\b|\b(?:website|site) access\b/i.test(s)) say(`is not in plain owner words. Change it to, for example, "${clip(plainStep(s), 160)}".`);
+      else if (repeatsFinishedWork(s, workLines)) { const done = repeatsFinishedWork(s, workLines)!, task = taskOf(s); say(`is the same planning step as this month's finished work ("${clip(done, 70)}"). Next must name the NEW step${task && NEXT_STEP_AFTER[task] ? ` (for example "${NEXT_STEP_AFTER[task].replace(/\.$/, "")}")` : ""}.`); }
       else { const d = workLines.find((w) => sameTask(s, w)); if (d) { const k = `dup|${s}`; if (!seen.has(k)) { seen.add(k); out.push({ where: `Next priorities`, note: true, what: `"${clip(s)}" repeats what this month's work list already says ("${clip(d, 70)}"). A priority says what is new; the line is the owner's, so it is kept as written.` }); } } }
     }
   }
@@ -873,6 +887,23 @@ export function storyFindings(L: readonly string[], rawHead: readonly string[]):
   // "First results are shown above" needs first results above it (a first-look block or a baseline heading)
   const fr = L.findIndex((l) => /First results are shown above/.test(l));
   if (fr >= 0 && !L.slice(0, fr).some((l) => /^First look\b|^Your \w+ baseline\b|^Starting point$|^Your first tracked results were checked /.test(l) || /^Starting point · /.test(l))) out.push({ where: at(/First results are shown above/), what: `The report says "First results are shown above" and there are none above it.` });
+  // FIX 19 item 3: each card that says "First results are shown above" has its OWN kind of result above it: ranks for Google search and the map box, AI answers for AI answers, and a
+  // map grid for Map grids (a first look never holds a grid: those cards say the grids start in the next report).
+  for (const [name, need, has] of [
+    ["Map grids", /^Map grid for /, "a map grid"],
+    ["AI answers", /^AI answers that named your shop$/, "the AI answers"],
+    ["Google search", /^Google map$/, "the tracked ranks"],
+    ["SERP top 3 map", /^Google map$/, "the tracked ranks"],
+  ] as const) {
+    const k = L.findIndex((l, i) => l === name && /^First results are shown above$/.test(L[i + 1] === "Google Maps" || L[i + 1] === "Google map box" ? (L[i + 2] ?? "") : (L[i + 1] ?? "")));
+    if (k >= 0 && !L.slice(0, k).some((l) => need.test(l))) out.push({ where: at(/First results are shown above/), what: `The "${name}" card says "First results are shown above", and ${has} is not above it. Say that ${name === "Map grids" ? "map grids start in the next report" : name === "AI answers" ? "AI answers start in the next report" : "it was not measured this month"}.` });
+  }
+  // FIX 19 item 6: "The two tools count differently" compares Search Console with Analytics (clicks against visits). Right after a sentence about what dipped in Search Console
+  // (times shown, average place, click rate) both numbers are Search Console and the sentence is wrong.
+  {
+    const bad = L.find((l) => /dipped \(clicks did not\)\.? The two tools count differently/.test(l));
+    if (bad) out.push({ where: at(/The two tools count differently/), what: `The honest part says "The two tools count differently" right after times shown, average place or click rate dipped (clicks did not). Those are all Search Console, so there are not two tools. Take the sentence out.` });
+  }
   // the first look says the first results were checked AFTER the report month: the same page must print NO result of the report month (rank rows, service ranks, map grids,
   // a baseline, a win, a card) (FIX 18 option B, Kalraj 14 Nov)
   const late = L.map((l) => /^Your first tracked results were checked ([A-Z][a-z]+) (\d{4})/.exec(l)).find(Boolean);
@@ -888,6 +919,18 @@ export function storyFindings(L: readonly string[], rawHead: readonly string[]):
     if (L.some((l) => /^Map grid for /.test(l))) printed.push("a map grid");
     if (L.some((l) => /^(?:Top shop on the Google map|Top 3 on the Google map|First page of Google) /.test(l))) printed.push("a rank win");
     if (printed.length) out.push({ where: at(/^Your first tracked results were checked /), what: `The page says the first tracked results were checked in ${late[1]} ${late[2]}, so ${monthName}'s own checks count as setup, and it still prints ${printed.join(", ")}. A client under that rule prints no ${monthName} result.${L.some((l) => new RegExp(`^Your ${monthName} baseline\\b`).test(l)) ? ` The heading "Your ${monthName} baseline" is a result's label: change it to "First look (checked ${late[1]} ${late[2]})".` : ""}` });
+  }
+  if (late) {
+    // FIX 19 item 3: a client whose first results came after the report month has no "<report month> is your starting month" anywhere on the page, and an AI work line is not dated before the AI checks began
+    const start = L.map((l, i) => ({ l, i })).find(({ l }) => new RegExp(`^(?:${MONTHS}) \\d{4} is your starting month\\b`).test(l));
+    if (start && monthName && new RegExp(`^${monthName} \\d{4} is your starting month`).test(start.l)) out.push({ where: "The top of the report", what: `The page says "${start.l.slice(0, 60)}", and the first tracked results were checked in ${late[1]} ${late[2]}. Take the starting-month note out: the cover says "Tracking since ${late[1]} ${late[2]}".` });
+    const aiFirst = L.findIndex((l) => /^AI answers that named your shop$/.test(l));
+    const inWork = sectionRange(LL, /^\d+ · Our work/, [/^\d+ · /]);
+    const mi = (m: string) => MONTH_LIST.indexOf(m);
+    if (aiFirst >= 0) for (const l of inWork) {
+      const d = /^(.*?) ((?:January|February|March|April|May|June|July|August|September|October|November|December)(?: to (?:January|February|March|April|May|June|July|August|September|October|November|December))? \d{4})$/.exec(l);
+      if (d && /\bAI\b|ChatGPT|Gemini/.test(d[1]) && !/^Your first tracked/.test(d[1]) && mi(d[2].split(" ").slice(-2)[0]) < mi(late[1]) && late[2] === d[2].slice(-4)) out.push({ where: "Progress We Made For You", what: `The work line "${d[1].slice(0, 70)}" is dated ${d[2]}, and the first AI answers were checked in ${late[1]} ${late[2]}. Date it by when the AI work happened, so it does not read as ${d[2].split(" ").slice(-2)[0]} AI results.` });
+    }
   }
   // the cover's start line agrees with the page: it names no starting month that the first look or "first month we measured it this way" contradicts
   {
@@ -956,6 +999,54 @@ function pageRowsVsTotals({ L }: Ctx): ConsistencyFinding[] {
   return out;
 }
 
+/**
+ * FIX 19 item 2 (R4): "Searches for your services fell from A to B clicks" is read off the Top searches table: B is the sum of the printed rows the report classes as services
+ * (the shop's-name sentence, the rows it classes as the shop's name), and every printed row must carry a class, or the reader counts the unclassed ones as services.
+ */
+function clickSplit({ L, T, r, pres }: Ctx): ConsistencyFinding[] {
+  const out: ConsistencyFinding[] = [];
+  const said = [...T.matchAll(/Searches for your (shop's name|services) (?:fell|rose) from ([\d,]+) to ([\d,]+) clicks/g)];
+  if (!said.length) return out;
+  const h = L.findIndex((l, k) => l === "Search" && L[k + 1] === "Clicks" && L[k + 2] === "Times shown");
+  if (h < 0) { out.push({ where: SEC.honest, what: `The honest part splits clicks into the shop's name and services, but the Top searches table is not on the page to check it against.` }); return out; }
+  const rows: { q: string; clicks: number }[] = [];
+  for (let k = h + 4; k + 3 < L.length && /^[\d,]+$/.test(L[k + 1]) && /^[\d,]+$/.test(L[k + 2]); k += 4) rows.push({ q: L[k], clicks: toNum(L[k + 1]) });
+  const data = (pres ?? r)?.search?.topQueries ?? [];
+  const cls = (q: string): "brand" | "service" | null => { const d = data.find((x) => x.query.toLowerCase().trim() === q.toLowerCase().trim()); return !d ? null : d.branded || d.brandClass === "brand" ? "brand" : d.brandClass === "non-brand" ? "service" : null; };
+  const unclassed = rows.filter((x) => !cls(x.q));
+  if (unclassed.length) out.push({ where: SEC.honest, what: `The honest part splits clicks into the shop's name and services, but ${unclassed.length} search${unclassed.length === 1 ? "" : "es"} in the Top searches table (${unclassed.slice(0, 2).map((x) => `"${x.q}"`).join(", ")}) belong to neither, so the table does not give that split. Take the split out.` });
+  else for (const m of said) {
+    const kind = m[1] === "services" ? "service" : "brand", got = rows.filter((x) => cls(x.q) === kind).reduce((n, x) => n + x.clicks, 0);
+    if (got !== toNum(m[3])) out.push({ where: SEC.honest, what: `"Searches for your ${m[1]}" says ${m[3]} clicks this month; the Top searches table adds up to ${got} for them.` });
+  }
+  return out;
+}
+
+/**
+ * FIX 19 item 5: a "Service in City" row of Results by service and city reads the plain "service city" search when that search is tracked and has a reading; the Based on
+ * column may name another search only when the exact one is not tracked (808: "Auto detailing in Hilo #3" from "car detailing prices hilo" while "auto detailing hilo" is
+ * tracked and Not in top 20).
+ */
+function exactSearch({ L, r, pres }: Ctx): ConsistencyFinding[] {
+  const out: ConsistencyFinding[] = [];
+  const S = sectionRange(L, /^\d+ · Search results/, [/^\d+ · /, /^Part \d/]);
+  const kws = (pres ?? r)?.rankings?.keywords ?? [];
+  if (!S.length || !kws.length) return out;
+  const read = (k: (typeof kws)[number]) => positionText(k.google.end, k.measurements?.google, k.computerRead !== false) !== "Not checked" || positionText(k.map.end, k.measurements?.map, k.mapRead !== false) !== "Not checked";
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  S.forEach((l, k) => {
+    const m = /^(.+?) in ([A-Za-z .'-]+)$/.exec(l);
+    if (!m || /^(?:Service|Google|Based on|Results by service and city)$/.test(l)) return;
+    const based = [S[k + 1], S[k + 2], S[k + 3], S[k + 4]].find((x) => x?.startsWith("“"));
+    const used = based ? /^“([^”]+)”/.exec(based)?.[1]?.toLowerCase().replace(/\s+\(.*\)$/, "").trim() : null;
+    if (!used) return;
+    const re = new RegExp(`^${esc(m[1].toLowerCase())}(?: in)? ${esc(m[2].toLowerCase())}(?: [a-z]{2})?$`);
+    const exact = kws.find((x) => re.test(x.keyword.toLowerCase().trim().replace(/\s+/g, " ")) && read(x));
+    if (exact && exact.keyword.toLowerCase().trim() !== used) out.push({ where: SEC.results, what: `"${l}" is read from "${used}", but the plain search "${exact.keyword}" is tracked and has a reading. Read the row from "${exact.keyword}".` });
+  });
+  return out;
+}
+
 const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
   ["impossible change", impossibleChange],
   ["map top 3", mapTop3],
@@ -983,6 +1074,8 @@ const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
   ["story", ({ L, rawHead }) => storyFindings(L, rawHead)],
   ["small things", smallThings],
   ["page rows vs totals", pageRowsVsTotals],
+  ["click split", clickSplit],
+  ["exact search", exactSearch],
 ];
 
 /**

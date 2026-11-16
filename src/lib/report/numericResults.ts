@@ -1,4 +1,5 @@
 import type {ClientReport,QueryRow} from './monthly.ts';
+import {queryInArea,reportAreas} from './queryArea.ts';
 import {pageName} from './brand/plain.ts';
 import {leadDropAction} from './clientAnalyticsWords.ts';
 import type {KeywordRank} from './rankings.ts';
@@ -16,7 +17,7 @@ const key=(s:string)=>s.toLocaleLowerCase().trim().replace(/\s+/g,' ');
 export function sentenceService(topic:string):string {
  const at=topic.indexOf(' in '),service=at<0?topic:topic.slice(0,at),area=at<0?'':topic.slice(at);
  const proper=new Set(['XPEL','3M','STEK','SunTek','LLumar','Gtechniq','Gyeon','Tesla']);
- return service.replace(/\b[A-Za-z][A-Za-z-]*\b/g,w=>proper.has(w)?w:w.toLowerCase()).replace(/\bppf\b/g,'paint protection film')+area;
+ return service.replace(/\b[A-Za-z][A-Za-z-]*\b/g,w=>proper.has(w)?w:w.toLowerCase()).replace(/\bppf\b/g,'paint protection film').replace(/paint protection film \(paint protection film\)/g,'paint protection film')+area;
 }
 export function searchSubject(query:string,location?:string|null):string {
  const phrase=query.trim().replace(/\s+/g,' '),city=location?.split(',')[0].trim();
@@ -184,7 +185,7 @@ export function visitsUp(r:ClientReport,kinds:readonly DropKind[],titles:readonl
  if(clicksFell||(c==null&&!s?.previous))return `Visits from Google rose ${number(up,1)}% in Google Analytics, so this is fewer clicks from Google search, not fewer visits overall. The two are counted differently.`;
  const dipped=[...new Set(kinds.map(k=>({impressions:'the times your site was shown',position:'the average place',ctr:'the share of showings that got a click'} as Record<string,string>)[k]).filter((x):x is string=>!!x))];
  const clicks=c!=null&&c>=5?`Clicks from Google search rose ${number(c,1)}%`:'Clicks from Google search held steady';
- return `${clicks}, and visits from Google rose ${number(up,1)}% in Google Analytics. ${dipped.length?`${dipped.join(' and ')} dipped (clicks did not). `.replace(/^./,m=>m.toUpperCase()):''}The two tools count differently.`;
+ return `${clicks}, and visits from Google rose ${number(up,1)}% in Google Analytics.${dipped.length?` ${`${dipped.join(' and ')} dipped (clicks did not).`.replace(/^./,m=>m.toUpperCase())}`:' The two tools count differently.'}`;
 }
 /**
  * FIX 18 R4: what was CHECKED and what comes next, when the data names no cause: never "we do not know yet" with the figures said again. `found` is true when the Why already
@@ -267,6 +268,13 @@ export function ownerPressStatus(r:ClientReport):{state:'published'|'sent'|'plan
  * Explain where a drop in clicks happened, without claiming an unobserved external cause. Only when clicks actually fell: a month where clicks rose has no drop to
  * explain here, and a segment that GREW is never offered as the reason (Fix 14 item 2). Empty `why` means there is nothing to say about clicks.
  */
+/** The Top searches table's own cut and filter: the month's searches by clicks, the first TOP_SEARCHES, then no search-operator rows (site:, inurl: ...) and no far-away searches. */
+export const TOP_SEARCHES=10;
+const OPERATOR_QUERY=/^\s*(?:site|inurl|intitle|intext|cache|related|link|filetype):/i;
+const shownQuery=(r:ClientReport)=>{const areas=reportAreas(r);return (q:{query:string})=>!OPERATOR_QUERY.test(q.query)&&queryInArea(q.query,areas,r.client.knownQueryAreas);};
+export const topQueryRows=<T extends {query:string;clicks:number;impressions:number}>(r:ClientReport,rows:readonly T[]):T[]=>[...rows].sort((a,b)=>b.clicks-a.clicks||b.impressions-a.impressions).slice(0,TOP_SEARCHES).filter(shownQuery(r));
+/** The rows the page prints in Top searches that found you: the same cut of the month's rows (the saved top searches when the report has no rows). */
+export const printedQueries=(r:ClientReport):QueryRow[]=>(r.search?.queryRows?.length?topQueryRows(r,r.search.queryRows):(r.search?.topQueries??[]).filter(shownQuery(r))) as QueryRow[];
 export function searchDecline(r:ClientReport):{why:string;action:string} {
  const s=r.search, parts:string[]=[];
  // FIX 17 stage 4: a fall of under 5% and under 10 clicks held steady: there is no drop to explain.
@@ -282,15 +290,19 @@ export function searchDecline(r:ClientReport):{why:string;action:string} {
  if(clicksFell && s?.previousQueryRows?.length && s.queryRows?.length){
   const known=(q:QueryRow)=>q.branded || q.brandClass==='brand' || q.brandClass==='non-brand';
   const brand=(q:QueryRow)=>q.branded || q.brandClass==='brand';
-  const sum=(rows:QueryRow[],b:boolean)=>rows.filter(q=>known(q)&&!!brand(q)===b).reduce((n,q)=>n+q.clicks,0);
-  const segs=[true,false].map(b=>({b,before:sum(s.previousQueryRows!,b),now:sum(s.queryRows!,b),label:b?"Searches for your shop's name":"Searches for your services"})).filter(x=>x.before||x.now);
+  // FIX 19 item 2 (R4): the split is computed from the rows the Top searches table PRINTS (each month's top searches by clicks, the table's own cut and filter), with the table's own
+  // brand/service class. A split that cannot be read off those rows (a row with no class, so the reader sees it as services) is not said at all.
+  const nowRows=printedQueries(r),prevRows=topQueryRows(r,s.previousQueryRows!);
+  const allKnown=[...nowRows,...prevRows].every(known);
+  const sum=(rows:QueryRow[],b:boolean)=>rows.filter(q=>!!brand(q)===b).reduce((n,q)=>n+q.clicks,0);
+  const segs=[true,false].map(b=>({b,before:sum(prevRows,b),now:sum(nowRows,b),label:b?"Searches for your shop's name":"Searches for your services"})).filter(x=>x.before||x.now);
   const total=s.previous!.clicks-s.totals.clicks;
   // FIX 18 R4: the segments are only said when they can be the site's own clicks: a segment bigger than the site in either month is a different count (Alta Mere's "61 to 27").
-  // Search Console lists the searches by name for only part of the clicks (Alta Mere: 45% of last month's clicks, 32% of this month's), so a split of the listed searches is only
-  // a comparison when both months list about the same share (at least 30%, within 10 points of each other). Otherwise it compares two different samples and is not said.
-  const listed=(rows:QueryRow[])=>rows.filter(known).reduce((n,q)=>n+q.clicks,0);
-  const covNow=s.totals.clicks?listed(s.queryRows!)/s.totals.clicks:0,covPrev=s.previous!.clicks?listed(s.previousQueryRows!)/s.previous!.clicks:0;
-  const sameSample=covNow>=.3&&covPrev>=.3&&Math.abs(covNow-covPrev)<=.1;
+  // Search Console lists the searches by name for only part of the clicks, so a split of the listed searches is only a comparison when both months list about the same share
+  // (at least 30%, within 10 points of each other). Otherwise it compares two different samples and is not said.
+  const listed=(rows:QueryRow[])=>rows.reduce((n,q)=>n+q.clicks,0);
+  const covNow=s.totals.clicks?listed(nowRows)/s.totals.clicks:0,covPrev=s.previous!.clicks?listed(prevRows)/s.previous!.clicks:0;
+  const sameSample=allKnown&&covNow>=.3&&covPrev>=.3&&Math.abs(covNow-covPrev)<=.1;
   const sane=sameSample&&segs.every(x=>x.before<=s.previous!.clicks&&x.now<=s.totals.clicks);
   // Parts never add up to more than the whole: when one segment lost more than the site did (the other grew), both are said and the net is said (Fick's: name searches -13, total -4).
   const over=sane&&segs.some(x=>x.before-x.now>total);
@@ -301,7 +313,7 @@ export function searchDecline(r:ClientReport):{why:string;action:string} {
    else if(over){parts.push(`${x.label} rose from ${number(x.before)} to ${number(x.now)} clicks.`);partsLost+=x.before-x.now;partsSaid++;}
    // otherwise a segment that grew is not the reason for a drop: it is left out.
   }
-  if(sane&&partsSaid>0)parts.push('These are the searches Search Console lists by name; it leaves some out, so they are not all of your clicks.');
+  if(sane&&partsSaid>0)parts.push("These count each month's top searches (this month's are in the Top searches table); they are not all of your clicks.");
   // "Together" is the sum of the parts just said (Eclipse Auto Pros: 57 to 35 is 22, not the site's 18); the site's own change follows when it differs
   if(over&&partsSaid>=2)parts.push(`Together those two lost ${number(partsLost)} clicks${partsLost===total?'':`; the whole site lost ${number(total)} because other searches gained ${number(partsLost-total)}`}.`);
   else if(over&&partsSaid===1&&partsLost>total)parts.push(`That is ${number(partsLost)} clicks, more than the ${number(total)} the whole site lost, because other searches gained ${number(partsLost-total)}.`);

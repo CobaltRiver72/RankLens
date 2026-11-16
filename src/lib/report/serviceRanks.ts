@@ -74,7 +74,12 @@ export function marketRank(r: ClientReport, block: MarketShareBlock): ServiceRan
   const city = area && area !== "near me" ? cap(area) : null;
   const rows = new Map((r.rankings?.keywords ?? []).map((k) => [key(k.keyword), k]));
   const device = r.rankings?.primaryDevice;
-  const cands = [...new Set([org?.supportingQuery, map?.supportingQuery].filter((q): q is string => !!q).map(key))];
+  // FIX 19 item 5: when the plain "service city" search is tracked ("auto detailing hilo"), THAT search is the market's reading, whatever other search read better; another search is used
+  // only when the exact one is not tracked or has no reading (and the Based on column names the search that was used).
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const exactRe = city ? new RegExp(`^${esc(canon(block.title))}(?: in)? ${esc(key(area))}(?: [a-z]{2})?$`) : null;
+  const exactTracked = exactRe ? [...rows.keys()].filter((k) => exactRe.test(k)) : [];
+  const cands = [...new Set([...exactTracked, org?.supportingQuery, map?.supportingQuery].filter((q): q is string => !!q).map(key))];
   const made: ServiceRank[] = cands.map((kw) => {
     const row = rows.get(kw);
     const fromRow = row ? rowRank(row, device) : null;
@@ -85,6 +90,8 @@ export function marketRank(r: ClientReport, block: MarketShareBlock): ServiceRan
     const cellDate = (sameOrg ? org?.checkedAt : sameMap ? map?.checkedAt : null) ?? null;
     return { keyword: row?.keyword ?? org?.supportingQuery ?? map?.supportingQuery ?? kw, city, date: fromRow?.date ?? (cellDate ? String(cellDate).slice(0, 10) : null), google, map: mapP, source: fromRow ? "rankings" : "market" } as ServiceRank;
   });
+  const exact = made.find((m) => exactTracked.includes(key(m.keyword ?? "")) && checkedCount(m) > 0);
+  if (exact) return exact;
   if (!made.length) return { keyword: null, city, date: null, google: cellPlace(org), map: cellPlace(map), source: "market" };
   // most readings first; on a tie the search the Google cell came from
   return made.sort((a, b) => checkedCount(b) - checkedCount(a) || Number(key(b.keyword ?? "") === key(org?.supportingQuery ?? "")) - Number(key(a.keyword ?? "") === key(org?.supportingQuery ?? "")))[0];

@@ -262,7 +262,7 @@ export function clientCopyItems(items:CopyItem[]):CopyItem[] {
 }
 
 /** Final client presentation: retain source text and dates in the report model. */
-export function clientPresentationHtml(html:string,startedOn?:string,month?:string,searchPeriod?:{start:string;end:string},leadAction?:string,hasVisibility=false,hasAi=false,connectedLeadDetail?:string,page1?:{value:string;detail:string},publishedPress=false,aiOff=false):string {
+export function clientPresentationHtml(html:string,startedOn?:string,month?:string,searchPeriod?:{start:string;end:string},leadAction?:string,hasVisibility=false,hasAi=false,connectedLeadDetail?:string,page1?:{value:string;detail:string},publishedPress=false,aiOff=false,trackingLater=false):string {
   const root=parse(html), skip=new Set(['head','style','script','svg']);
   const nodes=(n:Node):Node[]=>n.raw!==undefined?(/^</.test(n.raw)?[]:[n]):n.children.flatMap(nodes);
   const erase=(n:Node)=>{n.open='';n.close='';n.children=[];};
@@ -351,7 +351,8 @@ export function clientPresentationHtml(html:string,startedOn?:string,month?:stri
   const ai=find(root,'ai'), aiNote='We ask AI tools the same sample questions each month. Answers change from one ask to the next, so this is a sample, not a full count.';
   if(hasAi&&ai&&!textOf(ai).includes(aiNote))ai.children.push({tag:'p',open:'<p class="ai-sample-note">',close:'</p>',children:[{tag:'raw',open:'',close:'',children:[],raw:aiNote}]});
   if(leadAction&&honest&&!textOf(honest).includes(leadAction))honest.children.push({tag:'p',open:'<p class="lead-next-action">',close:'</p>',children:[{tag:'raw',open:'',close:'',children:[],raw:esc(leadAction)}]});
-  if(startedOn && /^\d{4}-\d{2}-\d{2}$/.test(startedOn) && startedOn.slice(0,7)===month){
+  // FIX 19 item 3: a client whose first tracked results came after this month (a first look) has no "starting month" note: the cover says "Tracking since …" and the note would name the report month as its start.
+  if(!trackingLater && startedOn && /^\d{4}-\d{2}-\d{2}$/.test(startedOn) && startedOn.slice(0,7)===month){
     const name=`${months[Number(month!.slice(5,7))-1]} ${month!.slice(0,4)}`;
     const note=!searchPeriod?`${name} is your starting month. Some results may be from before work began; others may have been checked afterward.`:searchPeriod.end<startedOn?`${name} is your starting month. The Google search results shown are from before work began.`:searchPeriod.start>=startedOn?`${name} is your starting month. The Google search results shown were measured after work began.`:`${name} is your starting month. The Google search results shown include time before and after work began.`;
     if(honest)honest.children.push({tag:'p',open:'<p class="starting-month-note">',close:'</p>',children:[{tag:'raw',open:'',close:'',children:[],raw:esc(note)}]});

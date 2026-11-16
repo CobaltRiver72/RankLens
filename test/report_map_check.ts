@@ -77,15 +77,21 @@ const tags = (lines: string[]) => mapLines(lines).filter((l) => /^(?:Main search
   assert.equal(t([pic("solo", 9)]), "", "one grid: neither label");
   assert.equal(t([pic("zero a", 0), pic("zero b", 0)]), "", "all 0%: neither label (Tint Pros Fresno)");
   const ties = L(withPics([pic("p", 9), pic("q", 9), pic("r", 3)]));
-  assert.equal(mapLines(ties).filter((l) => /Strongest/.test(l)).length, 1, "R11: a tie gets ONE Strongest label (the first)");
+  assert.equal(mapLines(ties).filter((l) => /Strongest/.test(l)).length, 0, "FIX 19: a tie at the top has NO Strongest label");
+  assert.equal(mapLines(ties).filter((l) => /Weakest/.test(l)).length, 1, "the lone lowest grid is the Weakest");
   const twoLow = L(withPics([pic("p", 0), pic("q", 0), pic("r", 5)]));
-  assert.equal(mapLines(twoLow).filter((l) => /Weakest/.test(l)).length, 1, "R11: a tie at the bottom gets ONE Weakest label");
+  assert.equal(mapLines(twoLow).filter((l) => /Weakest/.test(l)).length, 0, "FIX 19: a tie at the bottom has NO Weakest label");
+  assert.equal(mapLines(twoLow).filter((l) => /Strongest/.test(l)).length, 1, "the lone highest grid (a real level) is the Strongest");
   const weakOnly = L(withPics([pic("p", 0), pic("q", 2)]));
   assert.equal(mapLines(weakOnly).filter((l) => /Strongest/.test(l)).length, 0, "R11: 22% is not a Strongest grid");
   assert.equal(mapLines(weakOnly).filter((l) => /Weakest/.test(l)).length, 1);
+  // the gate: a label on a tied grid is a finding (a hand-edited or old page)
+  const tied = renderReportHtml(withPics([pic("p", 9), pic("q", 9), pic("r", 3)]));
+  const labelled = tied.replace(/(<div class="gcard">)(<h3>p<\/h3>)/, '$1<span class="gtag best">Strongest</span>$2');
+  assert.ok(consistencyFindings(withPics([pic("p", 9), pic("q", 9), pic("r", 3)]), labelled).some((f) => /A tie has no Strongest/.test(f.what)), "FIX 19: Strongest on a tied grid is blocked");
   for (const pics of [[pic("p", 9), pic("q", 9), pic("r", 3)], [pic("p", 0), pic("q", 0), pic("r", 5)], [pic("p", 0), pic("q", 2)]]) assert.deepEqual(consistencyFindings(withPics(pics), renderReportHtml(withPics(pics))).filter((f) => /Strongest|Weakest|map section/i.test(f.what)), [], "the gate agrees");
   assert.deepEqual(consistencyFindings(withPics([pic("alpha", 9), pic("beta", 4), pic("gamma", 0)]), renderReportHtml(withPics([pic("alpha", 9), pic("beta", 4), pic("gamma", 0)]))).filter((f) => /Strongest|Weakest|map section/i.test(f.what)), []);
-  ok("strongest and weakest are the highest and lowest grids, 0% counts, a tie gets one label, no Strongest under 25%, equal grids have none");
+  ok("strongest and weakest are the highest and lowest grids, 0% counts, a tie at the top or bottom gets NO label, no Strongest under 25%, equal grids have none");
 }
 
 // --- one spot against the whole grid ---

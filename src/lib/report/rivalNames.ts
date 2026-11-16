@@ -11,7 +11,12 @@ export const sameShop = (a: string, b: string): boolean => {
   if (!x || !y) return false;
   if (x === y) return true;
   const [short, long] = x.length <= y.length ? [x, y] : [y, x];
-  return short.length >= 7 && long.includes(short);
+  if (short.length >= 7 && long.includes(short)) return true;
+  // FIX 19 item 9: a listing's name often carries a tag line after its brand ("T.C. Detailing - Ceramic Coatings & Paint Protection Film"); AI answers name the same shop with another
+  // tag ("T.C. Detailing & Coatings"). Names are the same shop when the brand before the tag line (at least 10 letters) starts the other name. (AI answers carry no listing id.)
+  const head = (n: string) => compactShop(n.split(/\s+[-–—|:]\s+|,\s+/)[0]);
+  const hx = head(a), hy = head(b);
+  return (hx.length >= 10 && y.startsWith(hx)) || (hy.length >= 10 && x.startsWith(hy));
 };
 
 /** Rows of {name, named} with each shop once: the best-counted row's name, the larger count (answers naming it under either name), the same denominator. */

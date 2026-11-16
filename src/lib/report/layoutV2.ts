@@ -6,7 +6,7 @@ import { wentLiveOn } from "../pr/pressLine.ts";
 import { mergeRivals, notACompetitor } from './rivalNames.ts';
 import { plainAttributeWords, isOwnServiceIdea, isOffTradeCategory, isAttributeIdea } from './gbpPart.ts';
 import { workMonthHtml, workDateLabel, dedupeWorkList } from './workDate.ts';
-import {lateTrackingLine,renderFirstLook} from './firstLook.ts';
+import {firstLookDate,lateTrackingLine,renderFirstLook} from './firstLook.ts';
 import {marketRank,basedOn,homeFirst} from './serviceRanks.ts';
 import {cleanPriorities,internalWording} from './clientCopy.ts';
 import {visibilityScore,moveOf,type ScoreKey} from './visibilityScore.ts';
@@ -246,7 +246,7 @@ function cardValues(r:ClientReport,aiOn:boolean):PlatformCard[]{
   const aNow=at&&at.of>0?pct(at.hits,at.of):null;
   const aBefore=at?.before!=null&&at.before>0&&(at.beforeOf??0)>0?pct(at.before,at.beforeOf!):null;
   const cards:PlatformCard[]=[
-    {key:"google",name:"Google search",icon:ICONS.google,line:"of your searches on page 1",value:gNow,before:gPair.length===gChecked?gBefore:null,change:gNow!=null&&gBefore!=null&&gNowPair!=null&&gPair.length===gChecked?pointsWords(gNow,gBefore):""},
+    {key:"google",name:"Google search",icon:ICONS.google,line:sum&&gChecked===sum.tracked?`of your ${gChecked} tracked searches on page 1`:`of the ${gChecked} searches with a Google reading, on page 1`,value:gNow,before:gPair.length===gChecked?gBefore:null,change:gNow!=null&&gBefore!=null&&gNowPair!=null&&gPair.length===gChecked?pointsWords(gNow,gBefore):""},
     {key:"map",name:"SE&#82;P top 3 map",tag:"Google map box",icon:ICONS.map,line:"of searches in the top 3",value:mNow,before:mPair.length===mapRead.length?mBefore:null,change:mNow!=null&&mBefore!=null&&mNowPair!=null&&mPair.length===mapRead.length?pointsWords(mNow,mBefore):""},
     {key:"area",name:"Map grids",tag:"Google Maps",icon:ICONS.area,line:"of map spots in the top 3, averaged over your grids",value:areaNow,before:prs.length===pics.length?areaBefore:null,change:areaNow!=null&&areaBefore!=null&&areaNowPair!=null&&prs.length===pics.length?pointsWords(areaNow,areaBefore):""},
   ];
@@ -255,9 +255,11 @@ function cardValues(r:ClientReport,aiOn:boolean):PlatformCard[]{
 }
 function platformCardsHtml(r:ClientReport,o:{ai:unknown;aiOn:boolean}):string{
   // FIX 17 stage 6: a card with no reading for the month says where the first results are when the page shows them (a first look or a starting baseline), never "Not measured" beside numbers.
-  const none=r.firstLook?'First results are shown above':'Not meas&#117;red this month';
-  const cards=cardValues(r,o.aiOn);
-  return `<section id="platformCards" data-platform-cards="${cards.length}"><h2>Where you show up</h2><div class="platforms" data-count="${cards.length}">${cards.map(c=>`<div class="platform" data-report-key="platform.${c.key}" data-platform="${c.key}"${c.value==null?'':` data-percent="${c.value}"`}><div class="pn"><span class="pi">${c.icon}</span>${c.name.includes("&#")?c.name:E(c.name)}</div>${c.tag?`<div class="ptag">${E(c.tag)}</div>`:""}${c.value==null?`<div class="pv none">${none}</div>`:`<div class="pv">${c.value}%</div><div class="pbar" role="img" aria-label="${c.value}%"><span style="width:${c.value}%"></span></div><div class="pl">${E(c.line)}</div>${c.change?`<div class="pc">${E(c.change)}</div>`:""}`}</div>`).join("")}</div></section>`;
+  // FIX 19 item 3: "shown above" only for a card whose kind of result IS in the first look (ranks: Google search, Google map box; AI answers). Map grids are never in a first look: they start in the next report.
+  const cards=cardValues(r,o.aiOn),fl=r.firstLook,nextName=r.next.monthLabel.replace(/\s+\d{4}$/,'');
+  const inFirstLook=(key:string)=>!!fl&&(key==='google'?fl.ranks.some(k=>k.google):key==='map'?fl.ranks.some(k=>k.map):key==='ai'?fl.ai.length>0:false);
+  const noneText=(key:string)=>inFirstLook(key)?'First results are shown above':fl?`${({google:'Google search results',map:'Map box results',area:'Map grids',ai:'AI answers'} as Record<string,string>)[key]??'These results'} start in the ${E(nextName)} report`:'Not meas&#117;red this month';
+  return `<section id="platformCards" data-platform-cards="${cards.length}"><h2>Where you show up</h2><div class="platforms" data-count="${cards.length}">${cards.map(c=>`<div class="platform" data-report-key="platform.${c.key}" data-platform="${c.key}"${c.value==null?'':` data-percent="${c.value}"`}><div class="pn"><span class="pi">${c.icon}</span>${c.name.includes("&#")?c.name:E(c.name)}</div>${c.tag?`<div class="ptag">${E(c.tag)}</div>`:""}${c.value==null?`<div class="pv none">${noneText(c.key)}</div>`:`<div class="pv">${c.value}%</div><div class="pbar" role="img" aria-label="${c.value}%"><span style="width:${c.value}%"></span></div><div class="pl">${E(c.line)}</div>${c.change?`<div class="pc">${E(c.change)}</div>`:""}`}</div>`).join("")}</div></section>`;
 }
 
 export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[] { return buildSections(input).sections; }
@@ -281,6 +283,8 @@ export function reportLeftOut(input: ClientReport): LeftOut[] {
 }
 /** A grid under this share of spots in the top 3 is "weak" beside a search that is top 3 from the shop's own spot (FIX 18 R3), and "Strongest" needs at least STRONGEST_MIN. */
 export const GRID_NOTE_BELOW=70,STRONGEST_MIN=25;
+/** A finished-work line about AI tools (checks, comparisons, sources). */
+export const AI_WORK_LINE=/\bAI\b|ChatGPT|Gemini/;
 const SECTION_NAMES: Record<string, string> = { overview: "At a glance", platformCards: "Where you show up", onpageWork: "Progress We Made For You", baselineSetup: "Your core services", wins: "Wins", honest: "The honest part", next: "Next priorities", marketShare: "Results by service and city", rankings: "Where you show up on Google", mapGrid: "Map", analytics: "Visits and leads", search: "Google search", pr: "Press release and links", gbp: "Your Google listing", ai: "AI", aiKeywords: "AI answers for your main searches" };
 
 function buildSections(input: ClientReport): { sections: IdSection[]; left: LeftOut[]; r: ClientReport } {
@@ -346,7 +350,11 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
     return !why;
   });
   const extraWork=(r.custom?.extraWork??[]).filter(x=>{const line=methodFreeText(E(x.text));if(workWords.has(line))return false;workWords.add(line);return true;});
-  const workItems=work.map(w=>`<li data-report-key="work.${E(w.id)}">${E(cloudDone(w.line,w.kind))}<span class="work-date">${E(workDateLabel(w))}</span></li>`).concat(extraWork.map((x,i)=>`<li data-report-key="work.extra.${i}">${E(x.text)}<span class="work-date">${E(x.date)}</span></li>`));
+  // FIX 19 item 3: AI tracking began after this report month (a first look with AI answers): an AI work line is dated when the AI work happened (the month of the first AI checks), never
+  // the report month, which would read as October AI results.
+  const firstAi=late?.ai.length?Math.min(...late.ai.map(a=>a.at)):null,aiStartsLater=firstAi!=null&&new Date(firstAi).toLocaleDateString('en-CA',{timeZone:'America/Los_Angeles'}).slice(0,7)>r.month;
+  const workDated=(w:{line:string;doneOn:string;startedMonth?:string})=>aiStartsLater&&AI_WORK_LINE.test(w.line)?firstLookDate(firstAi!):workDateLabel(w);
+  const workItems=work.map(w=>`<li data-report-key="work.${E(w.id)}">${E(cloudDone(w.line,w.kind))}<span class="work-date">${E(workDated(w))}</span></li>`).concat(extraWork.map((x,i)=>`<li data-report-key="work.extra.${i}">${E(x.text)}<span class="work-date">${E(x.date)}</span></li>`));
   add("onpageWork","Our work","Progress We Made For You",workItems.length?`<ul class="check">${workItems.join("")}</ul>`:empty("No finished work was recorded for this month."));
   const setup=r.setup;
   const serviceResults=(setup?.services??[]).map(service=>({service,...corePositions(service,r)})).sort((a,b)=>b.win-a.win);
@@ -381,14 +389,16 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
   if (pics.length) {
     // FIX 17 stage 3: strongest and weakest are the highest and lowest share among this month's grids, a 0% grid included, and only when the grids differ (all equal: neither).
     const inMonth=pics.filter(p=>p.now.day.slice(0,7)===r.month && p.now.shareTop3!=null),shares=inMonth.map(p=>p.now.shareTop3 as number),hi=Math.max(...shares),lo=Math.min(...shares);
-    const strongPic=hi>lo&&hi>=STRONGEST_MIN?inMonth.find(p=>p.now.shareTop3===hi):undefined,weakPic=hi>lo?inMonth.find(p=>p.now.shareTop3===lo):undefined;
+    // FIX 19 item 1: a tie at the top or the bottom labels NO grid (the 5-reader read: "Weakest" on one of three 2% grids is arbitrary). Only a grid that is alone at the top (and at a real level) is Strongest, alone at the bottom Weakest.
+    const only=(v:number)=>inMonth.filter(p=>p.now.shareTop3===v);
+    const strongPic=hi>lo&&hi>=STRONGEST_MIN&&only(hi).length===1?only(hi)[0]:undefined,weakPic=hi>lo&&only(lo).length===1?only(lo)[0]:undefined;
     // "Starting point" only when the scan is in the client's starting month (Precision: June is the starting month, the October scan is not the starting point)
     const startMonth=r.startedOn?.slice(0,7);
     const anyAfter=pics.some(p=>p.now.day.slice(0,7)<=r.month&&comparableGrids(p.before,p.now));
     add("mapGrid","The map","Where you show on the Google map",`<p class="sub">Each square is one map check.${anyAfter?" Before and after use matching grids.":""}</p><div class="grids">${pics.map(p=>{
       const preview=p.now.day.slice(0,7)>r.month;
       const before=!preview && comparableGrids(p.before,p.now)?p.before:null;
-      // FIX 18 R11: ONE grid is "Strongest" and ONE is "Weakest" (the first of a tie), and "Strongest" only at a real level (STRONGEST_MIN%: a 2% grid is not strong).
+      // FIX 19 item 1 (was FIX 18 R11): at most ONE grid is "Strongest" and ONE "Weakest", only when it is alone at that share (a tie is labelled on none), and "Strongest" only at a real level (STRONGEST_MIN%: a 2% grid is not strong).
       const strong=p===strongPic,weak=p===weakPic;
       const tags=[...(main(r,p.keyword)?['<span class="gtag main">Main search</span>']:[]),...(strong?['<span class="gtag best">Strongest</span>']:[]),...(weak?['<span class="gtag weak">Weakest</span>']:[])].join(" ");
       const one=(s:PicScan,label:string)=>`<div><div class="dt"><b>${label}</b> · ${day(s.day)}<br>Top 3: ${s.shareTop3==null?"not available yet":`${s.shareTop3}%${s.spots?` (${top3Spots(s)} of ${s.spots} spots)`:""}`}</div>${grid(s,p.keyword)}</div>`;
@@ -653,7 +663,7 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   const glossaryEdits = (edits:Record<string,unknown> | undefined) => Object.fromEntries(Object.entries(edits??{}).filter(([key])=>/^glossary(?:Label|Title|Entry\.)/.test(key)&&!key.startsWith("glossaryEntry.cloud%20links")&&!key.startsWith("glossaryEntry.search%20visibility")));
   const finalGlossary=automaticCopy||!glossary?glossary:reportCopy(glossary,glossaryEdits(r.custom?.clientContent??r.custom?.content) as never,glossaryEdits(r.custom?.draftContent) as never).html;
   const result=clientResultText(part2Toc(html).replace("<!--report:glossary-->",finalGlossary),r.setup?.services.map(s=>s.name)).replace(/—|&mdash;|&#8212;/g,",");
-  const finished=internalCatalog ? part2Toc(catalogHtml).replace("<!--report:glossary-->",glossary) : clientPresentationHtml(workMonthHtml(dedupeWorkList(clientWorkVolumeHtml(result))),r.startedOn,r.month,gone.includes('search')?undefined:r.search?.period,leadPromise(r,gone.includes('analytics')?null:r.analytics),!gone.includes('marketShare')&&!!r.marketShare&&!r.marketShare.scorePending,!gone.includes('ai')&&!!r.ai,!gone.includes('analytics')&&r.analytics&&((r.analytics.leadEvents?.length??0)>0||r.analytics.leads!=null)?leadRateWords(r.analytics).detail:undefined,page1Words(r.rankings?.summary),r.publicationCampaigns?.some(c=>c.campaignMonth===r.month&&c.placements.length>0),!!r.aiOff);
+  const finished=internalCatalog ? part2Toc(catalogHtml).replace("<!--report:glossary-->",glossary) : clientPresentationHtml(workMonthHtml(dedupeWorkList(clientWorkVolumeHtml(result))),r.startedOn,r.month,gone.includes('search')?undefined:r.search?.period,leadPromise(r,gone.includes('analytics')?null:r.analytics),!gone.includes('marketShare')&&!!r.marketShare&&!r.marketShare.scorePending,!gone.includes('ai')&&!!r.ai,!gone.includes('analytics')&&r.analytics&&((r.analytics.leadEvents?.length??0)>0||r.analytics.leads!=null)?leadRateWords(r.analytics).detail:undefined,page1Words(r.rankings?.summary),r.publicationCampaigns?.some(c=>c.campaignMonth===r.month&&c.placements.length>0),!!r.aiOff,!!r.firstLook);
   const aiClean=r.aiOff&&!internalCatalog?stripAiHtml(finished,t=>hasAiTrace(r.client?.name?t.split(r.client.name).join(' '):t)):finished;
   // The last pass: inside one card or section a sentence that repeats an earlier one exactly is left out (never reworded; the owner headline is still a token here).
   // Pointers to parts of the page are checked again here: the AI guard above can remove a part (an AI-off client's "Your October baseline in AI answers") that a

@@ -20,7 +20,7 @@ const page = (...parts: string[]) => `<!doctype html><html><head><title>Test Sho
 const good = () =>
   page(
     sec(1, "At a glance", `<div class="tiles">${tile("People who clicked from Google", "412", "up")}${tile("Leads from Google visits", "31")}${tile("Search visibility", "47<small> /100</small>", "up 3 points")}${tile("AI answers that named you", "8<small> of 24</small>")}</div>`),
-    `<section id="platformCards"><h2>Where you show up</h2><div class="platforms">${card("Google search", 33, "of your searches on page 1", "up 10 points")}${card("SE&#82;P top 3 map", 40, "of searches in the top 3", "up 5 points")}${card("Map grids", 55, "of map spots in the top 3", "up 5 points")}${card("AI answers", 33, "of answers name you", "up 8 points")}</div></section>`,
+    `<section id="platformCards"><h2>Where you show up</h2><div class="platforms">${card("Google search", 33, "of your 12 tracked searches on page 1", "up 10 points")}${card("SE&#82;P top 3 map", 40, "of searches in the top 3", "up 5 points")}${card("Map grids", 55, "of map spots in the top 3", "up 5 points")}${card("AI answers", 33, "of answers name you", "up 8 points")}</div></section>`,
     sec(2, "Your services", tbl(["Service", "Google", "Google map"], [["Window Tinting", "#4", "#1"], ["Ceramic Coating", "Not in the top 20", "#2"]])),
     sec(3, "Wins", `<div class="cards">${win("#1", "Top shop on the Google map", "Window tinting: #1 on the Google map.")}${win("#4", "First page of Google", "Window tinting: #4 on Google.")}</div>`),
     sec(4, "The honest part", `<div class="down"><ul><li>Top 3 on the Google map: 1, from 2</li></ul><div class="row"><b>Why</b><span>Clicks went from 405 to 412.</span></div></div>`),
@@ -70,7 +70,7 @@ ok("a consistent report has no findings");
 
 // --- 1. impossible points change (Precision: 24% "up 50 points") ---
 {
-  const f = gate(good().replace("of your searches on page 1</div><div class=\"pc\">up 10 points", "of your searches on page 1</div><div class=\"pc\">up 50 points"));
+  const f = gate(good().replace("of your 12 tracked searches on page 1</div><div class=\"pc\">up 10 points", "of your 12 tracked searches on page 1</div><div class=\"pc\">up 50 points"));
   assert.ok(has(f, /Google search card shows 33% and "up 50 points".*-17%/), JSON.stringify(f));
   const g = gate(good().replace("up 5 points</div></div><div class=\"platform\"><div class=\"pn\"><span class=\"pi\"><svg></svg></span>Map grids", "down 70 points</div></div><div class=\"platform\"><div class=\"pn\"><span class=\"pi\"><svg></svg></span>Map grids"));
   assert.ok(has(g, /top 3 map card shows 40% and "down 70 points".*110%/), JSON.stringify(g));

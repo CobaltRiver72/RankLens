@@ -75,6 +75,9 @@ const PLAIN_STEPS: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^(?:weekly updates:\s*)?(?:prepare|start|publish)\b[^.]*?\b(?:google )?(?:listing )?posts?\b(?: on your google listing)?(?: about (.+?))?\.?$/i, (m) => `Publish a new post on your Google listing every week${m[1] ? ` about ${m[1]}` : ""}.`],
   [/^(?:compare|review|benchmark) your (?:\w+ )?listing (?:with|against) (?:real |the )?(?:competing|leading|top) (?:shops|businesses)\.?$/i, () => "Use what we found about the top shops to close the gaps on your Google listing."],
   [/^review (?:the )?hidden (?:business|website|service)(?: and (?:business|website|service))? information on (.+?)\.?$/i, (m) => `Add the behind-the-scenes business details Google reads to ${m[1]}.`],
+  // FIX 19 item 8 (Mr. Dentless): the plan's "Improve website access and missing-page responses" in owner words
+  [/^improve (?:the |your )?(?:website|site) access and (?:missing-page responses?|pages that no longer exist)\.?$/i, () => "Fix pages that no longer open."],
+  [/^improve (?:the |your )?(?:website|site) access\.?$/i, () => "Make sure visitors and Google can reach your website."],
   [/^choose fitting new types\.?$/i, () => ""],
   [/^check technical issues before making fixes\.?$/i, () => "Fix the technical problems we found on your website."],
   [/^add suitable hidden website information and fix technical issues for your services\.?$/i, () => "Add the behind-the-scenes details Google reads on your service pages and fix the technical problems we found."],
@@ -110,6 +113,8 @@ const TASKS: [string, RegExp][] = [
   ["listing-competitors", /(?:compar|benchmark|top shops|competing|leading shops|rival)/i],
   ["listing-posts", /\bposts?\b/i],
   ["listing-services", /\b(?:services?|categor(?:y|ies))\b/i],
+  // FIX 19 item 7: "Review your Google listing for car audio and window tinting" is the listing's services looked over (no word "services" in it): the same task as "Developed a new services structure"
+  ["listing-services", /^\s*(?:we (?:will )?)?review (?:your|the) (?:google (?:business )?(?:profile|listing)|listing) (?:for|against)\b/i],
 ];
 const IS_LISTING = /\b(?:google (?:business )?(?:profile|listing)|your (?:\w+ ){0,2}listing)\b/i;
 const TASKS_SITE: [string, RegExp][] = [

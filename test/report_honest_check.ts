@@ -77,10 +77,10 @@ const q = (query: string, clicks: number, branded: boolean) => ({ query, clicks,
 {
   // Fick's: the name searches lost 28, the service searches gained 14, the site lost 14
   const r = withSearch(186, 200, { previousQueryRows: [q("fick's detailing", 120, true), q("window tint auburn", 80, false)], queryRows: [q("fick's detailing", 92, true), q("window tint auburn", 94, false)], previousPageRows: [], pageRows: [] });
-  assert.equal(searchDecline(r).why, "Searches for your shop's name fell from 120 to 92 clicks. Searches for your services rose from 80 to 94 clicks. These are the searches Search Console lists by name; it leaves some out, so they are not all of your clicks. Together those two lost 14 clicks.");
+  assert.equal(searchDecline(r).why, "Searches for your shop's name fell from 120 to 92 clicks. Searches for your services rose from 80 to 94 clicks. These count each month's top searches (this month's are in the Top searches table); they are not all of your clicks. Together those two lost 14 clicks.");
   // no offsetting segment: the old sentence stays
   const plain = withSearch(80, 100, { previousQueryRows: [q("fick's detailing", 20, true), q("window tint auburn", 40, false)], queryRows: [q("fick's detailing", 12, true), q("window tint auburn", 40, false)], previousPageRows: [], pageRows: [] });
-  assert.equal(searchDecline(plain).why, "Searches for your shop's name fell from 20 to 12 clicks. Searches for your services held steady. These are the searches Search Console lists by name; it leaves some out, so they are not all of your clicks.");
+  assert.equal(searchDecline(plain).why, "Searches for your shop's name fell from 20 to 12 clicks. Searches for your services held steady. These count each month's top searches (this month's are in the Top searches table); they are not all of your clicks.");
   // a page that lost more than the whole site did
   const page = withSearch(186, 200, { queryRows: [], previousQueryRows: [], previousPageRows: [{ page: "https://x.invalid/", clicks: 60, impressions: 600, position: 2 }], pageRows: [{ page: "https://x.invalid/", clicks: 40, impressions: 400, position: 2 }, { page: "https://x.invalid/b/", clicks: 6, impressions: 60, position: 4 }] });
   assert.match(searchDecline(page).why, /lost 20 clicks, more than the 14 the whole site lost, because other pages gained\./);
@@ -115,7 +115,7 @@ const q = (query: string, clicks: number, branded: boolean) => ({ query, clicks,
 
 // --- a real page: the honest part of a drop, drawn and checked end to end ---
 {
-  const r = withSearch(70, 100, { queryRows: [q("shop name", 40, true), q("window tint", 30, false)], previousQueryRows: [q("shop name", 50, true), q("window tint", 50, false)], previousPageRows: [], pageRows: [] });
+  const r = withSearch(70, 100, { queryRows: [q("shop name", 40, true), q("window tint", 30, false)], topQueries: [q("shop name", 40, true), q("window tint", 30, false)], previousQueryRows: [q("shop name", 50, true), q("window tint", 50, false)], previousPageRows: [], pageRows: [] });
   const html = renderReportHtml(r);
   const lines = printedLines(html);
   const why = lines.find((l) => /^Why /.test(l))!;
