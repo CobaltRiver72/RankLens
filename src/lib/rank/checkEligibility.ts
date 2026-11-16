@@ -33,6 +33,6 @@ export function checkLocationProblem(c: any, project: any, tracked: readonly any
   return null;
 }
 export function eligibleCheck(c: any, project: any, tracked: readonly any[]): boolean {
-  return !c.error && !c.suspect && tracked.some((k) => rosterKey(k.query) === rosterKey(c.keyword) && k.status !== "retired") && !checkLocationProblem(c, project, tracked);
+  return !c.error && !c.suspect && c.asideAt == null && tracked.some((k) => rosterKey(k.query) === rosterKey(c.keyword) && k.status !== "retired") && !checkLocationProblem(c, project, tracked);
 }
 export const eligibleChecks = (checks: readonly any[], project: any, tracked: readonly any[]) => checks.filter((c) => eligibleCheck(c, project, tracked));

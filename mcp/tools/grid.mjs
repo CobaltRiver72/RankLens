@@ -4,6 +4,7 @@
 //   grid_competitors    READ. Per competitor over the newest scan: their four numbers and where they beat the client.
 //   import_grid_scan    WRITE (free). Bring in a scan made in another tool (BrightLocal): dry run by default, confirm: true writes.
 //   set_grid_scan_aside WRITE (free, reversible). Set a scan aside (kept, hidden from every read and number) or bring it back. Only when asked. (Deleting a scan is the owner's, in the app only: no MCP tool.)
+//   rescore_grid_scans  WRITE (free, undoable). Re-score stored scans so the client is matched by its listing id first, then its website (a listing that links to another site was counted as a competitor). Dry run: before/after %.
 //   set_grid_schedule   WRITE (spends over time). The grid's size/spacing/zoom and which keywords are scanned on their own, each weekly,
 //                       every 2 weeks or monthly (OFF by default; the old `weekly` list still works).
 // A scan takes a few minutes (DataForSEO's standard queue): start it, then read it back with grid_results.
@@ -320,6 +321,46 @@ export function registerGridTools(server) {
       }
       const r = await market(`grid/aside?client=${q(p)}&id=${encodeURIComponent(scanId)}&aside=${aside ? 1 : 0}${aside && reason ? `&reason=${encodeURIComponent(reason)}` : ""}`, { method: "POST" });
       return json({ project: projectRef(p), dryRun: false, wrote: !!r.changed, aside: !!r.aside, scan: { id: r.scan.id, keyword: r.scan.keyword, at: iso(r.scan.startedAt), ...sourceOf(r.scan), ...asideOf(r.scan) }, setAsideForThisKeyword: r.setAsideCount, note: r.changed ? (aside ? "Set aside: kept in the store, hidden from the numbers, comparisons, trends and reports. Bring it back with aside: false." : "Brought back: it counts again.") : `It was already ${aside ? "set aside" : "in use"}: nothing changed.` });
+    }),
+  );
+
+  server.registerTool(
+    "rescore_grid_scans",
+    {
+      title: "Re-score stored map grid scans for the right 'you'",
+      description:
+        "FREE (nothing is asked of Google or DataForSEO: it re-reads what is stored). When a shop's Google listing links to a DIFFERENT website than the client's (DecoTinting: listing → tintamerica.com), the scan could not tell which pin was the shop's own: it was counted as a competitor and the scan read 0% where the real figures were 96% and 24%. This matches the client by its listing id first (the cid from the client's Maps link, or a place id you pass), then by its website, and rewrites the client's rank at each point from the businesses each point stored. The old ranks are kept (a log), so it can be undone. Without confirm: true this is a DRY RUN: it lists each scan with the share of the top 3, found-at %, average rank and total rank BEFORE and AFTER, how many points change, how it matched and the website the matched listing has. With confirm: true it applies. undo: true puts a scan back to the ranks it had before its last re-score. A sister branch on the same website is not 'you' when the listing id is known. BrightLocal imports are left alone (they hold no businesses per point). A scan set aside or still running is not listed. Arguments: project; scanIds or keyword (default: every scan of the client); cid / placeId (default: the client's cid from its pin or Maps link); confirm; undo.",
+      inputSchema: {
+        project: PROJECT,
+        scanIds: z.array(z.string().min(1)).max(500).optional().describe("Only these scans (grid_results lists the ids). Default: every scan of the client (or of `keyword`)."),
+        keyword: z.string().min(1).optional().describe("Only this grid keyword's scans."),
+        cid: z.string().min(3).max(40).optional().describe("The client's Google cid (digits), when the project has none saved. Default: the client's pin or Maps link."),
+        placeId: z.string().min(3).max(80).optional().describe("The client's Google place id (ChIJ…), for scans that keyed businesses by it."),
+        confirm: z.boolean().optional().describe("true: really rewrite the ranks. Without it only the before/after is shown."),
+        undo: z.boolean().optional().describe("true: put the named scans back to the ranks they had before their last re-score (needs scanIds)."),
+      },
+    },
+    guarded(async ({ project, scanIds, keyword, cid, placeId, confirm, undo }) => {
+      const p = await resolveProject(project);
+      const body = { ...(scanIds ? { scanIds } : {}), ...(cid ? { cid } : {}), ...(placeId ? { placeId } : {}) };
+      if (undo) {
+        if (!scanIds?.length) throw new Error("undo needs the scanIds to put back.");
+        const r = await market(`grid/rescore?client=${q(p)}&undo=1`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        return json({ project: projectRef(p), undo: true, restored: r.restored, scans: r.scans, summary: `${r.restored} scan${r.restored === 1 ? "" : "s"} put back to the ranks they had before the re-score.` });
+      }
+      const r = await market(`grid/rescore?client=${q(p)}${keyword ? `&keyword=${encodeURIComponent(rosterKey(keyword))}` : ""}${confirm ? "&confirm=1" : ""}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const word = r.dryRun ? "would change" : "changed";
+      return json({
+        project: projectRef(p),
+        dryRun: !!r.dryRun,
+        wrote: !r.dryRun && r.scansChanged > 0,
+        matchedClientBy: { cid: r.who.cid, placeId: r.who.placeId, domain: r.who.domain },
+        scansRead: r.scansRead,
+        scansChanged: r.scansChanged,
+        noMatch: r.skippedNoMatch,
+        scans: r.scans,
+        summary: `${r.scansRead} scan${r.scansRead === 1 ? "" : "s"} read, ${r.scansChanged} ${word}${r.skippedNoMatch ? `, ${r.skippedNoMatch} with no business matching the client` : ""}.${r.dryRun && r.scansChanged ? " Nothing was changed. Call again with confirm: true to apply (undo: true with scanIds puts them back)." : ""}`,
+      });
     }),
   );
 

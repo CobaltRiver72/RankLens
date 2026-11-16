@@ -10,6 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import { normalizeDomain } from "../projectDomain.ts";
+import { wrappedDomain } from "../serp/goto.ts";
 
 export interface KeywordCompetitor {
   domain: string;
@@ -50,7 +51,8 @@ const FORUM_RE = /forum|motorsclub|ownersclub|bimmerpost|autogeek/;
 
 /** The registrable-ish domain a result belongs to, normalised the way the app keys clients. */
 export function domainOf(it: { domain?: string; url?: string }): string | undefined {
-  return normalizeDomain(it.domain) ?? normalizeDomain(it.url);
+  // A result wrapped as google.com/goto?url=... belongs to the site it points to (FIX 21), not to google.com.
+  return wrappedDomain(it) ?? normalizeDomain(it.domain) ?? normalizeDomain(it.url);
 }
 
 export function isDirectory(domain: string): boolean {

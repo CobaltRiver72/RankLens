@@ -82,6 +82,7 @@ import { registerReportCustomTools } from "./tools/reportCustom.mjs";
 import { registerReportTemplateTools } from "./tools/reportTemplates.mjs";
 import { registerSmallGapTools } from "./tools/smallGaps.mjs";
 import { registerRecoverChecksTools } from "./tools/recoverChecks.mjs";
+import { registerSerpAsideTools } from "./tools/serpAside.mjs";
 import { registerCompetitorBacklinkTools } from "./tools/competitorBacklinks.mjs";
 import { registerKeywordGapTools } from "./tools/keywordGap.mjs";
 import { registerCompetitorResearchTools } from "./tools/competitorResearch.mjs";
@@ -1224,6 +1225,7 @@ registerReportTemplateTools(server);
 registerClientPackageTools(server);
 registerSmallGapTools(server);
 registerRecoverChecksTools(server);
+registerSerpAsideTools(server);
 
 export { server };
 

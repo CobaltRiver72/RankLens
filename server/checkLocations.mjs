@@ -9,7 +9,7 @@ export async function reviewCheckLocations({ store, readTables, serpJobs = null,
     byClient.get(k.projectId).push(k);
   }
   const checks = [];
-  for (const r of store.db.prepare("SELECT id, project, keyword, location, asked_location FROM serp_check WHERE suspect IS NULL").all()) {
+  for (const r of store.db.prepare("SELECT id, project, keyword, location, asked_location FROM serp_check WHERE suspect IS NULL AND aside_at IS NULL").all()) {
     if (client && r.project !== client) continue;
     const p = projects.get(r.project);
     if (!p) continue;

@@ -53,7 +53,7 @@ const hasBox = (c: BoxCheck): boolean => !!c.itemTypes?.includes("ai_overview") 
 export function aiBoxKeywords(keywords: readonly { query: string; location?: string }[], checks: readonly BoxCheck[]): Set<string> {
   const last = new Map<string, BoxCheck>();
   for (const c of checks) {
-    if (!c || c.error || c.suspect || (c.device && c.device !== "desktop")) continue;
+    if (!c || c.error || c.suspect || (c as { asideAt?: unknown }).asideAt != null || (c.device && c.device !== "desktop")) continue;
     const key = aiBoxKey({ query: c.keyword, location: c.locationName });
     const have = last.get(key);
     if (!have || c.checkedAt > have.checkedAt) last.set(key, c);

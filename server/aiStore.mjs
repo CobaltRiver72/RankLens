@@ -329,6 +329,13 @@ function create(db, file) {
       });
     },
 
+    /** Every run of a client whose cycle time is in [from, to], any status, light columns only (no answers): the input of src/lib/ai/cycles.ts. */
+    cycleRuns(client, { from = 0, to = Date.now() + 1 } = {}) {
+      return prep("SELECT platform, cycle_at, kind, prompt_id, prompt_kind, status, created_at, done_at FROM ai_run WHERE client = ? AND cycle_at BETWEEN ? AND ? ORDER BY cycle_at, platform")
+        .all(String(client), from, to)
+        .map((r) => ({ platform: r.platform, cycleAt: r.cycle_at, kind: r.kind, promptId: r.prompt_id, promptKind: r.prompt_kind ?? null, status: r.status, createdAt: r.created_at, doneAt: r.done_at ?? null }));
+    },
+
     /** Runs already stored for a client since a time (any status): what the planner needs to see what is missing. */
     existing(client, since) {
       return prep("SELECT prompt_id, platform, sample, kind, cycle_at, status FROM ai_run WHERE client = ? AND (cycle_at >= ? OR created_at >= ?)").all(String(client), since, since).map((r) => ({ promptId: r.prompt_id, platform: r.platform, sample: r.sample, kind: r.kind, cycleAt: r.cycle_at, status: r.status }));

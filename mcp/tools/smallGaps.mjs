@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { rosterKey } from "../../src/lib/rank/types.ts";
+import { asideNote } from "../../src/lib/serp/aside.ts";
 import { CLAUDE, clock, writeTables } from "../vaultWrite.mjs";
 import { DAY, DRY_RUN, EVIDENCE, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { authedFetch } from "../vaultSource.mjs";
@@ -130,13 +131,14 @@ export function registerSmallGapTools(server) {
         kind: z.enum(["organic", "maps", "finder"]).optional(),
         days: z.number().int().min(1).max(365).optional().describe("Default 30."),
         limit: z.number().int().min(1).max(500).optional().describe("Most recent N (default 100)."),
+        includeSetAside: z.boolean().optional().describe("Also list checks that were SET ASIDE (kept but left out of every number: a broken check). Default false; the answer says how many were left out. Each listed one carries setAside: { at, reason, by }."),
       },
     },
-    guarded(async ({ project, keyword, kind = "organic", days = 30, limit = 100 }) => {
+    guarded(async ({ project, keyword, kind = "organic", days = 30, limit = 100, includeSetAside = false }) => {
       const p = await resolveProject(project);
       // The server answers the OLDEST 5,000 checks of the period; past that, a shorter period is read so the newest are never the ones dropped.
       const CAP = 5000;
-      const read = (d) => market(`checks?client=${q(p.id)}&kind=${kind}&days=${d}&items=4${keyword ? `&keyword=${q(rosterKey(keyword))}` : ""}`);
+      const read = (d) => market(`checks?client=${q(p.id)}&kind=${kind}&days=${d}&items=4${keyword ? `&keyword=${q(rosterKey(keyword))}` : ""}${includeSetAside ? "&includeSetAside=1" : ""}`);
       let span = days;
       let r = await read(span);
       while ((r.checks?.length ?? 0) >= CAP && span > 1) {
@@ -152,7 +154,8 @@ export function registerSmallGapTools(server) {
         ...(span < days ? { note: `More than ${CAP} checks in the last ${days} days: only the last ${span} days were read.` } : {}),
         total: r.checks?.length ?? 0,
         returned: rows.length,
-        checks: rows.map((c) => ({ id: c.id, keyword: c.keyword, location: c.location, device: c.device, depth: c.depth, checkedAt: iso(c.checkedAt), first: firstResultOf(c) })),
+        ...asideNote(r.setAsideCount ?? 0, includeSetAside),
+        checks: rows.map((c) => ({ id: c.id, keyword: c.keyword, location: c.location, device: c.device, depth: c.depth, checkedAt: iso(c.checkedAt), first: firstResultOf(c), ...(c.asideAt != null ? { setAside: { at: iso(c.asideAt), reason: c.asideReason ?? null, by: c.asideBy ?? null } } : {}) })),
       });
     }),
   );

@@ -9,6 +9,8 @@
 // Pure: the server and the MCP load it.
 // ---------------------------------------------------------------------------
 
+import { wrappedDomain } from "../serp/goto.ts";
+
 export interface SerpItemLike {
   type?: string;
   rankGroup?: number;
@@ -52,7 +54,8 @@ const nameKey = (raw: string | undefined | null): string => String(raw ?? "").to
 
 function ownHost(it: SerpItemLike, domain: string): boolean {
   if (!domain) return false;
-  const h = host(it.domain || it.url);
+  // A result wrapped as google.com/goto?url=... is the site it points to (FIX 21).
+  const h = wrappedDomain(it) ?? host(it.domain || it.url);
   return !!h && (h === domain || h.endsWith(`.${domain}`));
 }
 

@@ -76,6 +76,12 @@ export function createChangeLog(deps) {
     } catch {
       scanAsides = [];
     }
+    let checkAsides = [];
+    try {
+      checkAsides = store ? store.checkAsideLog(clientId) : [];
+    } catch {
+      checkAsides = [];
+    }
     let scanDeletes = [];
     try {
       scanDeletes = store ? store.deleteLog(clientId) : [];
@@ -146,6 +152,7 @@ export function createChangeLog(deps) {
       serpJobs,
       scans,
       scanAsides,
+      checkAsides,
       scanDeletes,
       imports,
       gbpEvents,

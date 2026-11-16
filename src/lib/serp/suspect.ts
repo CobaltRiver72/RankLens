@@ -218,3 +218,31 @@ export function assessMaps(c: { items: readonly RankedItem[]; previous: readonly
   const reason = `only ${got} businesses came back from ${type === "finder" ? "the More businesses list" : "Google Maps"}, ${was} the time before`;
   return (c.earlierSuspects ?? 0) >= ACCEPT_AFTER_SUSPECTS ? { accepted: `unusual (${reason}) but it held after ${c.earlierSuspects} checks, so it is taken as real` } : { suspect: reason };
 }
+
+/**
+ * The broken check of 28-31 Oct 2026 (FIX 21): Google reported 0 results for the search, and most of the results it did list are shops from other
+ * states. Judged on the check ALONE: no good check before it is needed (a one-off run over stored history has to say so for every check in a
+ * broken streak, and the "accept after two in a row" rule must not turn the third and fourth day into real answers).
+ *
+ *   `broken`  : resultsCount === 0 and at least two of the results that name a state name another one, more than name the check's own.
+ *   `heldBack`: resultsCount === 0 but the results do not say they are from elsewhere (nothing names a state): not flagged, listed for a person to judge.
+ * null for a check Google gave a normal answer for (resultsCount missing or above 0).
+ */
+export function zeroResultsVerdict(c: { resultsCount?: number | null; locationName: string; items: readonly RankedItem[] }): { broken: string } | { heldBack: string } | null {
+  if (c.resultsCount !== 0) return null;
+  const home = locationState(c.locationName);
+  const top = organic(c.items).filter((i) => (i.rankGroup as number) <= 10);
+  let other = 0;
+  let own = 0;
+  const seen = new Set<string>();
+  for (const it of top) {
+    const named = statesNamed(it);
+    if (home && named.has(home)) own++;
+    else if (named.size) {
+      other++;
+      for (const n of named) seen.add(n);
+    }
+  }
+  if (home && other >= 2 && other > own) return { broken: `Google reported 0 results for this search and ${other} of the top ${top.length} results name another state (${[...seen].slice(0, 3).join(", ")}), not ${home}` };
+  return { heldBack: `Google reported 0 results for this search but the results do not clearly come from another state (${other} name another state, ${own} name ${home ?? "the check's own"})` };
+}

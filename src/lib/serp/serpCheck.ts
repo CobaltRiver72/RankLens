@@ -36,6 +36,7 @@ import { DEFAULT_SERP_DEPTH, LEGACY_SERP_DEPTH, compactSerpItems, normalizeSerpD
 import { projectDomain } from "@/lib/projectDomain";
 import { pullVaultNow } from "@/lib/vault";
 import { cityNameLabel } from "@/lib/serp/point";
+import { wrappedDomain } from "@/lib/serp/goto";
 
 export type ProgressFn = (pct: number, msg: string) => void;
 
@@ -822,7 +823,9 @@ export function isDomainMatch(
 ): boolean {
   const target = projectDomain ? normalizeHost(projectDomain) : "";
   if (target) {
-    const host = item.domain ? normalizeHost(item.domain) : item.url ? normalizeHost(item.url) : undefined;
+    // A result wrapped as google.com/goto?url=... is the site it points to (FIX 21).
+    const wrapped = wrappedDomain(item);
+    const host = wrapped ?? (item.domain ? normalizeHost(item.domain) : item.url ? normalizeHost(item.url) : undefined);
     if (host && (host === target || host.endsWith(`.${target}`))) return true;
   }
   if ((item.type === "local_pack" || item.type === "local_services") && identity) {

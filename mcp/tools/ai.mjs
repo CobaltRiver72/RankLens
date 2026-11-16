@@ -185,6 +185,64 @@ export function registerAiTools(server) {
   );
 
   server.registerTool(
+    "ai_cycles",
+    {
+      title: "The AI rounds a client has, per tool",
+      description:
+        "Read-only (FIX 21). Every AI round (cycle) stored for a client in a period, per AI tool (ChatGPT, Gemini, AI Mode, Claude, Perplexity…): the cycle id, the dates (the cycle time, when its first run was queued, when its last answer arrived), how many prompts it asked and answered, how many runs and answers, how many runs are still waiting or failed, and whether the round is FULL (nothing waiting, nothing failed, and it asked as many prompts as that tool's biggest round in the period). notFullBecause says why not. kind is cycle (the scheduled round, the one a report reads), daily or manual; scope is prompts (the client's saved prompts) or keywords (its tracked keywords asked as typed). newestFull names the newest full scheduled round of each tool and scope: the one a monthly report should use. Use it to check a report's AI tables against the round they came from (ai_visibility reads only the newest round). month (yyyy-mm, UTC) or from / to (yyyy-mm-dd, both included); default: the last 120 days.",
+      inputSchema: {
+        project: PROJECT,
+        month: z.string().regex(/^\d{4}-\d{2}$/).optional().describe("yyyy-mm (UTC), e.g. 2026-10."),
+        from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("First day, yyyy-mm-dd (with `to`)."),
+        to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Last day, yyyy-mm-dd, included."),
+        platform: z.string().optional().describe("Only this tool (chatgpt, gemini, …)."),
+      },
+    },
+    guarded(async ({ project, month, from, to, platform }) => {
+      const p = await resolveProject(project);
+      let f;
+      let t;
+      if (month) {
+        const [y, m] = month.split("-").map(Number);
+        f = Date.UTC(y, m - 1, 1);
+        t = Date.UTC(y, m, 1) - 1;
+      } else if (from || to) {
+        f = Date.parse(`${from ?? to}T00:00:00Z`);
+        t = Date.parse(`${to ?? from}T23:59:59.999Z`);
+      } else {
+        t = Date.now();
+        f = t - 120 * 86_400_000;
+      }
+      const r = await ai("GET", `cycles?client=${q(p.id)}&from=${f}&to=${t}`);
+      const rows = r.cycles.filter((c) => !platform || c.platform === platform);
+      const out = rows.map((c) => ({
+        cycleId: c.cycleId,
+        platform: c.platform,
+        kind: c.kind,
+        scope: c.scope,
+        cycleAt: iso(c.cycleAt),
+        firstRunAt: iso(c.firstRunAt),
+        lastAnswerAt: iso(c.lastAnswerAt),
+        promptsAsked: c.promptsAsked,
+        promptsAnswered: c.promptsAnswered,
+        runs: c.runs,
+        answers: c.answers,
+        waiting: c.waiting,
+        failed: c.failed,
+        full: c.full,
+        ...(c.notFullBecause ? { notFullBecause: c.notFullBecause } : {}),
+      }));
+      return json({
+        project: projectRef(p),
+        range: { from: iso(f), to: iso(t) },
+        cycles: out,
+        newestFull: (r.newestFull ?? []).filter((id) => !platform || id.startsWith(`${platform}|`)),
+        summary: `${out.length} round${out.length === 1 ? "" : "s"} across ${new Set(out.map((c) => c.platform)).size} tool${new Set(out.map((c) => c.platform)).size === 1 ? "" : "s"}; ${out.filter((c) => c.full).length} full, ${out.filter((c) => !c.full).length} not full.`,
+      });
+    }),
+  );
+
+  server.registerTool(
     "ai_answer",
     {
       title: "One AI answer in full",

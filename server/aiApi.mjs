@@ -5,6 +5,7 @@ import {firstAiLook} from './reportFirstLook.mjs';
 //   GET  /api/ai/settings?client=          the switch and settings as saved, the cost as set, measured prices, what is queued, the key
 //   GET  /api/ai/overview?client=          score cards per platform, the trend, share of voice, what changed
 //   GET  /api/ai/matrix?client=            prompts × platforms for the newest cycle: "named in 2 of 3", the rank, cited
+//   GET  /api/ai/cycles?client=[&from=&to=]   the AI rounds per tool: cycle id, dates, prompts asked / answered, answers, whether full (the report uses the newest full one)
 //   GET  /api/ai/cell?client=&prompt=&platform=   one prompt on one platform: every run with its answer (the drawer)
 //   POST /api/ai/suggest?client=           suggested prompts from the tracked keywords (writes nothing)
 //   POST /api/ai/tick?client=              the normal pass now: read finished answers, queue what is due, post it (never more than the switch and schedule allow)
@@ -41,6 +42,7 @@ import { DEFAULT_TRACKING } from "../src/lib/ai/types.ts";
 import { KEYWORD_COLUMNS, OVERVIEW_KEPT_FROM, keywordsOn } from "../src/lib/ai/keywords.ts";
 import { keywordBoardFor } from "./aiKeywords.mjs";
 import { projectDomain } from "../src/lib/projectDomain.ts";
+import { newestFullCycles, summarizeCycles } from "../src/lib/ai/cycles.ts";
 import { isSandbox } from "./aiProviders.mjs";
 import { readJsonBody } from "./v1Api.mjs";
 import { pageOf } from "./v1Paging.mjs";
@@ -279,6 +281,14 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
           }
         }
         return sendJson(res, 200, { ok: true, prompts: p.aiPrompts ?? [], platforms: plats, cells, cycleAt: cyc.cycleAt, brandPromptIds: [...brandIds(p)] }), true;
+      }
+      // The AI rounds (cycles) per tool with their dates, prompts, answers and whether each is full (src/lib/ai/cycles.ts). Reads only. from / to are ms (default: all).
+      if (req.method === "GET" && path === "/api/ai/cycles") {
+        const { p } = await load(client);
+        const from = Number(url.searchParams.get("from")) || 0;
+        const to = Number(url.searchParams.get("to")) || Date.now() + 1;
+        const cycles = summarizeCycles(store.cycleRuns(p.id, { from, to }));
+        return sendJson(res, 200, { ok: true, from, to, cycles, newestFull: newestFullCycles(cycles).map((c) => c.cycleId) }), true;
       }
       if (req.method === "GET" && path === "/api/ai/cell") {
         const { p } = await load(client);

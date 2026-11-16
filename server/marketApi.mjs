@@ -13,6 +13,11 @@
 // POST /api/market/changes/note?client=&id=   body { note?, reviewed?, action?, annotationId? }: write a note on a change or a day
 // GET  /api/market/preview[?client=&force=1]      what is due now (force: every scheduled keyword) and what it would cost (spends nothing)
 // POST /api/market/run?client=[&force=1]          run what is due for a client now (force: all its scheduled keywords). Spends.
+// GET  /api/market/checks/one?[client=]&id=                       one stored check by id (any state), without its results
+// POST /api/market/checks/aside?client=&id=&aside=1|0[&reason=]   set one Google check (organic or map) aside, or bring it back. Kept, never deleted; asideAt/asideReason/asideBy; logged. Every read drops set-aside checks unless includeSetAside=1.
+// GET  /api/market/checks/broken?[client=]&from=&to=[&kind=]       DRY RUN: the checks the broken-check rule would set aside (Google reported 0 results, most results other states' shops), each with why; and the ones held back
+// POST /api/market/checks/aside-broken?[client=]&from=&to=[&confirm=1]  body { ids? }: without confirm=1 the same list; with it, set those aside (asideBy "auto"). Running it twice sets nothing twice.
+// POST /api/market/checks/reread-goto?[client=]&from=&to=[&confirm=1]   FREE re-read of stored results wrapped as google.com/goto?url=...: the site each points to, and the client's rank before and after. Without confirm=1 only the list.
 // POST /api/market/recover-checks[?confirm=1]      FREE: Google checks bought but lost (errored, task id kept, last 29 days): read again by task id and stored as good checks. Without confirm=1 only the count.
 //
 // Where checks are run from (docs/LOCAL-AND-AI-PLAN.md, L0):
@@ -35,6 +40,7 @@
 // POST /api/market/grid/delete?client=&id=&confirm=DELETE   DELETE a map grid scan (the owner's own exception, grid scans only, the app only: refused from the MCP). Logged.
 // GET  /api/market/grid/running?client=       every scan running for the client, each with its points answered of the grid's points (ONE light read: the Map grid table's per-row "Scanning 23/81" bars)
 // POST /api/market/grid/seen?client=&keywords=a|b (or &all=1)   the owner opened these keywords on the Map grid screen: their "New" light goes out (a scan that finished after this moment is New again). The app only: refused from the MCP.
+// POST /api/market/grid/rescore?client=[&id=|keyword=&cid=&placeId=&confirm=1|&undo=1]  body { scanIds?, cid?, placeId? }   FREE: re-score stored scans with the right "you" (listing id first, then website); a dry run lists before and after; undo puts the ranks back.
 // POST /api/market/grid/aside?client=&id=&aside=1|0[&reason=]   set a scan aside (kept, hidden everywhere, with a reason) or bring it back. Never deletes. Logged in the Change Log.
 // GET  /api/market/grid/scan?client=&id=            one scan: every point's rank, the businesses ranked, who owns the map
 // Every shop in the area (phase L3; the monthly pull SPENDS, only for clients whose "All shops nearby" switch is on):
@@ -99,6 +105,10 @@ import { createGeocoder } from "./geocode.mjs";
 import { gbpCompare, gbpGap, keywordsOf } from "./gbpTracker.mjs";
 import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
 import { eligibleLatest } from "./eligibleLatest.mjs";
+import { findBrokenChecks, rereadGoto, setBrokenAside } from "./serpAside.mjs";
+import { rescoreScans } from "./gridRescore.mjs";
+import { clientCid } from "../src/lib/client/listingId.ts";
+import { projectDomain } from "../src/lib/projectDomain.ts";
 import { reportRankResults } from "./reportRankResults.mjs";
 import {firstRankLook} from './reportFirstLook.mjs';
 import { reportData, reportOptions, reportGridOptions } from "./reportData.mjs";
@@ -248,24 +258,73 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         if (!needClient()) return true;
         const project = readProject ? await readProject(client) : null;
         const tracked = readTables ? (await readTables(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === client) : [];
-        return sendJson(res, 200, { ok: true, checks: project ? eligibleLatest(store, project, tracked, { items: Number(url.searchParams.get("items")) || 30, kind: kindOf(url) }) : [] }), true;
+        return sendJson(res, 200, { ok: true, checks: project ? eligibleLatest(store, project, tracked, { items: Number(url.searchParams.get("items")) || 30, kind: kindOf(url), includeSetAside: url.searchParams.get("includeSetAside") === "1" }) : [], setAsideCount: store.checkAsideCount(client) }), true;
       }
       if (req.method === "GET" && p === "/api/market/history") {
         if (!needClient()) return true;
         const keyword = url.searchParams.get("keyword");
         if (!keyword) return sendJson(res, 400, { ok: false, code: "keyword-required" }), true;
-        return sendJson(res, 200, { ok: true, checks: store.history(client, keyword, { from: now() - days(url, 90) * DAY, to: now(), location: opt(url, "location"), device: opt(url, "device"), kind: kindOf(url) }) }), true;
+        return sendJson(res, 200, { ok: true, checks: store.history(client, keyword, { from: now() - days(url, 90) * DAY, to: now(), location: opt(url, "location"), device: opt(url, "device"), kind: kindOf(url), includeSetAside: url.searchParams.get("includeSetAside") === "1" }), setAsideCount: store.checkAsideCount(client) }), true;
       }
       if (req.method === "GET" && p === "/api/market/positions") {
         if (!needClient()) return true;
         const keyword = url.searchParams.get("keyword");
         const domains = (url.searchParams.get("domains") || "").split(",").map((d) => d.trim()).filter(Boolean).slice(0, 20);
         if (!keyword || !domains.length) return sendJson(res, 400, { ok: false, code: "keyword-and-domains-required" }), true;
-        return sendJson(res, 200, { ok: true, points: store.positions(client, keyword, domains, { from: now() - days(url, 90) * DAY, to: now(), location: opt(url, "location"), device: opt(url, "device") }) }), true;
+        return sendJson(res, 200, { ok: true, points: store.positions(client, keyword, domains, { from: now() - days(url, 90) * DAY, to: now(), location: opt(url, "location"), device: opt(url, "device"), includeSetAside: url.searchParams.get("includeSetAside") === "1" }) }), true;
       }
       if (req.method === "GET" && p === "/api/market/checks") {
         if (!needClient()) return true;
-        return sendJson(res, 200, { ok: true, checks: store.checksBetween(client, { from: now() - days(url, 30) * DAY, to: now(), kind: kindOf(url), keyword: opt(url, "keyword"), items: Math.min(Number(url.searchParams.get("items")) || 20, 100) }) }), true;
+        return sendJson(res, 200, { ok: true, checks: store.checksBetween(client, { from: now() - days(url, 30) * DAY, to: now(), kind: kindOf(url), keyword: opt(url, "keyword"), items: Math.min(Number(url.searchParams.get("items")) || 20, 100), includeSetAside: url.searchParams.get("includeSetAside") === "1" }), setAsideCount: store.checkAsideCount(client) }), true;
+      }
+      // --- Google checks set aside, broken checks, goto-wrapped results (FIX 21; server/serpAside.mjs, src/lib/serp/aside.ts). None of it spends or calls a provider. ---
+      const rangeOf = () => ({ from: Number(url.searchParams.get("from")) || 0, to: Number(url.searchParams.get("to")) || now() });
+      /** project id → the client's own domain, for the clients a range covers (one client, or all). */
+      const domainsOf = async () => {
+        const tables = readTables ? await readTables(["project"]) : {};
+        return Object.fromEntries((tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && (!client || x.id === client)).map((x) => [x.id, projectDomain(x)]).filter(([, d]) => d));
+      };
+      /** Put the vault's latest row for each of these keywords back to the newest check that still counts (a set-aside check must not stay "latest" there). */
+      const repairLatest = async (rows) => {
+        if (!scheduler?.repairLatest) return null;
+        const seen = new Set();
+        const keys = rows.filter((r) => (r.kind ?? "organic") === "organic" && !seen.has(`${r.client}|${r.keyword}|${r.location}|${r.device}`) && seen.add(`${r.client}|${r.keyword}|${r.location}|${r.device}`));
+        return keys.length ? await scheduler.repairLatest(keys.map((r) => ({ projectId: r.client, keyword: r.keyword, location: r.location, device: r.device }))).catch((e) => ({ error: String(e?.message || e) })) : null;
+      };
+      if (req.method === "GET" && p === "/api/market/checks/one") {
+        const c = store.checkById(url.searchParams.get("id") || "", { items: 0 });
+        if (!c || (client && c.project !== client)) return sendJson(res, 404, { ok: false, code: "no-such-check", message: "That check isn't in the store (for this client)." }), true;
+        return sendJson(res, 200, { ok: true, check: c }), true;
+      }
+      if (req.method === "POST" && p === "/api/market/checks/aside") {
+        const id = url.searchParams.get("id") || "";
+        const aside = url.searchParams.get("aside") !== "0";
+        const r = store.setCheckAside(id, aside, { reason: url.searchParams.get("reason"), by: fromMcp(req) ? "claude" : "you", at: now() });
+        if (r.error === "notfound") return sendJson(res, 404, { ok: false, code: "no-such-check", message: "That check isn't in the store." }), true;
+        if (r.error === "errored") return sendJson(res, 409, { ok: false, code: "check-errored", message: "That check failed and has no answer to count: there is nothing to set aside." }), true;
+        const c = store.checkById(id, 0);
+        const vault = r.changed ? await repairLatest([{ client: c.project, keyword: c.keyword, location: c.location, device: c.device, kind: c.kind }]) : null;
+        return sendJson(res, 200, { ok: true, changed: r.changed, aside, check: r.check, kind: c.kind, setAsideForClient: store.checkAsideCount(c.project), ...(vault ? { vault } : {}) }), true;
+      }
+      if (req.method === "GET" && p === "/api/market/checks/broken") {
+        const { from, to } = rangeOf();
+        return sendJson(res, 200, { ok: true, ...findBrokenChecks(store, { project: client, from, to, kind: kindOf(url) }) }), true;
+      }
+      if (req.method === "POST" && p === "/api/market/checks/aside-broken") {
+        const { from, to } = rangeOf();
+        const body = await readBody(req);
+        const found = findBrokenChecks(store, { project: client, from, to, kind: kindOf(url) });
+        const ids = Array.isArray(body?.ids) ? body.ids.map(String) : null;
+        const list = ids ? found.found.filter((f) => ids.includes(f.checkId)) : found.found;
+        if (url.searchParams.get("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, ...found, found: list, wouldSetAside: list.length }), true;
+        const r = setBrokenAside(store, list, { by: "auto", at: now() });
+        const vault = await repairLatest(r.rows);
+        return sendJson(res, 200, { ok: true, dryRun: false, ...r, scanned: found.scanned, heldBack: found.heldBack, ...(vault ? { vault } : {}) }), true;
+      }
+      if (req.method === "POST" && p === "/api/market/checks/reread-goto") {
+        const { from, to } = rangeOf();
+        const r = rereadGoto(store, { project: client, from, to, domains: await domainsOf(), dryRun: url.searchParams.get("confirm") !== "1", by: fromMcp(req) ? "claude" : "you", at: now() });
+        return sendJson(res, 200, { ok: true, ...r }), true;
       }
       if (req.method === "GET" && p === "/api/market/changes") {
         if (!needClient()) return true;
@@ -722,6 +781,19 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           if (r.error === "no-such-scan") return sendJson(res, 404, { ok: false, code: "no-such-scan", message: "That scan isn't in the store." }), true;
           if (r.error === "running") return sendJson(res, 409, { ok: false, code: "scan-running", message: "A scan that is still running can't be set aside: wait for it to finish." }), true;
           return sendJson(res, 200, { ok: true, changed: r.changed, aside, scan: r.scan, setAsideCount: store.asideCount(client, r.scan.keyword) }), true;
+        }
+        // Re-score stored scans for the right "you" (server/gridRescore.mjs): match the client by its listing id (cid / place id) first, then its website. FREE. A dry run lists before and after.
+        if (req.method === "POST" && p === "/api/market/grid/rescore") {
+          const body = await readBody(req);
+          const cid = (body?.cid ?? q("cid")) || clientCid(project);
+          const who = { cid: cid ? String(cid) : null, placeId: body?.placeId ? String(body.placeId) : q("placeId") || null, domain: projectDomain(project) ?? null };
+          if (url.searchParams.get("undo") === "1") {
+            const ids = Array.isArray(body?.scanIds) ? body.scanIds.map(String) : q("id") ? [q("id")] : [];
+            const out = ids.map((id) => ({ scanId: id, ...store.undoRescore(client, id, { at: now() }) }));
+            return sendJson(res, 200, { ok: true, undo: true, scans: out, restored: out.filter((x) => x.restored).length }), true;
+          }
+          const r = rescoreScans(store, { client, who, scanIds: Array.isArray(body?.scanIds) ? body.scanIds : q("id") ? [q("id")] : null, keyword: q("keyword") || null, dryRun: q("confirm") !== "1", by: fromMcp(req) ? "claude" : "you", at: now() });
+          return sendJson(res, 200, { ok: true, who: { cid: who.cid, placeId: who.placeId, domain: who.domain }, ...r }), true;
         }
         if (req.method === "GET" && p === "/api/market/grid/scan") {
           const sc = store.scanById(client, q("id") || "");

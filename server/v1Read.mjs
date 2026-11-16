@@ -509,6 +509,8 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
       checkedAt: iso(c.checkedAt),
       source: c.source ?? null,
       ...(c.suspect ? { suspect: true, suspectReason: c.suspect, rechecked: !!c.rechecked } : {}),
+      // A check set aside by a person, Claude or the broken-check detector is kept and said so (a field added, none changed; only seen when asked for).
+      ...(c.asideAt != null ? { setAside: true, asideAt: iso(c.asideAt), asideReason: c.asideReason ?? null, asideBy: c.asideBy ?? null } : {}),
       ...(c.note ? { note: c.note } : {}),
       ...(c.checkUrl ? { checkUrl: c.checkUrl } : {}),
       ...(c.checkedFrom ? { checkedFrom: c.checkedFrom } : {}),

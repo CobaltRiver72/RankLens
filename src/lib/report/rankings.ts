@@ -7,6 +7,7 @@
 import { comparisonProblem, type Measurement } from "./measurement.ts";
 import type { ProfileRank } from "./profiles.ts";
 import { normalizeDomain } from "../projectDomain.ts";
+import { wrappedDomain } from "../serp/goto.ts";
 import { normKey, type SectionSelection } from "./selection.ts";
 
 export interface RankCheck {
@@ -115,7 +116,8 @@ export interface Move {
 }
 
 const plain = (t: unknown) => String(t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
-const domainOf = (it: { domain?: string; url?: string }) => normalizeDomain(it.domain) ?? normalizeDomain(it.url);
+// A result wrapped as google.com/goto?url=... belongs to the site it points to (FIX 21).
+const domainOf = (it: { domain?: string; url?: string }) => wrappedDomain(it) ?? normalizeDomain(it.domain) ?? normalizeDomain(it.url);
 
 export function googlePosition(items: RankCheck["items"], domain: string | null | undefined): number | null {
   const want = normalizeDomain(domain ?? undefined);

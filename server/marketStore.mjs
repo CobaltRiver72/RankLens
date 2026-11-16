@@ -25,6 +25,7 @@ import { OWN_GRID_SOURCES, isImportedSource } from "../src/lib/grid/import.ts";
 import { NO_BUSINESSES_REASON, NO_RESULTS_SHARE, NO_RESULTS_STATUS, noResultsReason } from "../src/lib/grid/noResults.ts";
 import fs from "node:fs";
 import path from "node:path";
+import { wrappedDomain } from "../src/lib/serp/goto.ts";
 import { WORKSPACE_SCHEMA } from "./lmWorkspaceStore.mjs";
 import { mergeCompetitor, summaryOf } from "./competitorLinks.mjs";
 import { whoseWords, wrongSite } from "../src/lib/backlinks/whose.ts";
@@ -388,6 +389,20 @@ export async function openMarketStore(file) {
         /* already there */
       }
     }
+    // A Google check SET ASIDE by a person, Claude or the broken-check detector (FIX 21; src/lib/serp/aside.ts): `aside_at` null = in use, plus who and why.
+    // Kept, never deleted, brought back by clearing it. Every set-aside and bring-back is one row in serp_check_aside_log (the Change Log reads it).
+    for (const col of ["aside_at INTEGER", "aside_reason TEXT", "aside_by TEXT"]) {
+      try {
+        db.exec(`ALTER TABLE serp_check ADD COLUMN ${col}`);
+      } catch {
+        /* already there */
+      }
+    }
+    db.exec("CREATE TABLE IF NOT EXISTS serp_check_aside_log (project TEXT NOT NULL, check_id TEXT NOT NULL, keyword TEXT NOT NULL, kind TEXT NOT NULL, device TEXT NOT NULL, checked_at INTEGER NOT NULL, at INTEGER NOT NULL, aside INTEGER NOT NULL, reason TEXT, by TEXT NOT NULL)");
+    db.exec("CREATE INDEX IF NOT EXISTS serp_check_aside_log_project ON serp_check_aside_log (project, at)");
+    // A goto-wrapped result (google.com/goto?url=...) whose domain was re-read as the site it points to (FIX 21): the old domain is kept here so it can be put back.
+    db.exec("CREATE TABLE IF NOT EXISTS serp_item_goto_log (check_id TEXT NOT NULL, type TEXT NOT NULL, pos INTEGER, old_domain TEXT, new_domain TEXT NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL)");
+    db.exec("CREATE INDEX IF NOT EXISTS serp_item_goto_log_check ON serp_item_goto_log (check_id)");
     // The proof of where a check was really run (docs/LOCAL-AND-AI-PLAN.md, L0): DataForSEO's own `check_url` to open
     // and compare, what we asked (`asked_location`, JSON, with the point it came from) and where it says it ran
     // (`used_location`, JSON), the Google domain, and how many results Google reported.
@@ -435,6 +450,9 @@ export async function openMarketStore(file) {
     // Every set-aside and bring-back, one row each, never changed: the Change Log reads it.
     db.exec("CREATE TABLE IF NOT EXISTS grid_scan_aside_log (client TEXT NOT NULL, scan_id TEXT NOT NULL, keyword TEXT NOT NULL, at INTEGER NOT NULL, aside INTEGER NOT NULL, reason TEXT, by TEXT NOT NULL)");
     db.exec("CREATE INDEX IF NOT EXISTS grid_scan_aside_log_client ON grid_scan_aside_log (client, at)");
+    // A stored scan re-scored for the right "you" (FIX 21; src/lib/grid/rescore.ts): the points' ranks before, kept so it can be put back. One row per re-score.
+    db.exec("CREATE TABLE IF NOT EXISTS grid_rescore_log (client TEXT NOT NULL, scan_id TEXT NOT NULL, keyword TEXT NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, matched_by TEXT, own_keys TEXT, ranks_before TEXT NOT NULL, before_metrics TEXT, after_metrics TEXT, restored_at INTEGER)");
+    db.exec("CREATE INDEX IF NOT EXISTS grid_rescore_log_scan ON grid_rescore_log (scan_id, at)");
     // When the owner last opened each keyword on the Map grid screen (one small row per client and keyword): the "New" light is a scan that finished after it.
     db.exec("CREATE TABLE IF NOT EXISTS grid_seen (client TEXT NOT NULL, keyword TEXT NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY (client, keyword))");
     // A scan's thin points being asked again wider: where that stands (JSON, see grid/metrics.ts Widening).
@@ -563,7 +581,8 @@ function createMarketStore(db, file) {
           continue;
         }
         if (it?.type === "organic" && it.rankGroup != null) {
-          ins.run(String(c.id), "organic", Math.floor(it.rankGroup), host(it.domain || it.url), it.url ? String(it.url).slice(0, 2000) : null, it.title ? String(it.title).slice(0, 300) : null);
+          // A result wrapped as google.com/goto?url=... is stored under the site it points to (FIX 21); its address stays the wrapper.
+          ins.run(String(c.id), "organic", Math.floor(it.rankGroup), wrappedDomain(it) ?? host(it.domain || it.url), it.url ? String(it.url).slice(0, 2000) : null, it.title ? String(it.title).slice(0, 300) : null);
         } else if (it?.type === "local_pack") {
           pack++;
           // The listing's Google id too (contract §15.1: the map pack as LinkMap reads it), with its rating and phone when Google gave them.
@@ -683,6 +702,9 @@ function createMarketStore(db, file) {
     };
   };
 
+  /** A query's "set aside" filter, left out when the caller asks for set-aside checks too (includeSetAside). Every reader of stored Google checks keeps it in by default. */
+  const withAside = (q, includeSetAside) => (includeSetAside ? q.replace(/ AND (?:\w+\.)?aside_at IS NULL/g, "") : q);
+
   const rowOut = (r, withItems) => ({
     id: r.id,
     keyword: r.keyword,
@@ -695,20 +717,21 @@ function createMarketStore(db, file) {
     ...(r.task_id ? { taskId: r.task_id } : {}),
     ...(r.error ? { error: r.error } : {}),
     ...(r.suspect ? { suspect: r.suspect } : {}),
+    ...(r.aside_at != null ? { asideAt: r.aside_at, asideReason: r.aside_reason ?? null, asideBy: r.aside_by ?? "you" } : {}),
     ...(r.note ? { note: r.note } : {}),
     ...proofOut(r),
     ...(withItems ? { items: itemsOf(r.id, withItems) } : {}),
   });
 
   /** The latest good check per keyword + location + device for a client, with its items, and the one before it (for "moved"). */
-  function latest(project, { items = 30, kind = "organic" } = {}) {
+  function latest(project, { items = 30, kind = "organic", includeSetAside = false } = {}) {
     const rows = prep(
-      `SELECT * FROM serp_check c WHERE project = ? AND kind = ? AND error IS NULL AND suspect IS NULL AND checked_at = (
-         SELECT MAX(checked_at) FROM serp_check x WHERE x.project = c.project AND x.kind = c.kind AND x.keyword = c.keyword AND x.location = c.location AND x.device = c.device AND x.error IS NULL AND x.suspect IS NULL)
-       ORDER BY keyword`,
+      withAside(`SELECT * FROM serp_check c WHERE project = ? AND kind = ? AND error IS NULL AND suspect IS NULL AND aside_at IS NULL AND checked_at = (
+         SELECT MAX(checked_at) FROM serp_check x WHERE x.project = c.project AND x.kind = c.kind AND x.keyword = c.keyword AND x.location = c.location AND x.device = c.device AND x.error IS NULL AND x.suspect IS NULL AND x.aside_at IS NULL)
+       ORDER BY keyword`, includeSetAside),
     ).all(String(project), kind);
     return rows.map((r) => {
-      const prev = prep("SELECT * FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NULL AND checked_at < ? ORDER BY checked_at DESC LIMIT 1").get(
+      const prev = prep(withAside("SELECT * FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NULL AND aside_at IS NULL AND checked_at < ? ORDER BY checked_at DESC LIMIT 1", includeSetAside)).get(
         r.project,
         r.kind,
         r.keyword,
@@ -730,13 +753,13 @@ function createMarketStore(db, file) {
   }
 
   /** Every check of one keyword between two times (ms), oldest first. */
-  function history(project, keyword, { from = 0, to = Date.now(), location = null, device = null, items = 20, limit = 400, kind = "organic" } = {}) {
+  function history(project, keyword, { from = 0, to = Date.now(), location = null, device = null, items = 20, limit = 400, kind = "organic", includeSetAside = false } = {}) {
     const rows = prep(
       // The NEWEST `limit` checks, oldest first: with ORDER BY checked_at LIMIT the cap cut off the newest days.
-      `SELECT * FROM (SELECT * FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND checked_at BETWEEN ? AND ?
-         AND (? IS NULL OR location = ?) AND (? IS NULL OR device = ?) ORDER BY checked_at DESC LIMIT ?) ORDER BY checked_at`,
+      withAside(`SELECT * FROM (SELECT * FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND checked_at BETWEEN ? AND ? AND aside_at IS NULL
+         AND (? IS NULL OR location = ?) AND (? IS NULL OR device = ?) ORDER BY checked_at DESC LIMIT ?) ORDER BY checked_at`, includeSetAside),
     ).all(String(project), kind, kwKey(keyword), from, to, location, location, device, device, limit);
-    const later = prep("SELECT 1 FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND checked_at > ? AND error IS NULL AND suspect IS NULL LIMIT 1");
+    const later = prep("SELECT 1 FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND checked_at > ? AND error IS NULL AND suspect IS NULL AND aside_at IS NULL LIMIT 1");
     return rows.map((r) => ({ ...rowOut(r, items), ...(r.suspect ? { rechecked: !!later.get(r.project, r.kind, r.keyword, r.location, r.device, r.checked_at) } : {}) }));
   }
 
@@ -745,20 +768,20 @@ function createMarketStore(db, file) {
    * case) and device when they are given, else of any. With every item and its `itemTypes` (what Google showed, so a check made before People Also
    * Ask and the featured snippet were kept can be told from one that showed none).
    */
-  function newestCheck(project, keyword, { location = null, device = null, kind = "organic" } = {}) {
+  function newestCheck(project, keyword, { location = null, device = null, kind = "organic", includeSetAside = false } = {}) {
     const loc = location ? String(location).toLowerCase() : null;
     const r = prep(
-      `SELECT * FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND error IS NULL AND suspect IS NULL
-         AND (? IS NULL OR lower(location) = ?) AND (? IS NULL OR device = ?) ORDER BY checked_at DESC LIMIT 1`,
+      withAside(`SELECT * FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND error IS NULL AND suspect IS NULL AND aside_at IS NULL
+         AND (? IS NULL OR lower(location) = ?) AND (? IS NULL OR device = ?) ORDER BY checked_at DESC LIMIT 1`, includeSetAside),
     ).get(String(project), kind, kwKey(keyword), loc, loc, device, device);
     return r ? { ...rowOut(r, 100), itemTypes: r.item_types ? String(r.item_types).split(",") : [] } : null;
   }
 
   /** Each named domain's best organic position in every check of a keyword (null = not in the results read). */
-  function positions(project, keyword, domains, { from = 0, to = Date.now(), location = null, device = null } = {}) {
+  function positions(project, keyword, domains, { from = 0, to = Date.now(), location = null, device = null, includeSetAside = false } = {}) {
     const checks = prep(
-      `SELECT id, checked_at, depth, location, device FROM serp_check WHERE project = ? AND kind = 'organic' AND keyword = ? AND error IS NULL AND suspect IS NULL AND checked_at BETWEEN ? AND ?
-         AND (? IS NULL OR location = ?) AND (? IS NULL OR device = ?) ORDER BY checked_at`,
+      withAside(`SELECT id, checked_at, depth, location, device FROM serp_check WHERE project = ? AND kind = 'organic' AND keyword = ? AND error IS NULL AND suspect IS NULL AND aside_at IS NULL AND checked_at BETWEEN ? AND ?
+         AND (? IS NULL OR location = ?) AND (? IS NULL OR device = ?) ORDER BY checked_at`, includeSetAside),
     ).all(String(project), kwKey(keyword), from, to, location, location, device, device);
     const want = [...new Set(domains.map((d) => host(d)).filter(Boolean))];
     const q = prep("SELECT domain, MIN(pos) AS pos FROM serp_item WHERE check_id = ? AND type = 'organic' GROUP BY domain");
@@ -816,8 +839,8 @@ function createMarketStore(db, file) {
       `SELECT c.keyword AS keyword, c.checked_at AS at,
               (SELECT COUNT(*) FROM serp_item i WHERE i.check_id = c.id AND i.type = 'organic') AS n
          FROM serp_check c
-        WHERE c.project = ? AND c.kind = 'organic' AND c.error IS NULL AND c.suspect IS NULL
-          AND c.checked_at = (SELECT MAX(d.checked_at) FROM serp_check d WHERE d.project = c.project AND d.kind = 'organic' AND d.error IS NULL AND d.suspect IS NULL AND d.keyword = c.keyword)`,
+        WHERE c.project = ? AND c.kind = 'organic' AND c.error IS NULL AND c.suspect IS NULL AND c.aside_at IS NULL
+          AND c.checked_at = (SELECT MAX(d.checked_at) FROM serp_check d WHERE d.project = c.project AND d.kind = 'organic' AND d.error IS NULL AND d.suspect IS NULL AND d.aside_at IS NULL AND d.keyword = c.keyword)`,
     ).all(String(project));
     const by = new Map();
     for (const r of rows) {
@@ -843,7 +866,7 @@ function createMarketStore(db, file) {
     const rows = prep(
       `SELECT i.cid, i.place_id, i.title, i.address, i.lat, i.lng, i.rating, i.votes, i.category, i.domain, i.phone, c.checked_at
          FROM serp_item i JOIN serp_check c ON c.id = i.check_id
-        WHERE c.project = ? AND c.kind = 'maps' AND c.error IS NULL AND c.suspect IS NULL AND i.type = 'maps' AND i.lat IS NOT NULL AND i.lng IS NOT NULL
+        WHERE c.project = ? AND c.kind = 'maps' AND c.error IS NULL AND c.suspect IS NULL AND c.aside_at IS NULL AND i.type = 'maps' AND i.lat IS NOT NULL AND i.lng IS NOT NULL
         ORDER BY c.checked_at DESC LIMIT 20000`,
     ).all(String(project));
     const out = new Map();
@@ -890,8 +913,8 @@ function createMarketStore(db, file) {
     const rows = prep(
       `SELECT c.keyword, c.location, c.checked_at AS at, EXISTS (SELECT 1 FROM serp_item i WHERE i.check_id = c.id AND i.type = 'ai_overview') AS box
          FROM serp_check c
-        WHERE c.project = ? AND c.kind = 'organic' AND c.device = 'desktop' AND c.error IS NULL AND c.suspect IS NULL
-          AND c.checked_at = (SELECT MAX(d.checked_at) FROM serp_check d WHERE d.project = c.project AND d.kind = 'organic' AND d.keyword = c.keyword AND d.location = c.location AND d.device = 'desktop' AND d.error IS NULL AND d.suspect IS NULL)`,
+        WHERE c.project = ? AND c.kind = 'organic' AND c.device = 'desktop' AND c.error IS NULL AND c.suspect IS NULL AND c.aside_at IS NULL
+          AND c.checked_at = (SELECT MAX(d.checked_at) FROM serp_check d WHERE d.project = c.project AND d.kind = 'organic' AND d.keyword = c.keyword AND d.location = c.location AND d.device = 'desktop' AND d.error IS NULL AND d.suspect IS NULL AND d.aside_at IS NULL)`,
     ).all(String(project));
     for (const r of rows) out.set(`${r.keyword}|${String(r.location).toLowerCase()}`, { checkedAt: r.at, box: !!r.box });
     return out;
@@ -899,7 +922,7 @@ function createMarketStore(db, file) {
 
   /** The latest good check of one keyword + location + device before a time (or now), with ALL its results, for judging the next one. */
   function lastGood(project, keyword, location, device, before = Infinity, kind = "organic") {
-    const r = prep("SELECT * FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NULL AND checked_at < ? ORDER BY checked_at DESC LIMIT 1").get(
+    const r = prep("SELECT * FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NULL AND aside_at IS NULL AND checked_at < ? ORDER BY checked_at DESC LIMIT 1").get(
       String(project),
       kind,
       kwKey(keyword),
@@ -912,13 +935,95 @@ function createMarketStore(db, file) {
 
   /** How many suspect checks sit right before a time (no good check between them and it) for one keyword + location + device. */
   function suspectsBefore(project, keyword, location, device, before, kind = "organic") {
-    const good = prep("SELECT MAX(checked_at) AS at FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NULL AND checked_at < ?").get(String(project), kind, kwKey(keyword), String(location), device, before);
+    const good = prep("SELECT MAX(checked_at) AS at FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NULL AND aside_at IS NULL AND checked_at < ?").get(String(project), kind, kwKey(keyword), String(location), device, before);
     return prep("SELECT COUNT(*) AS n FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NOT NULL AND checked_at > ? AND checked_at < ?").get(String(project), kind, kwKey(keyword), String(location), device, good?.at ?? 0, before).n;
+  }
+
+  // --- A Google check SET ASIDE (FIX 21; src/lib/serp/aside.ts) -------------------------------------------------
+
+  /** One stored check by id (any state: in use, set aside, suspect, errored), with its results. null when there is none. */
+  function checkById(id, { items = 100 } = {}) {
+    const r = prep("SELECT * FROM serp_check WHERE id = ?").get(String(id));
+    return r ? { ...rowOut(r, items), project: r.project, kind: r.kind ?? "organic", itemTypes: r.item_types ? String(r.item_types).split(",") : [] } : null;
+  }
+
+  /**
+   * Set one check aside (kept, hidden from every number; asideBy says who) or bring it back. Nothing is deleted: the check, its results and its flag
+   * history stay. A check the scheduler flagged `suspect` is already out and is left as it is. An errored check has nothing to count and is refused.
+   * Every change is one row in serp_check_aside_log. Returns { check, changed } or { error: "notfound" | "errored" }.
+   */
+  function setCheckAside(id, aside, { reason = null, by = "you", at = Date.now() } = {}) {
+    const r = prep("SELECT * FROM serp_check WHERE id = ?").get(String(id));
+    if (!r) return { error: "notfound" };
+    if (r.error) return { error: "errored" };
+    const why = aside && reason ? String(reason).trim().slice(0, 300) || null : null;
+    if (!!aside === (r.aside_at != null)) return { check: rowOut(r), changed: false };
+    db.exec("BEGIN");
+    try {
+      if (aside) prep("UPDATE serp_check SET aside_at = ?, aside_reason = ?, aside_by = ? WHERE id = ?").run(Math.floor(at), why, String(by), r.id);
+      else prep("UPDATE serp_check SET aside_at = NULL, aside_reason = NULL, aside_by = NULL WHERE id = ?").run(r.id);
+      prep("INSERT INTO serp_check_aside_log (project, check_id, keyword, kind, device, checked_at, at, aside, reason, by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(r.project, r.id, r.keyword, r.kind ?? "organic", r.device, r.checked_at, Math.floor(at), aside ? 1 : 0, why, String(by));
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    return { check: rowOut(prep("SELECT * FROM serp_check WHERE id = ?").get(r.id)), changed: true };
+  }
+
+  /** Every set-aside and bring-back of a client's Google checks, oldest first (the Change Log reads it). */
+  const checkAsideLog = (project) =>
+    prep("SELECT check_id, keyword, kind, device, checked_at, at, aside, reason, by FROM serp_check_aside_log WHERE project = ? ORDER BY at, rowid").all(String(project)).map((r) => ({ checkId: r.check_id, keyword: r.keyword, kind: r.kind, device: r.device, checkedAt: r.checked_at, at: r.at, aside: !!r.aside, reason: r.reason ?? null, by: r.by }));
+
+  /** How many of a client's Google checks are set aside now (all clients when `project` is null). */
+  const checkAsideCount = (project = null) => Number(prep("SELECT COUNT(*) AS n FROM serp_check WHERE aside_at IS NOT NULL AND (? IS NULL OR project = ?)").get(project ? String(project) : null, project ? String(project) : null).n);
+
+  /**
+   * The checks the broken-check detector may judge: good ones (not errored, not suspect, not already set aside) in a time range, any client when
+   * `project` is null, oldest first, with their results and what Google reported. `kind` organic | maps.
+   */
+  function checksToJudge({ project = null, from = 0, to = Date.now(), kind = "organic", items = 100 } = {}) {
+    return prep("SELECT * FROM serp_check WHERE (? IS NULL OR project = ?) AND kind = ? AND error IS NULL AND suspect IS NULL AND aside_at IS NULL AND checked_at BETWEEN ? AND ? ORDER BY project, checked_at, keyword")
+      .all(project ? String(project) : null, project ? String(project) : null, kind, from, to)
+      .map((r) => ({ ...rowOut(r, items), project: r.project, kind: r.kind ?? "organic" }));
+  }
+
+  /**
+   * Re-read the results of stored organic checks for goto-wrapped addresses (google.com/goto?url=...): which of the check's own results are wrapped, and the
+   * domain each points to. Reads only. `rows`: [{ checkId, pos, url, domain }] of the wrapped results.
+   */
+  function wrappedResults({ project = null, from = 0, to = Date.now() } = {}) {
+    return prep(
+      `SELECT i.check_id AS check_id, i.pos AS pos, i.url AS url, i.domain AS domain, c.project AS project, c.keyword AS keyword, c.device AS device, c.checked_at AS checked_at
+         FROM serp_item i JOIN serp_check c ON c.id = i.check_id
+        WHERE i.type = 'organic' AND i.url LIKE '%google.%/goto%' AND (? IS NULL OR c.project = ?) AND c.checked_at BETWEEN ? AND ? AND c.error IS NULL ORDER BY c.project, c.checked_at, i.pos`,
+    ).all(project ? String(project) : null, project ? String(project) : null, from, to);
+  }
+  /** Write the re-read domains (each: { checkId, pos, url, oldDomain, newDomain }); the old one is kept in serp_item_goto_log. Returns how many results changed. */
+  function applyWrappedDomains(rows, { by = "claude", at = Date.now() } = {}) {
+    const upd = prep("UPDATE serp_item SET domain = ? WHERE check_id = ? AND type = 'organic' AND pos = ? AND url = ? AND (domain IS NOT ? OR domain IS NULL)");
+    const log = prep("INSERT INTO serp_item_goto_log (check_id, type, pos, old_domain, new_domain, at, by) VALUES (?, 'organic', ?, ?, ?, ?, ?)");
+    let n = 0;
+    db.exec("BEGIN");
+    try {
+      for (const r of rows) {
+        const res = upd.run(r.newDomain, r.checkId, r.pos, r.url, r.newDomain);
+        if (res.changes > 0) {
+          log.run(r.checkId, r.pos, r.oldDomain ?? null, r.newDomain, Math.floor(at), String(by));
+          n += res.changes;
+        }
+      }
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    return n;
   }
 
   /** Flag a check as suspect (kept, never deleted). Returns false when there is no such check or it is already flagged. */
   function markSuspect(id, reason) {
-    const r = prep("UPDATE serp_check SET suspect = ? WHERE id = ? AND suspect IS NULL").run(String(reason).slice(0, 500), String(id));
+    const r = prep("UPDATE serp_check SET suspect = ? WHERE id = ? AND suspect IS NULL AND aside_at IS NULL").run(String(reason).slice(0, 500), String(id));
     return r.changes > 0;
   }
 
@@ -956,7 +1061,7 @@ function createMarketStore(db, file) {
    * with their results. A row's position only grows as checks are added, so a check mirrored in late (made earlier, stored now) is still after it.
    */
   function organicChecksAfter(cursor, { since = 0, limit = 5000 } = {}) {
-    return prep("SELECT rowid AS rid, * FROM serp_check WHERE rowid > ? AND checked_at >= ? AND kind = 'organic' AND error IS NULL AND suspect IS NULL ORDER BY rowid LIMIT ?")
+    return prep("SELECT rowid AS rid, * FROM serp_check WHERE rowid > ? AND checked_at >= ? AND kind = 'organic' AND error IS NULL AND suspect IS NULL AND aside_at IS NULL ORDER BY rowid LIMIT ?")
       .all(Number(cursor) || 0, Number(since) || 0, limit)
       .map((r) => ({ ...rowOut(r, 100), rid: r.rid, project: r.project }));
   }
@@ -972,7 +1077,7 @@ function createMarketStore(db, file) {
 
   /** Every good check of a client from a time on, oldest first, with all results (for reading the changes). */
   function goodChecksSince(project, { from = 0, kind = "organic" } = {}) {
-    return prep("SELECT * FROM serp_check WHERE project = ? AND kind = ? AND error IS NULL AND suspect IS NULL AND checked_at >= ? ORDER BY checked_at").all(String(project), kind, from).map((r) => ({
+    return prep("SELECT * FROM serp_check WHERE project = ? AND kind = ? AND error IS NULL AND suspect IS NULL AND aside_at IS NULL AND checked_at >= ? ORDER BY checked_at").all(String(project), kind, from).map((r) => ({
       id: r.id,
       keyword: r.keyword,
       location: r.location,
@@ -986,10 +1091,10 @@ function createMarketStore(db, file) {
   }
 
   /** Good checks of a client in a time range (for the Competitors view and "who moved when"): results capped per check. */
-  function checksBetween(project, { from = 0, to = Date.now(), kind = "organic", keyword = null, items = 20, limit = 5000 } = {}) {
+  function checksBetween(project, { from = 0, to = Date.now(), kind = "organic", keyword = null, items = 20, limit = 5000, includeSetAside = false } = {}) {
     return prep(
       // The NEWEST `limit` checks, oldest first (a cap used to cut off the newest days of a busy client's report month).
-      `SELECT * FROM (SELECT * FROM serp_check WHERE project = ? AND kind = ? AND error IS NULL AND suspect IS NULL AND checked_at BETWEEN ? AND ? AND (? IS NULL OR keyword = ?) ORDER BY checked_at DESC LIMIT ?) ORDER BY checked_at`,
+      withAside(`SELECT * FROM (SELECT * FROM serp_check WHERE project = ? AND kind = ? AND error IS NULL AND suspect IS NULL AND aside_at IS NULL AND checked_at BETWEEN ? AND ? AND (? IS NULL OR keyword = ?) ORDER BY checked_at DESC LIMIT ?) ORDER BY checked_at`, includeSetAside),
     )
       .all(String(project), kind, from, to, keyword ? kwKey(keyword) : null, keyword ? kwKey(keyword) : null, limit)
       .map((r) => ({ ...rowOut(r, items), itemTypes: r.item_types ? String(r.item_types).split(",") : [] }));
@@ -1299,6 +1404,52 @@ function createMarketStore(db, file) {
     }
     return out;
   }
+  /**
+   * Write re-scored ranks onto a scan's points (`ranks`: [{ row, col, rank }]) and keep the ranks they had in grid_rescore_log, in one transaction.
+   * Only the client's rank changes: the businesses, the keys, the suspect marks and the metrics' other inputs stay. Returns how many points changed.
+   */
+  function rescoreScan(client, scanId, ranks, { by = "claude", at = Date.now(), matchedBy = null, ownKeys = [], beforeMetrics = null, afterMetrics = null } = {}) {
+    const sc = prep("SELECT id, keyword FROM grid_scan WHERE client = ? AND id = ?").get(String(client), String(scanId));
+    if (!sc) return { error: "no-such-scan" };
+    const get = prep("SELECT rank FROM grid_point WHERE scan_id = ? AND row = ? AND col = ?");
+    const upd = prep("UPDATE grid_point SET rank = ? WHERE scan_id = ? AND row = ? AND col = ?");
+    const was = [];
+    db.exec("BEGIN");
+    try {
+      for (const r of ranks) {
+        const cur = get.get(sc.id, r.row, r.col);
+        if (!cur || (cur.rank ?? null) === (r.rank ?? null)) continue;
+        was.push([r.row, r.col, cur.rank ?? null]);
+        upd.run(r.rank ?? null, sc.id, r.row, r.col);
+      }
+      if (was.length) prep("INSERT INTO grid_rescore_log (client, scan_id, keyword, at, by, matched_by, own_keys, ranks_before, before_metrics, after_metrics) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(String(client), sc.id, sc.keyword, Math.floor(at), String(by), matchedBy, JSON.stringify(ownKeys), JSON.stringify(was), beforeMetrics ? JSON.stringify(beforeMetrics) : null, afterMetrics ? JSON.stringify(afterMetrics) : null);
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    return { changed: was.length };
+  }
+  /** Put a scan's ranks back to what they were before its newest re-score that is not already undone. Returns { restored: N points } or { error: "nothing-to-undo" }. */
+  function undoRescore(client, scanId, { at = Date.now() } = {}) {
+    const row = prep("SELECT rowid AS rid, ranks_before FROM grid_rescore_log WHERE client = ? AND scan_id = ? AND restored_at IS NULL ORDER BY at DESC, rowid DESC LIMIT 1").get(String(client), String(scanId));
+    if (!row) return { error: "nothing-to-undo" };
+    const upd = prep("UPDATE grid_point SET rank = ? WHERE scan_id = ? AND row = ? AND col = ?");
+    const was = JSON.parse(row.ranks_before);
+    db.exec("BEGIN");
+    try {
+      for (const [r, c, rank] of was) upd.run(rank, String(scanId), r, c);
+      prep("UPDATE grid_rescore_log SET restored_at = ? WHERE rowid = ?").run(Math.floor(at), row.rid);
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    return { restored: was.length };
+  }
+  /** How many times each scan of a client was re-scored (not undone), for "re-scored" on a scan. */
+  const rescoredScans = (client) => Object.fromEntries(prep("SELECT scan_id, COUNT(*) AS n, MAX(at) AS at FROM grid_rescore_log WHERE client = ? AND restored_at IS NULL GROUP BY scan_id").all(String(client)).map((r) => [r.scan_id, { times: r.n, at: r.at }]));
+
   /** The set-aside / bring-back log of a client, oldest first. */
   const asideLog = (client) => prep("SELECT scan_id, keyword, at, aside, reason, by FROM grid_scan_aside_log WHERE client = ? ORDER BY at, rowid").all(String(client)).map((r) => ({ scanId: r.scan_id, keyword: r.keyword, at: r.at, aside: !!r.aside, reason: r.reason ?? null, by: r.by }));
   function scanById(client, id) {
@@ -1523,7 +1674,7 @@ function createMarketStore(db, file) {
   function checkedByDay(project, { from = 0, to = Date.now() } = {}) {
     const out = new Map();
     for (const r of prep(
-      `SELECT strftime('%Y-%m-%d', checked_at / 1000, 'unixepoch') AS d, COUNT(DISTINCT keyword) AS n FROM serp_check WHERE project = ? AND kind = 'organic' AND error IS NULL AND suspect IS NULL AND checked_at BETWEEN ? AND ? GROUP BY d`,
+      `SELECT strftime('%Y-%m-%d', checked_at / 1000, 'unixepoch') AS d, COUNT(DISTINCT keyword) AS n FROM serp_check WHERE project = ? AND kind = 'organic' AND error IS NULL AND suspect IS NULL AND aside_at IS NULL AND checked_at BETWEEN ? AND ? GROUP BY d`,
     ).all(String(project), from, to)) out.set(r.d, r.n);
     return out;
   }
@@ -1531,7 +1682,7 @@ function createMarketStore(db, file) {
   /** Is this a change of this client's, or one of its days (`day|<project>|<yyyy-mm-dd>`)? */
   const eventExists = (id, project) => String(id).startsWith(`day|${project}|`) || !!prep("SELECT 1 FROM serp_event WHERE id = ? AND project = ?").get(String(id), String(project));
 
-  const firstCheckAt = (project) => prep("SELECT MIN(checked_at) AS at FROM serp_check WHERE project = ? AND error IS NULL AND suspect IS NULL").get(String(project))?.at ?? null;
+  const firstCheckAt = (project) => prep("SELECT MIN(checked_at) AS at FROM serp_check WHERE project = ? AND error IS NULL AND suspect IS NULL AND aside_at IS NULL").get(String(project))?.at ?? null;
 
   /** A person's note on a change (or a day). Only the fields given are changed. `reviewed`: true marks it reviewed now, false clears it. */
   function setNote(id, project, { note, reviewed, action, annotationId } = {}, by = null, now = Date.now()) {
@@ -1795,5 +1946,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, emptyOrganic, failedChecks, lastDesktopBoxes, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, seenOf, markSeen, runningScansOf, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, asideCount, setScanAside, asideLog, deleteScan, deleteLog, businessLocations, scanById, scanPoints, lastScans, failStaleScans, recentScans, markNoResultsScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, organicChecksAfter, lastCheckCursor, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, mergedFor, competitorSummaries, competitorImports, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
+  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, emptyOrganic, failedChecks, lastDesktopBoxes, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, seenOf, markSeen, runningScansOf, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, asideCount, setScanAside, asideLog, rescoreScan, undoRescore, rescoredScans, deleteScan, deleteLog, businessLocations, scanById, scanPoints, lastScans, failStaleScans, recentScans, markNoResultsScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, checkById, setCheckAside, checkAsideLog, checkAsideCount, checksToJudge, wrappedResults, applyWrappedDomains, noteCheck, removeStrayChecks, goodChecksSince, organicChecksAfter, lastCheckCursor, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, mergedFor, competitorSummaries, competitorImports, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
 }

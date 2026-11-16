@@ -87,6 +87,6 @@ export function needsFirstPicture<K extends { query: string; status?: string; ad
 }
 
 /** The check a first picture is taken of: the keyword's earliest check since it was added that can still be photographed. */
-export function firstShootable<C extends { checkedAt: number; kind?: string; taskId?: string | null; error?: string | null; suspect?: string | null }>(checks: readonly C[], addedAt: number, now: number): C | null {
-  return [...checks].filter((c) => c.checkedAt >= addedAt && !c.suspect && !cannotShoot(c, now)).sort((a, b) => a.checkedAt - b.checkedAt)[0] ?? null;
+export function firstShootable<C extends { checkedAt: number; kind?: string; taskId?: string | null; error?: string | null; suspect?: string | null; asideAt?: number | null }>(checks: readonly C[], addedAt: number, now: number): C | null {
+  return [...checks].filter((c) => c.checkedAt >= addedAt && !c.suspect && c.asideAt == null && !cannotShoot(c, now)).sort((a, b) => a.checkedAt - b.checkedAt)[0] ?? null;
 }

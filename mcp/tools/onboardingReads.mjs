@@ -4,6 +4,7 @@
 //                             offers that service, else in their own group for Kalraj. Reads only.
 //   positions_table           keyword, device, position, ranking page, map pack, for a list of keywords, from the STORED Google checks. Reads only.
 //   tracking_cost_summary     every paid switch of a client, over 30 days, and the total: the screens' own cost functions, to the cent. Reads only.
+import { asideNote } from "../../src/lib/serp/aside.ts";
 import { z } from "zod";
 import { rosterKey } from "../../src/lib/rank/types.ts";
 import { projectDomain } from "../../src/lib/projectDomain.ts";
@@ -119,9 +120,10 @@ export function registerOnboardingReadTools(server) {
         keywords: z.array(z.string().min(1).max(300)).min(1).max(500).optional().describe("Default: every tracked keyword (state tracking). Or name the keywords."),
         devices: z.enum(["desktop", "mobile", "both"]).optional().describe('"both" (default), "desktop" (a computer) or "mobile" (a phone).'),
         state: z.enum(["tracking", "filed", "retired", "all"]).optional().describe("Which roster keywords when keywords is not given. Default tracking."),
+        includeSetAside: z.boolean().optional().describe("Also read Google checks that were SET ASIDE (kept but left out of every number: a broken check). Default false: the newest check that still counts answers."),
       },
     },
-    guarded(async ({ project, keywords, devices = "both", state = "tracking" }) => {
+    guarded(async ({ project, keywords, devices = "both", state = "tracking", includeSetAside = false }) => {
       const p0 = await resolveProject(project);
       const { tables } = await readTables(["project", "trackedKeyword", "serpCheck"]);
       const p = (tables.project || []).find((x) => x.id === p0.id) ?? p0;
@@ -130,7 +132,8 @@ export function registerOnboardingReadTools(server) {
       const stateOf = (k) => keywordState(k, scheduled.has(rosterKey(k.query)));
       const picked = keywords ? keywords.map((kw) => rows.find((k) => rosterKey(k.query) === rosterKey(kw)) ?? { query: kw.trim(), _notOnRoster: true }) : rows.filter((k) => state === "all" || stateOf(k) === state);
       if (!picked.length) throw new Error(keywords ? "No keywords." : `${p.name} has no ${state === "all" ? "" : `${state} `}keywords. Pass keywords to read specific ones.`);
-      const organic = (await market(`latest?client=${encodeURIComponent(p.id)}&items=100`)).checks;
+      const organicRead = await market(`latest?client=${encodeURIComponent(p.id)}&items=100${includeSetAside ? "&includeSetAside=1" : ""}`);
+      const organic = organicRead.checks;
       const who = { domain: projectDomain(p), phone: p.business?.telephone ?? null, name: p.business?.gmbName ?? null };
       const out = [];
       let found = 0;
@@ -155,6 +158,7 @@ export function registerOnboardingReadTools(server) {
         source: "the newest stored Google check of each keyword on each device (nothing was run)",
         summary: `${picked.length} keyword${picked.length === 1 ? "" : "s"}: ${found} found, ${notFound} not found, ${noCheck} with no stored check (rows are keyword × device).`,
         counts: { keywords: picked.length, rows: out.length, found, notFound, noCheck },
+        ...asideNote(organicRead.setAsideCount ?? 0, includeSetAside),
         columns: ["keyword", "device", "position", "page", "mapPack", "checked", "place"],
         rows: out,
         ...(keywords && picked.some((k) => k._notOnRoster) ? { notOnRoster: picked.filter((k) => k._notOnRoster).map((k) => k.query) } : {}),

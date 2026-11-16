@@ -104,6 +104,19 @@ export interface ScanAsideIn {
   /** "you" (the app) or "claude" (the MCP). */
   by: string;
 }
+/** One set-aside or bring-back of a stored Google check (server/marketStore.mjs serp_check_aside_log). */
+export interface CheckAsideIn {
+  checkId: string;
+  keyword: string;
+  kind?: string;
+  device?: string;
+  checkedAt?: number;
+  at: number;
+  aside: boolean;
+  reason?: string | null;
+  /** "you" (the app), "claude" (the MCP) or "auto" (the broken-check detector). */
+  by: string;
+}
 export interface ImportIn {
   id: string;
   at: number;
@@ -160,6 +173,7 @@ export interface LogSources {
   serpJobs?: readonly SerpJobIn[];
   scans?: readonly ScanIn[];
   scanAsides?: readonly ScanAsideIn[];
+  checkAsides?: readonly CheckAsideIn[];
   scanDeletes?: readonly ScanDeleteIn[];
   imports?: readonly ImportIn[];
   gbpEvents?: readonly GbpEventIn[];
@@ -682,6 +696,20 @@ export function entriesFromScanAsides(rows: readonly ScanAsideIn[]): ChangeEntry
   }));
 }
 
+/** A stored Google check set aside or brought back: one entry each, with the reason. Nothing is deleted either way. */
+export function entriesFromCheckAsides(rows: readonly CheckAsideIn[]): ChangeEntry[] {
+  return rows.map((a) => ({
+    id: `check-aside|${a.checkId}|${a.at}`,
+    at: a.at,
+    kind: "checks" as const,
+    who: whoOfActor(a.by),
+    title: `${a.aside ? "Set aside" : "Brought back"} a ${a.kind === "maps" ? "map" : a.kind === "finder" ? "More businesses" : "Google"} check: ${a.keyword}${a.device === "mobile" ? " (phone)" : ""}`,
+    detail: a.aside ? `Kept, but left out of the numbers and reports${a.by === "auto" ? " (found broken by the broken-check rule)" : ""}${a.reason ? `. Why: ${a.reason}` : ""}` : "Counts in the numbers and reports again",
+    subject: { kind: "keyword" as const, value: a.keyword },
+    source: "market-check-aside",
+  }));
+}
+
 /** A map grid scan deleted: who, when, which scan (keyword, day, grid) and the numbers it had, in one line. */
 export function entriesFromScanDeletes(rows: readonly ScanDeleteIn[], tz?: string): ChangeEntry[] {
   return rows.map((d) => {
@@ -811,6 +839,7 @@ export function buildChangeLog(s: LogSources): ChangeEntry[] {
     ...jobs.entries,
     ...scans,
     ...entriesFromScanAsides(s.scanAsides ?? []),
+    ...entriesFromCheckAsides(s.checkAsides ?? []),
     ...entriesFromScanDeletes(s.scanDeletes ?? [], s.tz),
     ...spend,
     ...entriesFromImports(s.imports ?? []),

@@ -11,6 +11,7 @@ import { z } from "zod";
 import { withoutAssets } from "../../src/lib/report/brand/skin.ts";
 import { DRY_RUN, MONTH, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { authedFetch } from "../vaultSource.mjs";
+import { layoutSummary } from "./reportLayoutSummary.mjs";
 
 const q = encodeURIComponent;
 const lastMonth = () => {
@@ -74,12 +75,13 @@ export function registerReportCustomTools(server) {
     {
       title: "How a client's monthly report is laid out",
       description: "Read-only. Discover the approved v2 monthly section order, all editable copy IDs, hidden sections, notes, blocks, selections, settings and number-strip choices. cards lists automatic, effective and draft wins/drops/priorities. Opening note and final-text glossary have dedicated controls. Every sentence, label, table column/cell, caption, legend, source and competitor name can be edited, hidden or reverted with content. Each card field accepts null to revert to automatic. No approval, sending, paid checks or email.",
-      inputSchema: { project: PROJECT, month: MONTH.optional().describe("The report month (default: last month)."), includeHtml: z.boolean().optional().describe("Include the rendered page (default false)."), },
+      inputSchema: { project: PROJECT, month: MONTH.optional().describe("The report month (default: last month)."), includeHtml: z.boolean().optional().describe("Include the rendered page (default false)."), summary: z.boolean().optional().describe("true: the SHAPE only, not the whole layout (one client's layout can run to 800K characters and make every edit slow): the sections and whether each is shown, the keys of each selection with their sizes, the number of editable items and the size of every top-level part. Read one part afterwards with the full call. includeHtml is ignored."), },
     },
-    guarded(async ({ project, month, includeHtml = false }) => {
+    guarded(async ({ project, month, includeHtml = false, summary = false }) => {
       const p = await resolveProject(project);
       const m = month ?? lastMonth();
       const layout = await api("GET", `/layout?client=${q(p.id)}&month=${q(m)}`);
+      if (summary) return json({ project: projectRef(p), summary: true, ...layoutSummary(layout), more: "This is the shape only. Call report_layout without summary to read everything (it can be very long)." });
       const { ok, ...rest } = layout;
       let html;
       if (includeHtml && layout.status !== "none") html = withoutAssets((await api("GET", `/one?client=${q(p.id)}&month=${q(m)}`)).report?.html ?? "");

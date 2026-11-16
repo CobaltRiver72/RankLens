@@ -107,7 +107,7 @@ export function createEvidence({ vault, store = null, activity = null, completio
       let first=rows.length<20000?rows[0]:null;
       if(store.db&&store.checkRow){
         let cursorAt=from-1,cursorId="";
-        const oldest=store.db.prepare("SELECT id, checked_at FROM serp_check WHERE project=? AND kind=? AND error IS NULL AND suspect IS NULL AND checked_at BETWEEN ? AND ? AND (checked_at>? OR (checked_at=? AND id>?)) ORDER BY checked_at,id LIMIT 250");
+        const oldest=store.db.prepare("SELECT id, checked_at FROM serp_check WHERE project=? AND kind=? AND error IS NULL AND suspect IS NULL AND aside_at IS NULL AND checked_at BETWEEN ? AND ? AND (checked_at>? OR (checked_at=? AND id>?)) ORDER BY checked_at,id LIMIT 250");
         for(;;){const batch=oldest.all(project.id,kind,from,now(),cursorAt,cursorAt,cursorId);if(!batch.length){first=null;break;}let found=null;for(const saved of batch){const read=store.checkRow(saved.id,0);if(read&&eligibleChecks([read],project,tracked).length){found=read;break;}}if(found){first=found;break;}const last=batch[batch.length-1];cursorAt=last.checked_at;cursorId=last.id;if(batch.length<250){first=null;break;}}
       }
       if(first)add(kind,first.checkedAt,first.id??`${first.keyword}:${first.checkedAt}`,`Received the first usable ${kind==="organic"?"Google search":"Google map"} tracking result.`);

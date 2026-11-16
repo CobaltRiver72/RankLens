@@ -1156,6 +1156,28 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       return mirror();
     },
     resumeLists,
+    /**
+     * After a check was set aside (or brought back): the vault's one row per keyword for its latest scheduled check is put back to the newest check that still
+     * counts, so the app does not keep showing a set-aside check as the latest. `list`: [{ projectId, keyword, location, device }]. Writes only the vault's
+     * "latest" rows; nothing is asked of Google and nothing is spent. A keyword with no counting check left keeps its row as it is.
+     */
+    async repairLatest(list) {
+      const snap = await vault.read(["project", "trackedKeyword"]);
+      if (!snap) return { repaired: 0, note: "no vault yet" };
+      const kwOf = new Map();
+      for (const k of snap.tables.trackedKeyword || []) kwOf.set(`${k.projectId}|${rosterKey(k.query)}`, k);
+      const keys = [];
+      for (const e of list) {
+        const p = (snap.tables.project || []).find((x) => x && x.id === e.projectId && !x.trashedAt && !x.deletedAt);
+        if (!p) continue;
+        const tracked = kwOf.get(`${p.id}|${rosterKey(e.keyword)}`);
+        const loc = toSerpLocation(tracked?.location) ?? { scope: "local", locationName: e.location };
+        keys.push({ project: p, keyword: tracked?.query ?? e.keyword, loc, device: e.device });
+      }
+      if (!keys.length) return { repaired: 0 };
+      const w = await repairVaultRows(keys);
+      return { repaired: w.wrote ? keys.length : 0, ...(w.failed ? { failed: w.failed } : {}) };
+    },
     /** Is a pass running now, and this client's Google checks in it (or in the last 10 minutes): total, posted, answered, failed, done. */
     progress(client) {
       return { running: !!running, ...(progress.get(client) ?? {}) };

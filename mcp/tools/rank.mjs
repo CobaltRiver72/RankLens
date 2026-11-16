@@ -188,9 +188,9 @@ const serpMatches = (c, keyword, o = {}) =>
  * (scheduled, by hand and Claude's, up to 100 result rows each), plus any check still only in the vault because the server has
  * not copied it into the store yet. The vault alone holds just the newest scheduled check per keyword.
  */
-async function storedChecks(p, keyword, fromDay, vaultChecks) {
+async function storedChecks(p, keyword, fromDay, vaultChecks, includeSetAside = false) {
   const days = Math.max(1, Math.ceil((Date.now() - Date.parse(`${fromDay}T00:00:00Z`)) / 86_400_000) + 1);
-  const r = await market(`checks?client=${encodeURIComponent(p.id)}&kind=organic&keyword=${encodeURIComponent(rosterKey(keyword))}&days=${days}&items=100`);
+  const r = await market(`checks?client=${encodeURIComponent(p.id)}&kind=organic&keyword=${encodeURIComponent(rosterKey(keyword))}&days=${days}&items=100${includeSetAside ? "&includeSetAside=1" : ""}`);
   const mine = (vaultChecks || []).filter((c) => c.projectId === p.id && !String(c.id).startsWith("sched|"));
   // A check set aside as wrong in the app is shown with that flag: the vault's copy wins over a store copy made before it was flagged.
   const suspectIds = new Set(mine.filter((c) => c.suspect).map((c) => c.id));
@@ -277,9 +277,10 @@ export function registerRankTools(server) {
           .optional()
           .describe("Instead of every day: one row per week or month (true picks week for ranges up to 180 days, else month): best, average (impression-weighted) and last position from Search Console, best and last SERP check, clicks, impressions, the URL that ranked most, and the moves. Use it for long ranges (a whole stored range can be 180,000 characters day by day)."),
         limit: z.number().int().min(1).max(5000).optional().describe("Day by day: only the newest N points (the answer says how many there were)."),
+        includeSetAside: z.boolean().optional().describe("Also read Google checks that were SET ASIDE (kept but left out of every number: a broken check). Default false."),
       },
     },
-    guarded(async ({ project, keyword, page, start, end, location, device, summary: summaryBy, limit }) => {
+    guarded(async ({ project, keyword, page, start, end, location, device, summary: summaryBy, limit, includeSetAside = false }) => {
       if (!keyword === !page) throw new Error("Pass exactly one of keyword or page.");
       const p = await resolveProject(project);
       const range = defaultRange(start, end);
@@ -319,7 +320,7 @@ export function registerRankTools(server) {
 
       if (keyword) {
         const who = whoOf(p);
-        for (const c of (await storedChecks(p, keyword, range.start, tables.serpCheck)).filter((c) => serpMatches(c, keyword, { device, location }))) {
+        for (const c of (await storedChecks(p, keyword, range.start, tables.serpCheck, includeSetAside)).filter((c) => serpMatches(c, keyword, { device, location }))) {
           const day = new Date(c.checkedAt).toISOString().slice(0, 10);
           if (day < range.start || day > range.end) continue;
           const pos = positionInSerp(c, who);
