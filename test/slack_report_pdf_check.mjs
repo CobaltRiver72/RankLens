@@ -96,7 +96,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ranklens-slack-pdf-"));
 const spend = createSpendGuard(dir);
 const { store } = await openSlackStore(":memory:");
 const handlers = new Map();
-const tools = createSlackTools({ handlers, store, baseUrl: "https://ranklens.test", listClients: async () => clients, readReport, reportPdf, now: () => NOW });
+const tools = createSlackTools({ handlers, store, baseUrl: "https://ranklens.test", listClients: async () => clients, readReport, reportPdf, pdfRetry: { waitMs: 1 }, now: () => NOW });
 const quiet = { warn() {}, log() {}, error() {} };
 const sendJson = (res, code, body) => ((res.code = code), (res.body = body), true);
 const bot = createSlackBot({ store, spend, tools, env: { SLACK_BOT_TOKEN: TOKEN, SLACK_SIGNING_SECRET: "s", OPENAI_API_KEY: OPENAI }, fetchImpl, sendJson, log: quiet, publicUrl: "https://ranklens.test", now: () => NOW });
@@ -106,8 +106,10 @@ let n = 0;
 async function ask(text, { user = "UCARLOS01", dm = false } = {}) {
   n++;
   await bot.processEvent({ authorizations: [{ user_id: "UBOT00001" }], event: dm ? { type: "message", channel_type: "im", user, channel: "D1", ts: `1700000${n}.000100`, text } : { type: "app_mention", user, channel: "C1", ts: `1700000${n}.000100`, text: `<@UBOT00001> ${text}` } });
+  await tools.jobs().idle(); // jobs v1: the reply is at once; the PDF is made, and posted into the thread, by the job runner
 }
 const posts = () => slackCalls.filter((c) => c.method === "chat.postMessage").map((c) => c.params.text).filter((t) => !/^(⏳|📄 Pulling|📈 Checking|💸 Adding|📋 Looking|🗺️ Reading|🔎 Digging|👀 Looking)/.test(String(t))); // the "On it…" line is replaced in real Slack
+const allPosts = () => slackCalls.filter((c) => c.method === "chat.postMessage").map((c) => c.params.text);
 const reset = () => ((slackCalls.length = 0), (uploads.length = 0), (openaiCalls.length = 0), (openaiScript = []), (pdfCalls.length = 0), (pdfMode = "ok"), (scopeMissing = false), (uploadUrlStatus = 200), (completeError = null));
 const toolResult = (i = 1) => openaiCalls[i].messages.findLast((m) => m.role === "tool").content;
 const flow = () => slackCalls.map((c) => c.method).filter((m) => m.startsWith("files."));
@@ -130,9 +132,10 @@ const flow = () => slackCalls.map((c) => c.method).filter((m) => m.startsWith("f
   assert.match(done.params.thread_ts, /^1700000\d+\.000100$/, "in the thread of the message");
   assert.equal(done.params.initial_comment, "SoFlo Suds, October 2026 report (approved).");
   assert.ok(!/DRAFT/.test(JSON.stringify(slackCalls.filter((c) => c.method.startsWith("files.")))), "an approved report is not marked draft");
-  assert.deepEqual(posts(), ["It's attached above."]);
+  assert.equal(allPosts().length, 1);
+  assert.match(allPosts()[0], /^📄 Pulling the report… SoFlo Suds, October 2026\. \(job [0-9a-f]{8}; approved report built .* PT/, "the reply is at once: the hold line, what is being made (nobody ahead), its job and the stored report it is made from");
   assert.equal(bot.status().lastError, null);
-  ok("approved: the PDF is rendered, uploaded in three steps to the same thread as SoFlo-Suds-October-2026-SEO-Report.pdf, with the approved comment");
+  ok("approved: an at-once hold line, then the PDF is rendered by the job and uploaded in three steps to the same thread as SoFlo-Suds-October-2026-SEO-Report.pdf, with the approved comment");
 }
 {
   reset();

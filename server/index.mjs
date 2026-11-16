@@ -1447,10 +1447,8 @@ async function startSlack() {
       const names=new Set((await listClients()).map(c=>c.id));
       return (await reportsApi.list(month)).filter(r=>names.has(r.client));
     },closeWork,handlers:async()=>reads ??= await captureMcpReads(),store:slackStore,workflow,baseUrl:PUBLIC_BASE_URL,listClients,readReport,
-    reportPdf:async(client,month)=>{
-      if (!reportsApi) throw new Error("Reports are starting up");
-      return reportsApi.pdfFor({client,month});
-    }
+    // Report PDFs are jobs (jobs.mjs): the report service owns the job list, and starts after the bot, so it is handed over as a function.
+    jobs:()=>reportsApi?.jobs ?? null
   });
   const {createSlackScheduler} = await import("./slackScheduler.mjs");
   const scheduler = createSlackScheduler({store:slackStore,listClients,workflow,spend:companion.spend});
@@ -1804,6 +1802,9 @@ async function startMarket() {
       const reportTrackingGate=createOnboardingStatus({vault:M2.createInProcessVault(vault.handle,"report-tracking-gate"),market:()=>marketStoreRef,ai:()=>aiStoreRef,gsc:()=>gscAccess,reports:()=>reportStore});
       const svc = createReportService({ ownerSession:req=>reportOwnerSession(req,SESSION_SECRET,signins.epoch(),PUBLIC_BASE_URL), packages:clientPackages, readScope:(snapshot,fn)=>vault.withReadSnapshot(snapshot,fn), workPlanGate:clientId=>reportTrackingGate.status(clientId), performance, zone:()=>ownerSettings.timeZone(), store: opened2.store, vault: M2.createInProcessVault(vault.handle, "reports"), evidence, costs: async () => (costApi ? await costApi.portfolioSection() : null), patterns: async () => (await (await getLearnData()).playbook({ client: "all" })).patterns, /* the playbook table (docs/DATA-PLAN.md §5.5): Year in review and the CEO portfolio */ /* Share of market snapshots (src/lib/market/share.ts): the overview as of a day, from what is stored */ overviewAt: async (clientId, at) => (await getMarketOverview()).overviewAt(clientId, at), sendJson: json });
       reportsApi = svc;
+      // The job list exists now: let the Slack bot attach to it (its delivery, its notices, its answer kind) BEFORE the runner starts and looks at what a
+      // restart left behind, so a re-queued answer or PDF finds its owner and its thread is told.
+      slackBot?.attachJobs?.();
       if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_REPORTS ?? "").trim())) svc.start();
     });
     marketUp.research = await optionalStart("competitor research", async () => {

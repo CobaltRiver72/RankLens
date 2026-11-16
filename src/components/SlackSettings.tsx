@@ -56,6 +56,103 @@ async function call(path: string, method = "GET", body?: unknown) {
   return out;
 }
 
+/** One step of what the bot did for an answer (server/slackStore.mjs slack_trace_step). */
+interface TraceTool {
+  name: string | null;
+  args: string | null;
+  outcome: string | null;
+  detail: string | null;
+  ms: number | null;
+}
+interface TraceRow {
+  id: number;
+  at: number;
+  asker: { id: string | null; name: string | null; isOwner: boolean };
+  question: string;
+  model: string | null;
+  tools: TraceTool[];
+  answer: { text: string | null; outcome: string | null } | null;
+}
+
+/** Settings → Slack bot → "What the bot did": the last 100 answers with the tools each one called. Read-only: a trace is never edited or deleted. */
+function TraceCard() {
+  const [rows, setRows] = React.useState<TraceRow[] | null>(null);
+  const [total, setTotal] = React.useState(0);
+  const [err, setErr] = React.useState<string | null>(null);
+  const [loading, setLoading] = React.useState(false);
+  const load = React.useCallback(async () => {
+    setLoading(true);
+    try {
+      const out = await call("/api/slack/trace?limit=100");
+      setRows(out.traces as TraceRow[]);
+      setTotal(Number(out.total) || 0);
+      setErr(null);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  React.useEffect(() => void load(), [load]);
+  const tone = (outcome: string | null): "good" | "warning" | "bad" | "neutral" =>
+    !outcome ? "neutral" : /^(error|blocked)/.test(outcome) || /claim-blocked|timeout|error/.test(outcome) ? "bad" : /^not done|capped|refused|max-steps/.test(outcome) ? "warning" : /^done|^ok|answered|trace|greeting/.test(outcome) ? "good" : "neutral";
+  return (
+    <Card className="space-y-3 p-4" aria-label="What the bot did">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold">What the bot did</h3>
+          <p className="text-xs text-muted-foreground">
+            The last 100 answers, with every tool the bot called for each and how it ended. Read-only: nothing here can be edited or deleted. {total > 0 ? `${total} answers in the last 90 days.` : ""}
+          </p>
+        </div>
+        <Button size="sm" variant="outline" disabled={loading} onClick={() => void load()}>
+          {loading && <Loader2 className="animate-spin" />}Refresh
+        </Button>
+      </div>
+      {err && <Note tone="bad">Couldn't read the trace. {err}</Note>}
+      {rows && rows.length === 0 && <p className="text-sm text-muted-foreground">Nothing yet: the log starts with the next message the bot handles.</p>}
+      {rows && rows.length > 0 && (
+        <ul className="divide-y text-sm">
+          {rows.map((t) => (
+            <li key={t.id} className="space-y-1 py-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{t.asker.name ?? "Someone"}</span>
+                {t.asker.isOwner && <Chip variant="info">owner</Chip>}
+                <span className="text-xs text-muted-foreground">{fmtAgo(t.at)}{t.model ? ` · ${t.model}` : ""}</span>
+              </div>
+              <p className="break-words">“{t.question}”</p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {t.tools.length === 0 && <span className="text-xs text-muted-foreground">no tools called</span>}
+                {t.tools.map((c, i) => (
+                  <Chip key={`${t.id}-${i}`} variant={tone(c.outcome)} title={[c.args, c.detail].filter(Boolean).join(" — ") || undefined}>
+                    {c.name}{c.outcome && c.outcome !== "ok" ? ` · ${c.outcome}` : ""}{c.ms != null ? ` · ${c.ms} ms` : ""}
+                  </Chip>
+                ))}
+              </div>
+              {t.tools.some((c) => c.detail || c.args) && (
+                <details className="text-xs text-muted-foreground">
+                  <summary className="cursor-pointer">Tool details</summary>
+                  <ul className="mt-1 space-y-0.5">
+                    {t.tools.map((c, i) => (
+                      <li key={`${t.id}-d${i}`} className="break-words">
+                        <span className="font-medium text-foreground">{c.name}</span>
+                        {c.args ? ` (${c.args})` : ""}: {c.outcome ?? "ok"}{c.detail ? ` — ${c.detail}` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+              <p className="break-words text-xs text-muted-foreground">
+                {t.answer ? <><Chip variant={tone(t.answer.outcome)}>{t.answer.outcome ?? "answered"}</Chip> {t.answer.text ? `“${t.answer.text}”` : ""}</> : "No answer recorded."}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
 const STEPS = [
   "In Slack, go to api.slack.com/apps → Create New App → From an app manifest, pick your workspace, and paste docs/SLACK-APP-MANIFEST.yml (the file is in the RankLens project).",
   "Install the app to the workspace (Install App). Copy the Bot User OAuth Token (xoxb-…).",
@@ -141,7 +238,7 @@ export function SlackSettings() {
               <Input readOnly value={st.requestUrl} onFocus={(e) => e.currentTarget.select()} />
             </Field>
             <div className="flex flex-wrap items-end gap-3">
-              <Field label="AI model" help="GPT-6 Luna is recommended. Each answer counts against Daily limits → Slack bot (OpenAI answers).">
+              <Field label="AI model" help="GPT-4.1 is the default: it reads several tools before it answers and writes a fuller, checked answer. Each answer counts against Daily limits → Slack bot (OpenAI answers).">
                 <Select disabled={!!busy} value={selectedModel ? model.trim() : "__custom"} onChange={(e) => setModel(e.target.value === "__custom" ? "" : e.target.value)} className="w-64">
                   {st.models.map((m) => <option key={m.id} value={m.id}>{m.id}{m.id === st.defaultModel ? " (recommended)" : ""}</option>)}
                   <option value="__custom">Custom model…</option>
@@ -189,6 +286,8 @@ export function SlackSettings() {
         )}
         {msg && <Note tone={msg.tone}>{msg.text}</Note>}
       </Card>
+
+      <TraceCard />
 
       <Card className="space-y-3 p-4" aria-label="Team">
         <div className="min-w-0">

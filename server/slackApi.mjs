@@ -4,6 +4,10 @@
 //   GET    /api/slack/status                  what is set up (never a key), the AI model, the request URL, the last event, counts of requests
 //   PUT    /api/slack/settings                { model?, sendDraftPdfs? }   the AI model the bot answers with (empty: back to the default); whether a DRAFT
 //                                             report's PDF may be sent to the team (default on; off: the bot logs a Request for Kalraj to approve it)
+//   GET    /api/slack/trace?limit=&channel=&threadTs=&asker=&tool=&days=   READ-ONLY. What the bot did for the last answers (newest first, default 100,
+//                                             at most 200; the last 90 days): who asked, the question (first 200 characters), each tool call (name, short
+//                                             arguments, outcome, milliseconds, the proof it returned) and the answer (first 200 characters, how it ended).
+//                                             Settings → Slack bot shows it; the MCP's slack_trace reads it. There is no way to change or delete a trace.
 //   GET    /api/slack/team                    Settings → Team: Slack user id ↔ name ↔ role ↔ does (what they work on)
 //   PUT    /api/slack/team                    { slackId, name, role: owner|team, does? }   add or update a person (does left out: kept as it was)
 //                                             There is no DELETE: a person is updated, never removed.
@@ -43,6 +47,7 @@ export function createSlackApi({ store, bot, sendJson, log = console }) {
       if (!store) return sendJson(res, 503, { ok: false, code: "slack-unavailable", message: "The Slack store did not open on this server." }), true;
       if (p === "/api/slack/status" && req.method === "GET") return sendJson(res, 200, { ok: true, ...bot.status(), team: store.team(), requests: store.counts() }), true;
       if (p === "/api/slack/ai-usage" && req.method === "GET") return sendJson(res,200,{ok:true,...store.aiCostReport({month:q("month")??monthContext().thisMonth,limit:q("limit"),offset:q("offset")})}),true;
+      if (p === "/api/slack/trace" && req.method === "GET") return sendJson(res, 200, { ok: true, ...store.traces({ limit: q("limit"), channel: q("channel"), threadTs: q("threadTs"), asker: q("asker"), tool: q("tool"), days: q("days") }) }), true;
       if (p === "/api/slack/models/test" && req.method === "POST") {
         const b = await body(req), model = String(b.model??"").trim();
         if(!/^[A-Za-z0-9._:-]{1,60}$/.test(model))return sendJson(res,400,{ok:false,message:"Choose a model first."}),true;

@@ -1,6 +1,7 @@
 // Stored-data workflows. No provider, paid tool, Google connection or client delivery is reachable here.
 import { matchClients, monthContext, monthName } from './slackTools.mjs';
 import { inScopeRow } from './clientStatus.mjs';
+import { builtText, timesWord, whenPt } from './slackTrace.mjs';
 
 export const safeText = value => String(value ?? '').replace(/xox[a-z]-[\w-]+|sk-[\w-]{8,}|Bearer\s+\S+/gi, '[removed]');
 export function cleanData(value, baseUrl = '', owner = false) {
@@ -34,7 +35,8 @@ export const DOCUMENT_TYPES = ['client snapshot', 'audit summary', 'action plan'
 const asList = x => Array.isArray(x) ? x : [];
 const describe = x => typeof x === 'string' ? x : x?.label ?? x?.detail ?? x?.name ?? x?.key ?? '';
 const json = x => ({text: JSON.stringify(x), isError: false, wrote: false});
-const exact = text => ({...json({exactReply: text}), exactReply: text});
+// An action's answer always carries its proof: what happened (proof.happened), what changed, before and after. The AI posts exactReply as it is.
+const exact = (text, proof = null) => ({...json(proof ? {exactReply: text, proof} : {exactReply: text}), exactReply: text, ...(proof ? {proof} : {})});
 
 export function documentHtml(md) {
   const esc = x => x.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -140,17 +142,18 @@ export function createSlackWorkflow({store, listClients, readClient, readReport,
     return safeText(out.join('\n'));
   }
   async function attach(data, args, ctx) {
-    if (!ctx.uploadFile) return exact('I cannot attach a file here yet. Ask Kalraj.');
+    if (!ctx.uploadFile) return exact('I cannot attach a file here yet. Ask Kalraj.', {action:'client_document',happened:false,reason:'no-uploader'});
     const type = DOCUMENT_TYPES.includes(args.type) ? args.type : 'free-form';
     const md = documentText(data, {...args, type});
     const name = `DRAFT-${data.client.name}-${type}`.replace(/[^a-zA-Z0-9-]+/g,'-');
     try {
       const bytes = args.format === 'md' ? Buffer.from(md) : await makePdf(md);
-      await ctx.uploadFile({filename: `${name}.${args.format === 'md' ? 'md' : 'pdf'}`, title: `${data.client.name} — ${type} (DRAFT)`, bytes, comment:'DRAFT — for Kalraj to review. Stored data only. Do not send to a client.'});
-      return exact('The draft is attached. It lists the data and dates used.');
+      const filename=`${name}.${args.format === 'md' ? 'md' : 'pdf'}`;
+      await ctx.uploadFile({filename, title: `${data.client.name} — ${type} (DRAFT)`, bytes, comment:'DRAFT — for Kalraj to review. Stored data only. Do not send to a client.'});
+      return exact(`The ${type} draft for ${data.client.name} is attached (${filename}). It lists the data and dates used (stored data read ${data.readAt}).`,{action:'client_document',happened:true,client:data.client.id,type,filename,bytes:bytes.length,readAt:data.readAt});
     } catch(e) {
       ctx.noteError?.(safeText(e.message));
-      return exact(e.status === 429 ? 'The PDF maker is busy, try again in a minute.' : 'I could not attach the draft just now. Please try again in a minute.');
+      return exact(e.status === 429 ? 'The PDF maker is busy, try again in a minute. Nothing was attached.' : 'I could not attach the draft just now, so nothing was attached. Please try again in a minute.',{action:'client_document',happened:false,reason:e.status===429?'pdf-maker-busy':'attach-failed',client:data.client.id,type});
     }
   }
   async function intake(args,ctx) {
@@ -175,8 +178,8 @@ export function createSlackWorkflow({store, listClients, readClient, readReport,
     }
     let file;
     if (created && data && ctx.uploadFile) file = await attach(data,{type:'client snapshot'},ctx);
-    const reply = `Logged for ${forName} (#${request.id}).${forName !== owner ? (copied ? ' Kalraj is copied.' : ' Kalraj needs a copy; please tag him here.') : ''}${args.client ? `\n${summary(data)}\nMissing: ${missing.length ? missing.join('; ') : 'nothing noted'}.` : ''}${needsFresh ? `\n${price} Nothing paid has started. Kalraj must say yes first.` : ''}${file ? `\n${file.exactReply}` : ''}`;
-    return {...exact(reply), wrote:true,requestId:request.id};
+    const reply = `${created ? 'Logged' : 'Already logged'} for ${forName} (#${request.id})${created ? '' : ': I did not add a second one'}.${forName !== owner ? (copied ? ' Kalraj is copied.' : ' Kalraj needs a copy; please tag him here.') : ''}${args.client ? `\n${summary(data)}\nMissing: ${missing.length ? missing.join('; ') : 'nothing noted'}.` : ''}${needsFresh ? `\n${price} Nothing paid has started. Kalraj must say yes first.` : ''}${file ? `\n${file.exactReply}` : ''}`;
+    return {...exact(reply,{action:'log_request',happened:true,created,requestId:request.id,for:forName,status:request.status,client:client?.id??null}), wrote:true,requestId:request.id};
   }
   async function reminders(post) {
     const day = monthContext(now()).today;
@@ -192,9 +195,9 @@ export function createSlackWorkflow({store, listClients, readClient, readReport,
   async function run(name,args,ctx) {
     if (name === 'request_info') {
       const request=store.listRequests({from:ctx.fromSlackId,status:['new','accepted'],limit:500}).requests.find(r=>r.slack.channel===ctx.channel && r.slack.threadTs===ctx.threadTs && r.missing.includes(args.item));
-      if (!request || !args.detail || !ctx.text.includes(args.detail) || /token|password|secret|xox[bap]-|sk-/i.test(args.detail)) return exact('Please give the named missing item and its details in this request thread. Do not paste passwords or keys.');
+      if (!request || !args.detail || !ctx.text.includes(args.detail) || /token|password|secret|xox[bap]-|sk-/i.test(args.detail)) return exact('Please give the named missing item and its details in this request thread. Do not paste passwords or keys.',{action:'request_info',happened:false,reason:'not-accepted'});
       store.supplyInfo(request.id,args.item,safeText(args.detail));
-      return exact(`Saved ${args.item} on #${request.id} for Kalraj to check. I will stop asking you for that item.`);
+      return exact(`Saved ${args.item} on #${request.id} for Kalraj to check. I will stop asking you for that item.`,{action:'request_info',happened:true,requestId:request.id,item:args.item});
     }
     if (name === 'log_request') return intake(args,ctx);
     if (name === 'waiting_for_me') {
@@ -209,10 +212,32 @@ export function createSlackWorkflow({store, listClients, readClient, readReport,
     if (name === 'client_document') return attach(await snapshot(client,ctx.isOwner),args,ctx);
     if (name === 'refresh_report') {
       const month = args.month || monthContext(now()).lastMonth;
-      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return exact('Please use a month like 2026-10.');
-      if ((await readReport(client.id,month))?.status === 'approved') return exact('That report is approved and locked. I cannot refresh it.');
-      await buildReport(client.id,month); // The app's free build path also rejects an approval racing this read.
-      return {reportReady:true,client:client.id,month};
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return exact('Please use a month like 2026-10.',{action:'refresh_report',happened:false,reason:'bad-month'});
+      const label = `${client.name} ${monthName(month)}`;
+      const stateOf = r => r ? {builtAt:r.builtAt ?? null, builds:r.builds ?? null, status:r.status ?? null} : null;
+      const stateText = builtText;
+      const row = await readReport(client.id,month);
+      const before = stateOf(row);
+      const base = {action:'refresh_report',client:client.id,clientName:client.name,month,before};
+      if (before?.status === 'approved') return exact(`I did not rebuild ${label}: it is approved and locked${row?.approvedAt ? ` (approved ${whenPt(row.approvedAt)})` : ''}. Only Kalraj can reopen it in RankLens.`,{...base,happened:false,reason:'approved',changed:false,after:before});
+      try {
+        await buildReport(client.id,month); // The app's free build path also rejects an approval racing this read.
+      } catch(e) {
+        const after = stateOf(await readReport(client.id,month).catch(() => null));
+        const why = e?.status === 409 || /locked/i.test(e?.message ?? '') ? 'it is approved and locked' : safeText(e?.message ?? 'the build failed').replace(/\s+/g,' ').slice(0,200);
+        return exact(`I tried to rebuild ${label} but it did not finish: ${why}. Nothing changed: ${stateText(after)}.`,{...base,happened:false,reason:'build-failed',error:why,changed:false,after});
+      }
+      // Proof is read back from the stored report, never taken from what the build returned: an unchanged build hands back the same draft.
+      const after = stateOf(await readReport(client.id,month));
+      const known = !!after?.builtAt;
+      const changed = !known ? null : !before ? true : (after.builtAt !== before.builtAt || after.builds !== before.builds);
+      const proof = {...base,happened:true,changed,after,status:after?.status ?? null};
+      let line;
+      if (!known) line = `I rebuilt ${label}, but I can't read its build time back, so I can't say whether anything changed.`;
+      else if (!before) line = `I built ${label} for the first time: ${stateText(after)}.`;
+      else if (!changed) line = `I rebuilt ${label}: nothing in its data changed since ${whenPt(before.builtAt)}, so it's the same draft (${timesWord(after.builds) ?? 'build count not on record'}).`;
+      else line = `I rebuilt ${label}: its data changed, so this is a new draft, ${stateText(after)} (it was ${stateText(before)}).`;
+      return {reportReady:true,client:client.id,month,proof,proofText:line};
     }
     return null;
   }

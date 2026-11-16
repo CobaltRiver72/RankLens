@@ -176,7 +176,8 @@ const ctxFor = ({ owner = false, dm = false, thread } = {}) => ({
 });
 let work = [];
 const handlers = new Map([["list_work_items", async ({ project }) => ({ content: [{ text: JSON.stringify({ rows: work.filter((w) => w.projectId === project).map(({ projectId, ...w }) => w) }) }] })]]);
-const tools = createSlackTools({ handlers, store, baseUrl: "https://ranklens.test", listClients: async () => clients, listReports, readReport, reportPdf, now: () => NOW });
+const tools = createSlackTools({ handlers, store, baseUrl: "https://ranklens.test", listClients: async () => clients, listReports, readReport, reportPdf, pdfRetry: { waitMs: 1 }, now: () => NOW });
+const settle = () => tools.jobs().idle(); // jobs v1: report_pdf answers at once; the job runner makes the PDF and uploads it
 const parse = (r) => JSON.parse(r.text);
 const requests = () => store.listRequests({ limit: 500 }).total;
 const reset = () => ((uploads = []), (pdfCalls.length = 0));
@@ -187,7 +188,8 @@ const reset = () => ((uploads = []), (pdfCalls.length = 0));
   const before = requests();
   for (const dm of [false, true]) {
     const r = await tools.run("report_pdf", { project: "delta" }, ctxFor({ owner: true, dm }));
-    assert.equal(parse(r).sent, true, `owner, ${dm ? "DM" : "channel"}: the draft is sent`);
+    assert.equal(parse(r).queued, true, `owner, ${dm ? "DM" : "channel"}: the draft is queued as a job`);
+    await settle();
   }
   assert.equal(uploads.length, 2);
   for (const u of uploads) {
@@ -288,12 +290,14 @@ const reset = () => ((uploads = []), (pdfCalls.length = 0));
   const before = requests();
   const r = parse(await tools.run("report_pdf", { count: 5 }, ctxFor({ owner: true })));
   assert.equal(r.sent, true);
+  await settle();
   assert.equal(uploads.length, 5);
   assert.deepEqual(uploads.map((u) => u.filename.startsWith("DRAFT-")), [false, false, false, true, true], "approved first, then drafts");
   assert.deepEqual(pdfCalls.slice(0, 3).sort(), ["p-a", "p-b", "p-c"], "the three approved reports");
   assert.ok(!pdfCalls.includes(OFF1) && !pdfCalls.includes(OFF2) && !pdfCalls.includes("p-web"), "left-out clients are never picked");
-  assert.match(r.exactReply, /Sent 3 approved October 2026 reports: Alpha Tint, Charlie PPF, Bravo Detail\./, "newest approval first");
-  assert.match(r.exactReply, /Also sent 2 DRAFTS \(not approved yet, do not send to a client\): Echo Coatings, Delta Wraps\./);
+  assert.match(r.exactReply, /^📄 Pulling the report… 5 reports, one at a time, each into this thread\./, "the hold line, at once");
+  assert.match(r.exactReply, /3 approved October 2026 reports: Alpha Tint, Charlie PPF, Bravo Detail\./, "newest approval first");
+  assert.match(r.exactReply, /Also 2 DRAFTS \(not approved yet, do not send to a client\): Echo Coatings, Delta Wraps\./);
   assert.match(r.exactReply, /1 has no October 2026 report built yet\./);
   assert.match(r.exactReply, /3 clients were left out \(off-boarded, website only, paused or a sample\)\./);
   assert.doesNotMatch(r.exactReply, /off-boarded, so it has no|can't send|isn't approved/, "no list of refusals");
@@ -304,15 +308,17 @@ const reset = () => ((uploads = []), (pdfCalls.length = 0));
   reset();
   const before = requests();
   const r = parse(await tools.run("report_pdf", { count: 5 }, ctxFor({ owner: false })));
+  await settle();
   assert.equal(uploads.length, 3, "the team gets only the approved ones");
   assert.ok(uploads.every((u) => !u.filename.startsWith("DRAFT-")));
-  assert.match(r.exactReply, /Sent 3 approved October 2026 reports/);
+  assert.match(r.exactReply, /3 approved October 2026 reports/);
   assert.match(r.exactReply, /2 are still drafts waiting for Kalraj's approval\./);
   assert.match(r.exactReply, /3 clients were left out/);
   assert.equal(requests(), before, "no requests, no refusals");
   const two = parse(await tools.run("report_pdf", { count: 2 }, ctxFor({ owner: false })));
+  await settle();
   assert.equal(uploads.length, 5);
-  assert.match(two.exactReply, /Sent 2 approved October 2026 reports/);
+  assert.match(two.exactReply, /2 approved October 2026 reports/);
   const lots = parse(await tools.run("report_pdf", { count: 50 }, ctxFor({ owner: true })));
   assert.match(lots.exactReply, /I send at most 8 at a time/);
   const noName = parse(await tools.run("report_pdf", {}, ctxFor({ owner: false })));
@@ -337,15 +343,17 @@ const reset = () => ((uploads = []), (pdfCalls.length = 0));
   const d1 = parse(await tools.run("report_pdf", { project: "delta" }, ctxFor({ owner: false, thread })));
   const d2 = parse(await tools.run("report_pdf", { project: "delta" }, ctxFor({ owner: false, thread })));
   assert.notEqual(d1.exactReply, d2.exactReply);
-  assert.match(d2.exactReply, /Still a draft: nothing has changed/);
+  assert.match(d2.exactReply, /Still a draft \(I just looked: built /);
   assert.equal(requests() > 0, true);
   const other = parse(await tools.run("report_pdf", { project: "407 sunset" }, ctxFor({ owner: false })));
   assert.equal(other.exactReply, a.exactReply, "another thread gets the plain line again");
   const b1 = parse(await tools.run("report_pdf", { count: 5 }, ctxFor({ owner: false, thread: "1788888888.000100" })));
   const b2 = parse(await tools.run("report_pdf", { count: 5 }, ctxFor({ owner: false, thread: "1788888888.000100" })));
-  assert.notEqual(b1.exactReply, b2.exactReply, "the same 'any 5' summary is not sent twice either");
-  assert.match(b2.exactReply, /same ask as above/i);
-  ok("E: the same reply is never sent twice in one thread: the second says what is different or what to do next");
+  // Queued jobs are a fact (their ids are in the proof), not "same as above": the second ask says what is queued NOW. A nothing-queued reply is still not repeated.
+  assert.equal(b1.proof.happened, true);
+  assert.equal(b2.proof.happened, true);
+  assert.equal(b2.proof.jobIds.length, b2.proof.sentCount, "every queued report has its job id in the proof");
+  ok("E: a refusal is never sent twice in one thread (the second says what to do next); a queued batch is stated from its jobs, never as 'same as above'");
 }
 
 console.log("slack_report_asks_check: all passed (owner drafts anywhere, client status, status obeyed, any N reports, no repeats)");
