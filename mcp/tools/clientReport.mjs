@@ -22,6 +22,7 @@ import { isoDay } from "../../src/lib/placement/results.ts";
 import { gatherReport } from "../../src/lib/report/gather.ts";
 import { buildAuthorityPart } from "../../src/lib/report/authority.ts";
 import { readLocalInput } from "../../src/lib/report/local.ts";
+import { gridRulesOf } from "../../src/lib/report/gridRules.ts";
 import { withTiers } from "../../src/lib/report/rankings.ts";
 import { buildGbpPart, profileTaggingInstruction } from "../../src/lib/report/gbpPart.ts";
 import { buildMarketShare } from "../../src/lib/report/marketShare.ts";
@@ -65,7 +66,8 @@ async function localFor(p, month, tracked = [], selection = null) {
       shots: () => market(`shots?client=${id}`),
       gridScan: (scanId) => market(`grid/scan?client=${id}&id=${encodeURIComponent(scanId)}`),
     },
-    { month, main, selection, zone },
+    // FIX 23: the default grids are the client's scheduled ones (a saved selection still wins); the shop's own name is never a grid
+    { month, main, selection, zone, rules: gridRulesOf(p) },
   );
   local.shots = (
     await Promise.all(

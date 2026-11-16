@@ -1,6 +1,7 @@
 // The numbers behind a report's chart / KPI blocks (src/lib/report/kpi.ts): each metric read for one month from what is STORED (the Share of market snapshots, the map grid
 // scans, the AI answers, Search Console, Analytics). Nothing is bought and nothing is written. A month with no reading is null, never zero.
-import { pickGridKeywords } from "../../src/lib/report/local.ts";
+import { pickGridKeywords, selectScheduledGrids } from "../../src/lib/report/local.ts";
+import { brandGrid, gridRulesOf } from "../../src/lib/report/gridRules.ts";
 import { monthRange } from "../../src/lib/report/monthly.ts";
 import { SHARE_PLACES } from "../../src/lib/market/share.ts";
 import { buildKpi } from "../../src/lib/report/kpi.ts";
@@ -24,7 +25,10 @@ export function kpiReader(ctx) {
       return vals.length ? Math.round(mean(vals)) : null;
     }
     if (metric === "grid.top3" || metric === "grid.avgRank") {
-      const picks = pickGridKeywords(await scans(), month, [], 999);
+      // FIX 23: the same grids the report draws (the scheduled ones of the month); a month with none keeps the old reading
+      const all = await scans(), rules = gridRulesOf(ctx.p);
+      const sched = selectScheduledGrids(all, month, rules).filter((s) => !brandGrid(s.keyword, rules.names, rules.cities));
+      const picks = sched.length ? sched : pickGridKeywords(all, month, [], 999);
       const vals = picks.map((s) => (metric === "grid.top3" ? s.metrics.shareTop3 : s.metrics.avgRank)).filter((v) => v != null);
       return vals.length ? Math.round(mean(vals) * 10) / 10 : null;
     }
