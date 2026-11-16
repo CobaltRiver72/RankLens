@@ -190,13 +190,15 @@ const serpMatches = (c, keyword, o = {}) =>
  */
 async function storedChecks(p, keyword, fromDay, vaultChecks, includeSetAside = false) {
   const days = Math.max(1, Math.ceil((Date.now() - Date.parse(`${fromDay}T00:00:00Z`)) / 86_400_000) + 1);
-  const r = await market(`checks?client=${encodeURIComponent(p.id)}&kind=organic&keyword=${encodeURIComponent(rosterKey(keyword))}&days=${days}&items=100${includeSetAside ? "&includeSetAside=1" : ""}`);
+  const r = await market(`checks?client=${encodeURIComponent(p.id)}&kind=organic&keyword=${encodeURIComponent(rosterKey(keyword))}&days=${days}&items=100&includeSetAside=1`);
   const mine = (vaultChecks || []).filter((c) => c.projectId === p.id && !String(c.id).startsWith("sched|"));
   // A check set aside as wrong in the app is shown with that flag: the vault's copy wins over a store copy made before it was flagged.
   const suspectIds = new Set(mine.filter((c) => c.suspect).map((c) => c.id));
-  const out = (r.checks || []).filter((c) => !suspectIds.has(c.id)).map((c) => ({ ...c, projectId: p.id, locationName: c.location }));
+  // A check SET ASIDE in the store (src/lib/serp/aside.ts) must not come back through its vault copy: the store is read with the set-aside ones and they are dropped here unless asked for.
+  const asideIds = new Set((r.checks || []).filter((c) => c.asideAt != null).map((c) => c.id));
+  const out = (r.checks || []).filter((c) => !suspectIds.has(c.id) && (includeSetAside || !asideIds.has(c.id))).map((c) => ({ ...c, projectId: p.id, locationName: c.location }));
   const have = new Set(out.map((c) => c.id));
-  for (const c of mine) if (!have.has(c.id)) out.push(c);
+  for (const c of mine) if (!have.has(c.id) && (includeSetAside || !asideIds.has(c.id))) out.push(c);
   return out;
 }
 const placeOf = (c) => (c.locationScope ? `${c.locationName} (${c.locationScope})` : c.locationName);

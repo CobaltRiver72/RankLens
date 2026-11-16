@@ -42,7 +42,7 @@ import { DEFAULT_TRACKING } from "../src/lib/ai/types.ts";
 import { KEYWORD_COLUMNS, OVERVIEW_KEPT_FROM, keywordsOn } from "../src/lib/ai/keywords.ts";
 import { keywordBoardFor } from "./aiKeywords.mjs";
 import { projectDomain } from "../src/lib/projectDomain.ts";
-import { newestFullCycles, summarizeCycles } from "../src/lib/ai/cycles.ts";
+import { bestAvailableCycles, newestFullCycles, summarizeCycles } from "../src/lib/ai/cycles.ts";
 import { isSandbox } from "./aiProviders.mjs";
 import { readJsonBody } from "./v1Api.mjs";
 import { pageOf } from "./v1Paging.mjs";
@@ -288,7 +288,7 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
         const from = Number(url.searchParams.get("from")) || 0;
         const to = Number(url.searchParams.get("to")) || Date.now() + 1;
         const cycles = summarizeCycles(store.cycleRuns(p.id, { from, to }));
-        return sendJson(res, 200, { ok: true, from, to, cycles, newestFull: newestFullCycles(cycles).map((c) => c.cycleId) }), true;
+        return sendJson(res, 200, { ok: true, from, to, cycles, newestFull: newestFullCycles(cycles).map((c) => c.cycleId), bestAvailable: bestAvailableCycles(cycles).map((c) => c.cycleId) }), true;
       }
       if (req.method === "GET" && path === "/api/ai/cell") {
         const { p } = await load(client);

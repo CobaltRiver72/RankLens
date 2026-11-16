@@ -108,6 +108,22 @@ export function summarizeCycles(runs: readonly CycleRun[]): CycleSummary[] {
   return rows.sort((a, b) => a.platform.localeCompare(b.platform) || a.scope.localeCompare(b.scope) || a.cycleAt - b.cycleAt);
 }
 
+/**
+ * What a report can use when a tool has NO full round in the period (newestFullCycles gives it nothing): the scheduled round with the most prompts answered
+ * (the newest of equals). Not full: say so wherever it is used.
+ */
+export function bestAvailableCycles(cycles: readonly CycleSummary[]): CycleSummary[] {
+  const full = new Set(newestFullCycles(cycles).map((c) => `${c.platform}|${c.scope}`));
+  const by = new Map<string, CycleSummary>();
+  for (const c of cycles) {
+    if (c.kind !== "cycle" || full.has(`${c.platform}|${c.scope}`)) continue;
+    const k = `${c.platform}|${c.scope}`;
+    const cur = by.get(k);
+    if (!cur || c.promptsAnswered > cur.promptsAnswered || (c.promptsAnswered === cur.promptsAnswered && c.cycleAt > cur.cycleAt)) by.set(k, c);
+  }
+  return [...by.values()].sort((a, b) => a.platform.localeCompare(b.platform) || a.scope.localeCompare(b.scope));
+}
+
 /** The newest FULL round of each tool and scope among `cycles` (kind "cycle" only): the round a monthly report should read. */
 export function newestFullCycles(cycles: readonly CycleSummary[]): CycleSummary[] {
   const by = new Map<string, CycleSummary>();

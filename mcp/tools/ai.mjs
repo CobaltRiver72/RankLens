@@ -189,7 +189,7 @@ export function registerAiTools(server) {
     {
       title: "The AI rounds a client has, per tool",
       description:
-        "Read-only (FIX 21). Every AI round (cycle) stored for a client in a period, per AI tool (ChatGPT, Gemini, AI Mode, Claude, Perplexity…): the cycle id, the dates (the cycle time, when its first run was queued, when its last answer arrived), how many prompts it asked and answered, how many runs and answers, how many runs are still waiting or failed, and whether the round is FULL (nothing waiting, nothing failed, and it asked as many prompts as that tool's biggest round in the period). notFullBecause says why not. kind is cycle (the scheduled round, the one a report reads), daily or manual; scope is prompts (the client's saved prompts) or keywords (its tracked keywords asked as typed). newestFull names the newest full scheduled round of each tool and scope: the one a monthly report should use. Use it to check a report's AI tables against the round they came from (ai_visibility reads only the newest round). month (yyyy-mm, UTC) or from / to (yyyy-mm-dd, both included); default: the last 120 days.",
+        "Read-only (FIX 21). Every AI round (cycle) stored for a client in a period, per AI tool (ChatGPT, Gemini, AI Mode, Claude, Perplexity…): the cycle id, the dates (the cycle time, when its first run was queued, when its last answer arrived), how many prompts it asked and answered, how many runs and answers, how many runs are still waiting or failed, and whether the round is FULL (nothing waiting, nothing failed, and it asked as many prompts as that tool's biggest round in the period). notFullBecause says why not. kind is cycle (the scheduled round, the one a report reads), daily or manual; scope is prompts (the client's saved prompts) or keywords (its tracked keywords asked as typed). newestFull names the newest full scheduled round of each tool and scope: the one a monthly report should use; a tool with no full round has none there, and bestAvailable names its round with the most prompts answered instead (not full). Use it to check a report's AI tables against the round they came from (ai_visibility reads only the newest round). month (yyyy-mm, UTC) or from / to (yyyy-mm-dd, both included); default: the last 120 days.",
       inputSchema: {
         project: PROJECT,
         month: z.string().regex(/^\d{4}-\d{2}$/).optional().describe("yyyy-mm (UTC), e.g. 2026-10."),
@@ -237,6 +237,8 @@ export function registerAiTools(server) {
         range: { from: iso(f), to: iso(t) },
         cycles: out,
         newestFull: (r.newestFull ?? []).filter((id) => !platform || id.startsWith(`${platform}|`)),
+        // A tool with no full round in the period has none in newestFull: bestAvailable is its round with the most prompts answered (NOT full: say so where it is used).
+        bestAvailable: (r.bestAvailable ?? []).filter((id) => !platform || id.startsWith(`${platform}|`)),
         summary: `${out.length} round${out.length === 1 ? "" : "s"} across ${new Set(out.map((c) => c.platform)).size} tool${new Set(out.map((c) => c.platform)).size === 1 ? "" : "s"}; ${out.filter((c) => c.full).length} full, ${out.filter((c) => !c.full).length} not full.`,
       });
     }),

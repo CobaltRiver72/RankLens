@@ -228,9 +228,9 @@ export function assessMaps(c: { items: readonly RankedItem[]; previous: readonly
  *   `heldBack`: resultsCount === 0 but the results do not say they are from elsewhere (nothing names a state): not flagged, listed for a person to judge.
  * null for a check Google gave a normal answer for (resultsCount missing or above 0).
  */
-export function zeroResultsVerdict(c: { resultsCount?: number | null; locationName: string; items: readonly RankedItem[] }): { broken: string } | { heldBack: string } | null {
+export function zeroResultsVerdict(c: { resultsCount?: number | null; locationName: string; /** The state the check belongs to when its location name does not say (a ZIP, a pin): the client's usual state. */ homeState?: string | null; items: readonly RankedItem[] }): { broken: string } | { heldBack: string } | null {
   if (c.resultsCount !== 0) return null;
-  const home = locationState(c.locationName);
+  const home = locationState(c.locationName) ?? c.homeState ?? null;
   const top = organic(c.items).filter((i) => (i.rankGroup as number) <= 10);
   let other = 0;
   let own = 0;

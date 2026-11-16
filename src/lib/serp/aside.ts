@@ -37,5 +37,5 @@ export function dropSetAside<T extends AsideFields>(checks: readonly T[], includ
 /** "2 set aside were left out", for an answer that dropped some and was not asked to show them. */
 export function asideNote(left: number, includeSetAside: boolean): { setAsideLeftOut: number; setAsideNote: string } | Record<string, never> {
   if (includeSetAside || !(left > 0)) return {};
-  return { setAsideLeftOut: left, setAsideNote: `${left} Google check${left === 1 ? " was" : "s were"} set aside and left out of these numbers. Pass includeSetAside: true to read ${left === 1 ? "it" : "them"}.` };
+  return { setAsideLeftOut: left, setAsideNote: `${left} of this client's Google check${left === 1 ? " was" : "s were"} set aside (counted over all its keywords and dates, not only this read) and left out of these numbers. Pass includeSetAside: true to read ${left === 1 ? "it" : "them"}.` };
 }

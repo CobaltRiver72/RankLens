@@ -13,7 +13,7 @@ import { domainOf, positionOf } from "../src/lib/rank/competitors.ts";
 import { dropSetAside, isSetAside, isUnusable } from "../src/lib/serp/aside.ts";
 import { eligibleCheck } from "../src/lib/rank/checkEligibility.ts";
 import { ownKeysOf, rescorePoints } from "../src/lib/grid/rescore.ts";
-import { newestFullCycles, summarizeCycles } from "../src/lib/ai/cycles.ts";
+import { bestAvailableCycles, newestFullCycles, summarizeCycles } from "../src/lib/ai/cycles.ts";
 import { layoutSummary } from "../mcp/tools/reportLayoutSummary.mjs";
 import { gridPoints } from "../src/lib/grid/geometry.ts";
 
@@ -130,6 +130,13 @@ const OUT_OF_STATE = org([[1, "a.example", "Elite Wraps Dallas, TX"], [2, "b.exa
   assert.equal(findBrokenChecks(store, { project: "p2", from, to }).found.length, 4, "one client");
   ok("findBrokenChecks lists every broken check with client, keyword, device, day and why; held-back apart; the dry run writes nothing");
 
+  // A ZIP check: its location name carries no state; the client's other checks say Florida.
+  check({ id: "zip-p2", project: "p2", keyword: "tint 34102", location: "34102,United States", at: Date.parse("2026-10-30T12:00:00Z"), items: OUT_OF_STATE, resultsCount: 0 });
+  const withZip = findBrokenChecks(store, { project: "p2", from, to });
+  assert.ok(withZip.found.some((x) => x.checkId === "zip-p2"), "a check with no state in its location is read against the state of the client's other checks");
+  assert.equal(withZip.found.find((x) => x.checkId === "zip-p2").why.includes("not Florida"), true);
+  store.db.prepare("DELETE FROM serp_item WHERE check_id = 'zip-p2'").run();
+  store.db.prepare("DELETE FROM serp_check WHERE id = 'zip-p2'").run();
   const only = setBrokenAside(store, dry.found, { by: "auto", at: T0, ids: ["b-p2-0", "b-p3"] });
   assert.equal(only.setAside, 2);
   assert.equal(store.checkById("b-p3").asideBy, "auto");
@@ -217,7 +224,13 @@ const OUT_OF_STATE = org([[1, "a.example", "Elite Wraps Dallas, TX"], [2, "b.exa
   assert.equal(r.after.foundAt, 96);
   assert.equal(r.listingWebsite, "tintamerica.example");
   assert.equal(r.changes.length, 24);
-  ok("rescorePoints: matched by listing id first (not the website), 0% becomes 96%");
+  // A sister branch on the client's own website, with its own listing id: with the client's id known it is another listing, never "you".
+  const sisters = { ...businesses, "888": { title: "Client Branch Two", domain: "decotinting.example" } };
+  const sisterPts = points.map((p) => ({ ...p, top: p.top.map((k) => (k === "777" ? "888" : k)) }));
+  assert.deepEqual(ownKeysOf(sisterPts, sisters, { cid: "777", domain: "decotinting.example" }), { keys: [], matchedBy: null }, "the client's cid is known and not in the scan: the sister branch (another cid, same website) is not you");
+  assert.deepEqual(ownKeysOf(sisterPts, sisters, { domain: "decotinting.example" }).keys, ["888"], "with no listing id known the website is all there is");
+  assert.equal(rescorePoints(sisterPts, sisters, { cid: "777", domain: "decotinting.example" }).changes.length, 0, "so a correct 0% scan is not rewritten with the sister branch's ranks");
+  ok("rescorePoints: matched by listing id first (not the website), 0% becomes 96%; a sister branch with another listing id is never you");
 
   const dry = rescoreScans(store, { client: "deco", who: { cid: "777", domain: "decotinting.example" }, dryRun: true });
   assert.equal(dry.scansRead, 2);
@@ -275,7 +288,11 @@ const OUT_OF_STATE = org([[1, "a.example", "Elite Wraps Dallas, TX"], [2, "b.exa
   assert.equal(get("chatgpt", late, "keywords").promptsAsked, 1, "keyword runs are their own round");
   const newest = newestFullCycles(cycles);
   assert.deepEqual(newest.filter((c) => c.scope === "prompts").map((c) => [c.platform, c.cycleDay]), [["chatgpt", "2026-10-30"], ["gemini", "2026-10-02"]], "the report's round: the newest FULL one of each tool, not the newest");
-  ok("summarizeCycles: dates, prompts, answers, full vs not (partial, waiting); newestFullCycles picks the round a report should read");
+  // A tool with no full round at all: newestFull has nothing for it; bestAvailable gives the round with the most answers.
+  const noFull = summarizeCycles([run("perplexity", early, "p1"), run("perplexity", early, "p2"), run("perplexity", late, "p1", "error", { doneAt: null }), run("perplexity", late, "p2", "error"), run("perplexity", late, "p3", "error")]);
+  assert.equal(newestFullCycles(noFull).length, 0);
+  assert.deepEqual(bestAvailableCycles(noFull).map((c) => [c.platform, c.cycleAt, c.promptsAnswered]), [["perplexity", early, 2]]);
+  ok("summarizeCycles: dates, prompts, answers, full vs not (partial, waiting); newestFullCycles picks the round a report should read; bestAvailableCycles is the fallback for a tool with none");
 }
 
 // --- 6. report_layout summary ---------------------------------------------------------------------------------------------------------------------------------------

@@ -299,6 +299,8 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
       if (req.method === "POST" && p === "/api/market/checks/aside") {
         const id = url.searchParams.get("id") || "";
         const aside = url.searchParams.get("aside") !== "0";
+        const c0 = store.checkById(id, 0);
+        if (c0 && client && c0.project !== client) return sendJson(res, 404, { ok: false, code: "no-such-check", message: "That check isn't in the store (for this client)." }), true;
         const r = store.setCheckAside(id, aside, { reason: url.searchParams.get("reason"), by: fromMcp(req) ? "claude" : "you", at: now() });
         if (r.error === "notfound") return sendJson(res, 404, { ok: false, code: "no-such-check", message: "That check isn't in the store." }), true;
         if (r.error === "errored") return sendJson(res, 409, { ok: false, code: "check-errored", message: "That check failed and has no answer to count: there is nothing to set aside." }), true;
@@ -315,7 +317,8 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         const body = await readBody(req);
         const found = findBrokenChecks(store, { project: client, from, to, kind: kindOf(url) });
         const ids = Array.isArray(body?.ids) ? body.ids.map(String) : null;
-        const list = ids ? found.found.filter((f) => ids.includes(f.checkId)) : found.found;
+        // The ids a person named may include held-back checks (0 results reported, not clearly out of state): picking one by hand sets it aside too.
+        const list = ids ? [...found.found, ...found.heldBack].filter((f) => ids.includes(f.checkId)) : found.found;
         if (url.searchParams.get("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, ...found, found: list, wouldSetAside: list.length }), true;
         const r = setBrokenAside(store, list, { by: "auto", at: now() });
         const vault = await repairLatest(r.rows);

@@ -6,7 +6,7 @@
 //   rereadGoto(store, { project?, from, to, domains, dryRun })   results wrapped as google.com/goto?url=... re-read as the site they point to; the client's rank before and after
 //
 // Pure of the network and the clock (`now` is passed): the unit tests build a store in memory.
-import { zeroResultsVerdict } from "../src/lib/serp/suspect.ts";
+import { locationState, zeroResultsVerdict } from "../src/lib/serp/suspect.ts";
 import { unwrapGoto, wrappedDomain } from "../src/lib/serp/goto.ts";
 import { normalizeDomain } from "../src/lib/projectDomain.ts";
 
@@ -24,11 +24,24 @@ export function findBrokenChecks(store, { project = null, from = 0, to = Date.no
   const checks = store.checksToJudge({ project, from, to, kind, items: 100 });
   const found = [];
   const heldBack = [];
+  // A check whose location name carries no state (a ZIP, a pin) belongs to the state the client's other checks are in (the most common one).
+  const homeOf = new Map();
+  const homeState = (p) => {
+    if (!homeOf.has(p)) {
+      const count = new Map();
+      for (const r of store.db.prepare("SELECT location, COUNT(*) AS n FROM serp_check WHERE project = ? GROUP BY location").all(String(p))) {
+        const st = locationState(r.location);
+        if (st) count.set(st, (count.get(st) ?? 0) + Number(r.n));
+      }
+      homeOf.set(p, [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null);
+    }
+    return homeOf.get(p);
+  };
   for (const c of checks) {
-    const v = zeroResultsVerdict({ resultsCount: c.resultsCount ?? null, locationName: c.location, items: c.items ?? [] });
+    const v = zeroResultsVerdict({ resultsCount: c.resultsCount ?? null, locationName: c.location, homeState: homeState(c.project), items: c.items ?? [] });
     if (!v) continue;
     if ("broken" in v) found.push(rowOf(c, { why: v.broken, resultsCount: 0 }));
-    else heldBack.push(rowOf(c, { why: v.heldBack, resultsCount: 0 }));
+    else heldBack.push(rowOf(c, { why: v.heldBack, resultsCount: 0, heldBack: true }));
   }
   const byClient = {};
   for (const f of found) byClient[f.client] = (byClient[f.client] ?? 0) + 1;

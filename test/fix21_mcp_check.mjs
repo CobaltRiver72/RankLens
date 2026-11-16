@@ -28,6 +28,7 @@ const srv = await startThrowawayServer({
     const add = (o) => assert.ok(store.addCheck({ projectId: P.id, keyword: "ppf near me", locationName: NAPLES, device: "mobile", depth: 20, itemTypes: ["organic"], ...o }, "schedule"));
     add({ id: "g1", checkedAt: at(6), items: GOOD, resultsCount: 90000 });
     add({ id: "g2", checkedAt: at(5), items: GOOD, resultsCount: 90000 });
+    add({ id: "hand-1", checkedAt: at(7), items: GOOD, resultsCount: 90000 }); // a hand-made check: the app also keeps a copy of it in the vault
     add({ id: "bad1", checkedAt: at(3), items: OUT, resultsCount: 0 }); // the broken one: 0 results, other states' shops
     add({ id: "bad2", keyword: "window tint near me", checkedAt: at(3) + 1000, items: OUT, resultsCount: 0 });
     add({ id: "held1", keyword: "ceramic near me", checkedAt: at(3) + 2000, items: GOOD, resultsCount: 0 });
@@ -71,7 +72,7 @@ async function call(name, args = {}, { expectError = false } = {}) {
 
 async function main() {
   const kw = (q) => ({ id: `${P.id}|${q}`, projectId: P.id, query: q, status: "active", addedAt: 1, location: "Naples, FL" });
-  assert.equal((await srv.putVault({ project: [P], trackedKeyword: ["ppf near me", "window tint near me", "ceramic near me", "paint protection film centennial"].map(kw), serpCheck: [], workItem: [], annotation: [], issue: [], "~tombstones": [] })).status, 200);
+  assert.equal((await srv.putVault({ project: [P], trackedKeyword: ["ppf near me", "window tint near me", "ceramic near me", "paint protection film centennial"].map(kw), serpCheck: [{ id: "hand-1", projectId: P.id, keyword: "ppf near me", locationName: NAPLES, device: "mobile", depth: 20, checkedAt: at(7), items: GOOD, itemTypes: ["organic"], createdBy: "person" }], workItem: [], annotation: [], issue: [], "~tombstones": [] })).status, 200);
   process.env.RANKLENS_URL = srv.base;
   process.env.RANKLENS_PASSWORD = "fix21 check";
   const { server } = await import("../mcp/server.mjs");
@@ -88,23 +89,35 @@ async function main() {
   assert.equal(dry.wrote, false);
   assert.match(dry.summary, /Would set aside/);
   let list = await call("list_serp_checks", { keyword: "ppf near me", days: 30 });
-  assert.deepEqual(list.checks.map((c) => c.id), ["g1", "g2", "bad1"], "the dry run changed nothing");
+  assert.deepEqual(list.checks.map((c) => c.id), ["hand-1", "g1", "g2", "bad1"], "the dry run changed nothing");
   const real = await call("set_serp_check_aside", { checkId: "g2", aside: true, reason: "ran from the wrong place", confirm: true });
   assert.equal(real.wrote, true);
   assert.equal(real.check.setAside.by, "claude");
   assert.equal(real.check.setAside.reason, "ran from the wrong place");
   list = await call("list_serp_checks", { keyword: "ppf near me", days: 30 });
-  assert.deepEqual(list.checks.map((c) => c.id), ["g1", "bad1"], "list_serp_checks leaves it out");
+  assert.deepEqual(list.checks.map((c) => c.id), ["hand-1", "g1", "bad1"], "list_serp_checks leaves it out");
   assert.equal(list.setAsideLeftOut, 1);
   assert.match(list.setAsideNote, /includeSetAside: true/);
   const listAll = await call("list_serp_checks", { keyword: "ppf near me", days: 30, includeSetAside: true });
-  assert.deepEqual(listAll.checks.map((c) => c.id), ["g1", "g2", "bad1"]);
-  assert.equal(listAll.checks[1].setAside.by, "claude");
+  assert.deepEqual(listAll.checks.map((c) => c.id), ["hand-1", "g1", "g2", "bad1"]);
+  assert.equal(listAll.checks.find((c) => c.id === "g2").setAside.by, "claude");
   assert.equal(listAll.setAsideLeftOut, undefined);
   const hist = await call("rank_history", { keyword: "ppf near me", start: dayOf(at(20)), end: dayOf(now) });
   const histAll = await call("rank_history", { keyword: "ppf near me", start: dayOf(at(20)), end: dayOf(now), includeSetAside: true });
   const dfs = (h) => h.points.filter((p) => p.source === "dataforseo").length;
   assert.equal(dfs(histAll) - dfs(hist), 1, "rank_history leaves the set-aside check out unless asked");
+  // A hand-made check also lives in the vault: set aside in the store, it must not come back through the vault copy.
+  const h0 = await call("rank_history", { keyword: "ppf near me", start: dayOf(at(20)), end: dayOf(now) });
+  assert.ok(h0.points.some((p) => p.fetchedAt.startsWith(dayOf(at(7)))), "hand-1 counts before it is set aside");
+  await call("set_serp_check_aside", { checkId: "hand-1", aside: true, reason: "test: hand-made", confirm: true });
+  const h1 = await call("rank_history", { keyword: "ppf near me", start: dayOf(at(20)), end: dayOf(now) });
+  assert.ok(!h1.points.some((p) => p.fetchedAt.startsWith(dayOf(at(7)))), "a set-aside hand-made check does not come back from the vault copy");
+  const h2 = await call("rank_history", { keyword: "ppf near me", start: dayOf(at(20)), end: dayOf(now), includeSetAside: true });
+  assert.ok(h2.points.some((p) => p.fetchedAt.startsWith(dayOf(at(7)))), "includeSetAside brings it back");
+  await call("set_serp_check_aside", { checkId: "hand-1", aside: false, confirm: true });
+  // The wrong client's id is refused.
+  const wrong = await srv.app("POST", `/api/market/checks/aside?client=other-client&id=g1&aside=1`);
+  assert.equal(wrong.status, 404, "a check of another client cannot be set aside through this client");
   const pt = await call("positions_table", { keywords: ["ppf near me"], devices: "mobile" });
   assert.match(String(pt.rows[0][5]), new RegExp(dayOf(at(3))), "positions_table reads the newest check (the broken one, still in use here)");
   await call("set_serp_check_aside", { checkId: "bad1", aside: true, reason: "broken", confirm: true });
@@ -118,7 +131,7 @@ async function main() {
   assert.equal(back.wrote, true);
   assert.equal(back.check.setAside, undefined);
   list = await call("list_serp_checks", { keyword: "ppf near me", days: 30 });
-  assert.deepEqual(list.checks.map((c) => c.id), ["g1", "g2"], "brought back: counts again (bad1 is still aside)");
+  assert.deepEqual(list.checks.map((c) => c.id), ["hand-1", "g1", "g2"], "brought back: counts again (bad1 is still aside)");
   await call("set_serp_check_aside", { checkId: "bad1", aside: false, confirm: true });
   await call("set_serp_check_aside", { checkId: "nope-id", aside: true, confirm: true }, { expectError: true });
   ok("set_serp_check_aside: dry run first, confirm sets it aside as Claude; list_serp_checks, rank_history and positions_table leave it out and say so; includeSetAside reads it; bring back");
@@ -133,13 +146,15 @@ async function main() {
   assert.deepEqual(dryB.checks.map((c) => [c.client, c.keyword, c.device, c.day].join(" | ")).sort(), [`${P.name} | ppf near me | mobile | ${dayOf(at(3))}`, `${P.name} | window tint near me | mobile | ${dayOf(at(3))}`].sort());
   assert.match(dryB.checks[0].why, /0 results/);
   assert.deepEqual(dryB.heldBack.map((c) => c.checkId), ["held1"]);
-  assert.equal((await call("list_serp_checks", { keyword: "ppf near me", days: 30 })).checks.length, 3, "the dry run wrote nothing");
+  assert.equal((await call("list_serp_checks", { keyword: "ppf near me", days: 30 })).checks.length, 4, "the dry run wrote nothing");
   const doneB = await call("set_broken_checks_aside", { from, to, checkIds: dryB.checkIds, confirm: true });
   assert.equal(doneB.setAside, 2);
   const againB = await call("set_broken_checks_aside", { from, to, confirm: true });
   assert.equal(againB.setAside, 0, "running it again sets nothing twice");
+  const heldB = await call("set_broken_checks_aside", { from, to, checkIds: ["held1"], confirm: true });
+  assert.equal(heldB.setAside, 1, "a held-back check the owner looked at can be set aside by naming its id");
   const left = await call("list_serp_checks", { keyword: "ppf near me", days: 30 });
-  assert.deepEqual(left.checks.map((c) => c.id), ["g1", "g2"]);
+  assert.deepEqual(left.checks.map((c) => c.id), ["hand-1", "g1", "g2"]);
   const all = await call("list_serp_checks", { keyword: "ppf near me", days: 30, includeSetAside: true });
   assert.equal(all.checks.find((c) => c.id === "bad1").setAside.by, "auto");
   ok("set_broken_checks_aside: the dry run lists client / keyword / device / day / why and the held-back one; confirm sets exactly those aside as auto; twice sets nothing twice");

@@ -6,7 +6,8 @@
 //
 // The match, in this order, as the scanner's own `isYou` has it:
 //   1. the client's listing id: a business key equal to the client's cid (or place id): that listing, alone. A sister branch on the same website is NOT "you".
-//   2. the client's website: the businesses of the scan whose domain is the client's (or a sub-domain), when no business matched by id.
+//   2. the client's website: the businesses of the scan whose domain is the client's (or a sub-domain), when no business matched by id, and never a business
+//      keyed by ANOTHER listing id when the client's own is known (a sister branch on the same website is another listing).
 // Nothing else (no names): a name is the least sure of the three.
 //
 // Pure: the server and the tests load it. The points' ranks are recomputed from `top`; a point left out of the numbers (`suspect`) keeps what it had.
@@ -42,7 +43,11 @@ export function ownKeysOf(points: readonly ScanPoint[], businesses: Readonly<Rec
   if (place && present.has(place)) return { keys: [place], matchedBy: "placeId" };
   const own = host(who.domain);
   if (own) {
+    // With the client's listing id known, a business keyed by ANOTHER listing id is another listing even on the client's website (a sister branch is not "you"),
+    // the same rule as the scanner's isYou.
+    const otherListing = (k: string) => (!!cid && /^\d+$/.test(k) && k !== cid) || (!!place && /^ChIJ/.test(k) && k !== place);
     const keys = [...present].filter((k) => {
+      if (otherListing(k)) return false;
       const d = host(businesses[k]?.domain);
       return !!d && (d === own || d.endsWith(`.${own}`));
     });
