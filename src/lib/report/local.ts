@@ -128,11 +128,24 @@ export function fromGbpApi(r: { asOf?: number; hasMaps?: boolean; table?: { rows
 export const fromShotsApi = (r: { shots?: readonly { keyword: string; location: string | null; checkedAt: number; sha256: string }[] } | null | undefined): ReportShot[] =>
   (r?.shots ?? []).map((s) => ({ keyword: s.keyword, location: s.location, checkedAt: s.checkedAt, sha256: s.sha256 }));
 
-/** The most keywords drawn as grid pictures in the monthly report. */
-export const MAX_GRID_PICTURES = 4;
+/** FIX 21 item 2: no default cap: every grid the client has for the month is drawn (it was the first 4, which dropped core-service and weak grids and skewed the grid %, Strongest/Weakest and visibility). A report's own `limit` still caps. */
+export const MAX_GRID_PICTURES = 99;
 
 const finishedBy = (s: ReportGridScan, end: number) => (s.status === "done" || s.status === "partial") && !!s.metrics && s.metrics.points > 0 && (s.finishedAt ?? s.startedAt) <= end;
 const norm = (k: string) => k.trim().toLowerCase().replace(/\s+/g, " ");
+/**
+ * FIX 21 item 2: of one grid's scans, the one the month's report reads. The newest, except that when the month has both a SCHEDULED scan and a one-off (manual or Claude) rescan
+ * of it, the scheduled one stands: a one-off rescan is the owner testing, and reading it as the month would show false drops next month (Huncho 65/65/37% vs scheduled 35/37/12%).
+ */
+export function newerScan(s: ReportGridScan, cur: ReportGridScan | undefined, month: string, zone?: string | null): ReportGridScan {
+  if (!cur) return s;
+  const at = (x: ReportGridScan) => x.finishedAt ?? x.startedAt;
+  if (day(at(s), zone).slice(0, 7) === month && day(at(cur), zone).slice(0, 7) === month) {
+    const sched = (x: ReportGridScan) => x.source === "schedule";
+    if (sched(s) !== sched(cur) && s.source !== "brightlocal" && cur.source !== "brightlocal") return sched(s) ? s : cur;
+  }
+  return at(s) > at(cur) ? s : cur;
+}
 
 /**
  * The scans to draw: each keyword's newest finished scan on or before the month's end; the owner's main searches first (in the order given), then the rest by their share
@@ -143,8 +156,7 @@ export function pickGridKeywords(scans: readonly ReportGridScan[], month: string
   const newest = new Map<string, ReportGridScan>();
   for (const s of scans) {
     if (!finishedBy(s, end)) continue;
-    const cur = newest.get(norm(s.keyword));
-    if (!cur || (s.finishedAt ?? s.startedAt) > (cur.finishedAt ?? cur.startedAt)) newest.set(norm(s.keyword), s);
+    newest.set(norm(s.keyword), newerScan(s, newest.get(norm(s.keyword)), month, zone));
   }
   const mainAt = new Map(main.map((k, i) => [norm(k), i]));
   return [...newest.values()]
@@ -162,7 +174,7 @@ export interface GridPick {
  * minus the excluded, the pinned first, at most `limit` (default 4, at most 8). A keyword's own "after" scan replaces its newest; its own "before" scan replaces the one before.
  */
 export function pickGridPairs(scans: readonly ReportGridScan[], month: string, main: readonly string[] = [], sel: SectionSelection | null | undefined = null, zone?: string | null): GridPick[] {
-  const limit = Math.min(sel?.limit ?? MAX_GRID_PICTURES, 8);
+  const limit = sel?.limit ?? MAX_GRID_PICTURES;
   const base = pickGridKeywords(scans, month, main, 999, zone);
   const byId = new Map(scans.map((s) => [s.id, s]));
   const chosen = new Map<string, GridPick>();
@@ -293,12 +305,10 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
     const byId = new Map((i.grid ?? []).map((s) => [s.id, s]));
     const newest = new Map<string, ReportGridScan>();
     for (const s of scans) {
-      const cur = newest.get(s.keyword);
-      if (!cur || (s.finishedAt ?? s.startedAt) > (cur.finishedAt ?? cur.startedAt)) newest.set(s.keyword, s);
+      newest.set(s.keyword, newerScan(s, newest.get(s.keyword), month, zone));
     }
     const rows: LocalGridRow[] = [...newest.values()]
       .sort((a, b) => (b.metrics!.shareTop3 ?? 0) - (a.metrics!.shareTop3 ?? 0) || a.keyword.localeCompare(b.keyword))
-      .slice(0, 5)
       .map((s) => {
         const prev = s.previousId ? byId.get(s.previousId) : undefined;
         const usable = prev && prev.metrics && prev.metrics.points > 0 && (prev.status === "done" || prev.status === "partial") && day(prev.finishedAt??prev.startedAt, zone).slice(0,7)<day(s.finishedAt??s.startedAt, zone).slice(0,7) && prev.size===s.size && prev.spacingMiles===s.spacingMiles && (prev.depth??20)===(s.depth??20) && (prev.source??"own")===(s.source??"own") && JSON.stringify(prev.center??null)===JSON.stringify(s.center??null) ? prev : undefined;
@@ -316,7 +326,7 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
       });
     // The pictures the caller read (main searches first, at most 4), none of a scan made after the month.
     // (A scan the report's choices name by id is drawn even when it is later than the month's end.)
-    const pictures = shown.filter((p) => p.chosen || p.now.day <= day(end, zone)).slice(0, 8);
+    const pictures = shown.filter((p) => p.chosen || p.now.day <= day(end, zone));
     grid = { rows, pictures, month, note: "Each scan checks Google Maps from a grid of spots around the shop, so it shows how visible the shop is across the area, not from one address." };
   }
 

@@ -1,4 +1,5 @@
 import { leadRateWords, listingVisitLabels, leadDropAction } from './clientAnalyticsWords.ts';
+import { importLabel } from "../grid/import.ts";
 import {packageReport} from '../packages/report.ts';
 import {packageAllowsWebsite} from '../packages/model.ts';
 import { isHiddenGridNote } from './local.ts';
@@ -411,7 +412,7 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
       // FIX 19 item 1 (was FIX 18 R11): at most ONE grid is "Strongest" and ONE "Weakest", only when it is alone at that share (a tie is labelled on none), and "Strongest" only at a real level (STRONGEST_MIN%: a 2% grid is not strong).
       const strong=p===strongPic,weak=p===weakPic;
       const tags=[...(main(r,p.keyword)?['<span class="gtag main">Main search</span>']:[]),...(strong?['<span class="gtag best">Strongest</span>']:[]),...(weak?['<span class="gtag weak">Weakest</span>']:[])].join(" ");
-      const one=(s:PicScan,label:string)=>`<div><div class="dt"><b>${label}</b> · ${day(s.day)}<br>Top 3: ${s.shareTop3==null?"not available yet":`${s.shareTop3}%${s.spots?` (${top3Spots(s)} of ${s.spots} spots)`:""}`}</div>${grid(s,p.keyword)}</div>`;
+      const one=(s:PicScan,label:string)=>`<div><div class="dt"><b>${label}</b> · ${day(s.day)}${s.source?`<br>${E(importLabel({source:s.source,size:s.size,spacingMiles:s.spacingMiles,depth:s.depth}))}`:""}<br>Top 3: ${s.shareTop3==null?"not available yet":`${s.shareTop3}%${s.spots?` (${top3Spots(s)} of ${s.spots} spots)`:""}`}</div>${grid(s,p.keyword)}</div>`;
       // One search can be the top shop on the map from the shop's own spot and still the weakest grid: say why, so the two are not read as a contradiction.
       // FIX 18 R2: the note says "in the Google results table" ONLY for a search that is a row of that table (the row the table prints decides the rank); a search the table does not
       // show is explained in place ("checked from your shop's own spot"), and only when every reading of it says #1.

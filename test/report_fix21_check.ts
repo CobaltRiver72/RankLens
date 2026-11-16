@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { buildRankings } from "../src/lib/report/rankings.ts";
 import { clientZone, dayIn, monthWindow, zoneOfPlace } from "../src/lib/report/clientZone.ts";
 import { hiddenGridsOf, pickGridKeywords, pickGridPairs, type ReportGridScan } from "../src/lib/report/local.ts";
+import { buildReport, renderReportHtml, type ClientReport } from "../src/lib/report/monthly.ts";
+import { monthlyInput } from "./lib/brandFixture.ts";
+import { printedLines } from "../src/lib/report/consistency.ts";
+import type { ReportGridPicture } from "../src/lib/report/gridPicture.ts";
 
 const ok = (m: string) => console.log(`  ✓ ${m}`);
 const ID = { domain: "client.example" };
@@ -44,6 +48,47 @@ const organic = (rank: number | null) => (rank == null ? [] : [{ type: "organic"
   assert.equal(pickGridKeywords([eve], "2026-10", [], 4, "America/New_York").length, 1, "the client's October: shown");
   assert.deepEqual(hiddenGridsOf([eve], "2026-10", [], "America/New_York"), []);
   ok("item 1: the month is cut in the client's own zone (map checks and grids of 31 Oct evening stay in October; DST, Honolulu and the default are right)");
+}
+
+// --- item 2: report grids ---
+{
+  const at = (d: string) => Date.parse(`${d}T18:00:00Z`);
+  const scan = (id: string, keyword: string, d: string, source: string, share: number): ReportGridScan => ({ id, keyword, size: 7, spacingMiles: 1, startedAt: at(d) - 60_000, finishedAt: at(d), status: "done", source, metrics: { points: 49, shareTop3: share, avgRank: 5, foundAt: 30 } }) as never;
+  // no 4-grid cap: all seven keywords are drawn, the main ones first
+  const kws = ["ppf near me", "window tint near me", "ceramic coating near me", "car wrap near me", "paint correction near me", "headlight tint near me", "tint removal near me"];
+  const scans = kws.map((k, i) => scan(`s${i}`, k, "2026-10-28", "schedule", 10 + i * 10));
+  assert.equal(pickGridKeywords(scans, "2026-10", ["tint removal near me"]).length, 7, "every grid of the month");
+  assert.equal(pickGridKeywords(scans, "2026-10", [], 4).length, 4, "an explicit max still caps");
+  assert.equal(pickGridPairs(scans, "2026-10", [], null).length, 7, "default selection: no cap");
+  assert.equal(pickGridPairs(scans, "2026-10", [], { limit: 3 } as never).length, 3, "a report's own limit caps");
+  assert.equal(pickGridPairs(scans, "2026-10", [], { include: kws.slice(0, 6) } as never).length, 6, "include of 6 shows 6 (FD)");
+  // a scheduled scan and a same-month one-off rescan of one grid: the scheduled scan stands (Huncho)
+  const sched = scan("sched", "ppf near me", "2026-10-29", "schedule", 35), oneOff = scan("oneoff", "ppf near me", "2026-10-30", "manual", 65), claude = scan("c", "ppf near me", "2026-10-31", "claude", 70);
+  assert.equal(pickGridKeywords([sched, oneOff, claude], "2026-10")[0].id, "sched");
+  assert.equal(pickGridKeywords([oneOff, sched, claude], "2026-10")[0].id, "sched", "whatever the order");
+  // no scheduled scan that month: the newest, as before
+  assert.equal(pickGridKeywords([oneOff, claude], "2026-10")[0].id, "c");
+  // a scheduled scan of an EARLIER month does not beat this month's one-off
+  const old = scan("old", "ppf near me", "2026-09-29", "schedule", 20);
+  assert.equal(pickGridKeywords([old, oneOff], "2026-10")[0].id, "oneoff");
+  // a BrightLocal import is never preferred over or hidden behind a scheduled scan of its own
+  const bl = scan("bl", "ppf near me", "2026-10-25", "brightlocal", 80);
+  assert.equal(pickGridKeywords([bl, sched], "2026-10")[0].id, "sched", "the newer scheduled scan");
+  // the page: every grid is drawn, an imported grid says where it came from, and the legend names the depth
+  const cells = (n: number, size: number) => Array.from({ length: size }, (_, r) => Array.from({ length: size }, (_, c) => (r * size + c < n ? 2 : null)));
+  const pic = (keyword: string, size: number, source?: string, depth?: number): ReportGridPicture => ({ keyword, before: null, now: { day: "2026-10-28", size, spacingMiles: 2, spots: size * size, shareTop3: 50, foundAt: 80, cells: cells(size * size / 2, size), ...(source ? { source } : {}), ...(depth ? { depth } : {}) } });
+  const r = buildReport(monthlyInput());
+  r.local!.grid!.month = "2026-10";
+  r.local!.grid!.pictures = [pic("a one", 7), pic("b two", 7), pic("c three", 7), pic("d four", 7), pic("e five", 11, "brightlocal"), pic("f six", 7)];
+  const lines = printedLines(renderReportHtml(r));
+  for (const k of ["a one", "b two", "c three", "d four", "e five", "f six"]) assert.ok(lines.includes(k), `${k} is drawn`);
+  assert.ok(lines.some((l) => /^BrightLocal · 11×11 · 2 mi$/.test(l) || /BrightLocal · 11×11 · 2 mi/.test(l)), JSON.stringify(lines.filter((l) => /BrightLocal|Top 3:/.test(l))));
+  assert.ok(lines.some((l) => /not in top 20$/.test(l) && /^Colors:/.test(l)), "the legend says not in top 20");
+  assert.ok(!lines.some((l) => /^Colors:.*not yet/.test(l)), "never 'not yet' for a spot that was checked");
+  r.local!.grid!.pictures = [pic("deep", 7, undefined, 100)];
+  assert.ok(printedLines(renderReportHtml(r)).some((l) => /^Colors:.*not in top 100$/.test(l)), "a top-100 scan says top 100");
+  ok("item 3: the legend says not in top 20 (100 for a deeper scan), never 'not yet'");
+  ok("item 2: no default grid cap; an explicit limit/include still decides; the scheduled scan beats a same-month one-off; BrightLocal is not mistaken for either");
 }
 
 console.log("report_fix21_check: all passed");

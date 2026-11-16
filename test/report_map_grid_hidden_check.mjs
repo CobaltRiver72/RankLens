@@ -136,7 +136,7 @@ try {
     const l = buildLocalSections(local, MONTH);
     const plain = buildLocalSections({ grid: local.grid, gridPictures: local.gridPictures }, MONTH);
     assert.deepEqual(l, plain, "nothing changes for a client with no bad grid");
-    assert.equal(l.grid.rows.length, 5, "all six grids are candidates; the section's own limit of five rows stands");
+    assert.equal(l.grid.rows.length, 6, "all six grids are shown (FIX 21 item 2: no five-row or four-grid cap by default)");
     assert.deepEqual(messages(readiness(local)), []);
     ok("no bad grid: no note, no hidden grid, the section is exactly what it was");
   }
