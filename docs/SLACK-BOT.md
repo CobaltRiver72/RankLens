@@ -122,6 +122,23 @@ Tests: `slack_truthful_check.mjs`, `slack_reads_check.mjs`, `slack_trace_mcp_che
   check), said in the prompt, the tool descriptions and a `howToSay` field on `rank_changes`, `all_clients_snapshot`, `tracked_keywords`, `rank_positions`.
   Test: `slack_fix1_check.mjs`.
 
+### Bot v2, second live test (2026-11-16)
+
+- **ALL means all.** "The Maps rankings of all the keywords", "I need all 44": `keyword_rank_list` (forced by `wantsAllRanks`) builds the COMPLETE list in code from
+  `list_tracked_keywords`: one numbered line per tracked keyword (`Google map #4 · checked 14 Nov`, `not in the top 20`, `no map check yet`; or `Google #3`, the phone
+  rank), a count line and one `Checked:` line last. The AI posts it as it is. Slack's chunking splits a long list into several messages (every row once). The bot never
+  asks to narrow it down and never writes "others vary". Root cause of "only 4 rows": the read's answer is cut at 14,000 characters with a note saying "ask for a
+  narrower read", and the AI wrote a summary from the cut text.
+- **Printed twice, and the stray "Checked:".** The posted text is the AI's own final message; the code never concatenates a retry or a nudge into it, so the
+  repeat was the model writing the block twice (the trace keeps only the first 200 characters, so it could not be checked after the fact). Now `withoutRepeats` prints a
+  block that appears twice (the whole text repeated, or a 60+ character paragraph already above) once, and `withChecked` removes every `Checked:` the AI wrote,
+  inline ones too, and adds the one real line at the end.
+- **"What's missing for X?"** (`client_gaps`, forced by `wantsMissing`): read from the same stored checks as the Client page: `onboarding_status` items not done, the
+  client record's own missing list, the Google listing link and access, the Business Profile checklist, keywords filed but not tracked, keywords with no target page.
+  Each line says who acts (Kalraj connects Search Console and Analytics; spend needs his yes). "Nothing missing (checked <date>)" when there is none. After a client
+  STATUS answer the tool hands the lines to the AI to end with (`endYourAnswerWith`). It only reports: it connects and switches nothing on.
+  Test: `slack_fix2_check.mjs`.
+
 ## Intake, routing and missing details
 
 A client action logs a Request and reads stored setup, LinkMap page notes and exact proposed

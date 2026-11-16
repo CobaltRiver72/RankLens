@@ -24,7 +24,7 @@ import { inScopeRow, leftOutLine, reportableRow, statusOfRow } from "./clientSta
 import { createJobs } from "./jobs.mjs";
 import { registerDocumentJob, registerPdfJob } from "./jobKinds.mjs";
 import { createHash } from "node:crypto";
-import { builtShort, builtText, claimKindOf, whenPt } from "./slackTrace.mjs";
+import { builtShort, builtText, claimKindOf, dayPt, wantsMissing, whenPt } from "./slackTrace.mjs";
 
 /** The tools that DO something. Each returns a `proof` ({ action, happened, ... }) and an exactReply: the bot may claim an action only from these. */
 export const ACTION_TOOLS = new Set(["refresh_report", "report_pdf", "log_request", "close_work", "client_document", "request_info"]);
@@ -103,6 +103,8 @@ export const BOT_TOOLS = [
   {name: "waiting_for_me", mcp: null, description: "My own open requests and tasks: use for what is waiting for me.", parameters: {type:"object",properties:{},additionalProperties:false},pick:[]},
   {name: "client_document", mcp: null, description: "Make and attach a document from stored client data. Types: client snapshot, audit summary, action plan, web task sheet, content brief, client update, free-form. Dates and facts come only from stored data. PDF by default; md when asked.", parameters:{type:"object",properties:{project:PROJECT_PROP,type:{type:"string"},topic:{type:"string"},format:{type:"string",enum:["pdf","md"]}},required:["project"],additionalProperties:false},pick:["project","type","topic","format"]},
   {name: "refresh_report", mcp: null, description: "Refresh a monthly DRAFT from stored data using the free app build; attach its DRAFT PDF. Never touches approved reports.", parameters:{type:"object",properties:{project:PROJECT_PROP,month:MONTH_PROP},required:["project"],additionalProperties:false},pick:["project","month"]},
+  {name: "keyword_rank_list", mcp: null, mcpReads: ["list_tracked_keywords"], description: "Use it when someone asks for ALL of a client's keyword ranks (\"the Maps rankings of all the keywords\", \"all 44 keywords\", \"every keyword\"). The code builds the COMPLETE list, one line per tracked keyword (its Google map rank, or its Google rank, and the check date) and returns exactReply: post it as it is, never shorten it, never ask to narrow it down. which: map (map pack rank; also when the earlier messages of the thread asked for Maps), google (the phone rank people see) or both.", parameters: { type: "object", properties: { project: PROJECT_PROP, which: { type: "string", enum: ["map", "google", "both"] } }, required: ["project"], additionalProperties: false }, pick: ["project", "which"] },
+  {name: "client_gaps", mcp: null, mcpReads: ["onboarding_status", "get_project", "list_tracked_keywords"], description: "What is NOT set up yet for a client, from the same stored checks the Client page and onboarding use: Search Console, Analytics, Google listing access, Business Profile items, competitors, map grid keywords, AI tracking, services without a target page, keywords filed but not tracked ... each with who fixes it. Use it for \"what's missing for X?\", \"is X set up?\", \"what do we need for X?\", and call it after a client status answer. It only reports: it connects and switches nothing on.", parameters: { type: "object", properties: { project: PROJECT_PROP }, required: ["project"], additionalProperties: false }, pick: ["project"] },
   {name: "rank_check_info", mcp: null, mcpReads: ["rank_schedule", "list_serp_checks"], description: "Use it for \"refresh <client>'s rankings\", \"re-run the rank check\", \"update the rankings\": there is NO tool that runs a rank check. It reads when the client's Google ranks were last checked, whether scheduled checks are on and when the next is due, and the price of a fresh check, and returns exactReply to post. A fresh paid check is Kalraj's call in the app. Never log a request for the owner and never make a document for this.", parameters: { type: "object", properties: { project: PROJECT_PROP }, required: ["project"], additionalProperties: false }, pick: ["project"] },
   {name: "recheck_last_action", mcp: null, description: "Read-only. Use it FIRST when someone asks \"are you sure?\", \"did you really do that?\", \"double check\" or \"can you confirm\": it re-reads the STORED state of the last thing I did in this thread (a report rebuild: its build time and build count; the PDF job's state; a request's status) and returns exactReply to post. Never answer \"are you sure\" from memory.", parameters: { type: "object", properties: {}, additionalProperties: false }, pick: [] },
   { name: "list_clients", mcp: null, description: "Every client RankLens tracks: name, domain, id and status (Active SEO, Website only, Off-boarded, Paused, Sample). Start here when someone names a client loosely.", parameters: { type: "object", properties: {}, additionalProperties: false }, pick: [] },
@@ -771,6 +773,114 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
   }
 
   /**
+   * ALL of a client's keyword ranks, built here from the read (never from the AI's summary): one line per tracked keyword with its rank and check date. The
+   * AI is told to post exactReply as it is. Slack splits a long reply into several messages (slackBot.mjs chunksOf); nothing is left out or repeated.
+   */
+  async function keywordRankList(args, ctx) {
+    const h = (await mcp()).get("list_tracked_keywords");
+    if (!h) return { text: JSON.stringify({ error: "That read is not available on this server right now." }), isError: true, wrote: false };
+    const r = textOf(await h({ project: args.project, state: "tracking", positions: true }));
+    let j = null;
+    try {
+      j = JSON.parse(r.text);
+    } catch {
+      /* not JSON: an error below */
+    }
+    if (r.isError || !Array.isArray(j?.keywords)) return { text: JSON.stringify({ error: "I couldn't read the tracked keywords right now." }), isError: true, wrote: false };
+    const c = (await clients()).find((x) => x.id === args.project);
+    const which = ["map", "google", "both"].includes(args.which) ? args.which : /\bmaps?\b/i.test(ctx?.text ?? "") ? "map" : "google";
+    const when = (iso) => {
+      const d = dayPt(Date.parse(iso));
+      return d ? ` · checked ${d}` : "";
+    };
+    let found = 0, notIn = 0, none = 0;
+    const cellMap = (k) => {
+      const m = k.mapsPosition;
+      if (!m) return (none++, "no map check yet");
+      if (m.position != null) return (found++, `Google map #${m.position}${when(m.checkedAt)}`);
+      return (notIn++, `not in the top ${m.depth ?? 20}${when(m.checkedAt)}`);
+    };
+    const cellGoogle = (k) => {
+      const g = k.positionByDevice?.mobile;
+      if (!g) return (none++, "no Google check yet");
+      if (g.position != null) return (found++, `Google #${g.position}${when(g.checkedAt)}`);
+      return (notIn++, `${g.depth ? `not in the top ${g.depth}` : "not found"}${when(g.checkedAt)}`);
+    };
+    const rows = j.keywords;
+    const lines = rows.map((k, i) => {
+      const name = k.keyword ?? k.query ?? "";
+      if (which === "both") {
+        const a = cellGoogle(k), b = cellMap(k);
+        return `${i + 1}. ${name}: ${a} · ${b}`;
+      }
+      return `${i + 1}. ${name}: ${which === "map" ? cellMap(k) : cellGoogle(k)}`;
+    });
+    const what = which === "map" ? "Google map rank" : which === "google" ? "Google rank (phone)" : "Google and Google map rank";
+    const head = rows.length ? `${c?.name ?? "The client"}: ${what} of all ${rows.length} tracked keyword${rows.length === 1 ? "" : "s"}, from the newest stored check of each (nothing was run).` : `${c?.name ?? "The client"} has no tracked keywords.`;
+    const tail = rows.length ? `${rows.length} of ${rows.length} keywords listed. ${which === "both" ? "" : `${found} ranked, ${notIn} not in the top results, ${none} with no check yet.`}`.trim() : "";
+    const notes = Array.isArray(j.notes) && j.notes.length ? `Note: ${j.notes.join(" ")}` : "";
+    const sources = which === "map" ? "stored map checks" : which === "google" ? "stored Google checks" : "stored Google and map checks";
+    const exactReply = [head, ...lines, tail, notes, `Checked: tracked keywords (${sources}).`].filter(Boolean).join("\n");
+    return { text: JSON.stringify({ rows: rows.length, found, notIn, none, instruction: "The complete list is in exactReply and is posted as it is. Do not shorten it or ask the person to narrow it down." }), isError: false, wrote: false, exactReply };
+  }
+
+  /**
+   * What is NOT set up yet for a client, read from the same checks as the Client page: the onboarding items (onboarding_status), the client record's own
+   * missing list (get_project), the Business Profile checklist, and the keyword roster. It reports and says who acts; it connects and switches on nothing.
+   */
+  async function clientGaps(args, ctx) {
+    if (!workflow) return { text: JSON.stringify({ error: "Not available here." }), isError: true, wrote: false };
+    const c = (await clients()).find((x) => x.id === args.project);
+    const data = await workflow.snapshot(c, !!ctx?.isOwner, { sections: ["client facts", "setup", "GBP"] });
+    const owner = store.ownerName();
+    const lines = [];
+    const seen = new Set();
+    const add = (what, who) => {
+      const key = what.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      lines.push({ what, who });
+    };
+    // Who acts: only the owner connects Google and says yes to spend; website work is the web team's, the rest of the setup is the owner's to choose.
+    const whoFor = (key, detail) => (/only kalraj|kalraj/i.test(detail ?? "") ? `${owner} acts` : ["gsc", "ga4"].includes(key) ? `${owner} connects it` : `${owner} decides (it may cost money: his yes first)`);
+    for (const it of data?.setup?.items ?? []) {
+      if (it.status === "done" || it.status === "not_needed") continue;
+      const waiting = it.status === "waiting_first_data";
+      const detail = String(it.detail ?? "").trim().replace(/[.\s]+$/, "");
+      add(`${it.label}${it.required === false ? " (recommended)" : ""}: ${waiting ? `waiting for its first data${detail ? ` (${detail})` : ""}` : detail || "not set up"}`, waiting ? "no one: it fills in by itself" : whoFor(it.key, it.detail));
+    }
+    for (const m of data?.info?.missing ?? []) {
+      const t = typeof m === "string" ? m : m?.label ?? m?.detail ?? m?.name ?? "";
+      if (t) add(`Client record: ${t}`, `${owner} (or whoever has the client's details)`);
+    }
+    if (!data?.gbpLink) add("Google listing link is not saved", `${owner}`);
+    if (data?.gbpAccess !== true) add("No Google listing access yet", `${owner}, with the client's say-so`);
+    for (const g of (data?.gbp?.items ?? data?.gbp?.rows ?? []).filter((i) => !i.ticked && i.state !== "done" && i.status !== "have" && i.status !== "done")) add(`Business Profile: ${g.label ?? g.name ?? g.key}${g.detail ? ` (${String(g.detail).replace(/[.\s]+$/, "")})` : ""}`, `${owner} (profile work)`);
+    // The keyword roster: filed but never tracked, and keywords with no target page.
+    try {
+      const h = (await mcp()).get("list_tracked_keywords");
+      const r = h ? textOf(await h({ project: args.project, state: "all", positions: false })) : null;
+      const rows = r && !r.isError ? JSON.parse(r.text)?.keywords ?? [] : [];
+      const filed = rows.filter((k) => k.state === "filed").length;
+      if (filed) add(`${filed} keyword${filed === 1 ? " is" : "s are"} filed but not tracked yet`, `${owner} switches tracking on (it costs money)`);
+      const noPage = rows.filter((k) => k.state !== "retired" && !k.targetPage).length;
+      if (noPage) add(`${noPage} keyword${noPage === 1 ? " has" : "s have"} no target page`, `${owner}, or the web team once he picks the page`);
+    } catch {
+      /* the roster could not be read: the other gaps stand */
+    }
+    for (const u of data?.unavailable ?? []) add(`I couldn't read ${u} just now, so it may have gaps I can't see`, "no one: ask me again in a minute");
+    const checked = whenPt(now());
+    const asked = wantsMissing(ctx?.text);
+    const out = lines.map((l) => `• ${l.what}. ${l.who.charAt(0).toUpperCase()}${l.who.slice(1)}.`);
+    const head = lines.length ? `${c.name}: what is not set up yet (checked ${checked}):` : `${c.name}: Nothing missing (checked ${checked}).`;
+    const foot = lines.length ? "I only report this: I can't connect anything or switch anything on." : "";
+    const exactReply = [head, ...out, foot].filter(Boolean).join("\n");
+    if (asked) return { text: JSON.stringify({ missing: lines.length, instruction: "The complete list is in exactReply and is posted as it is." }), isError: false, wrote: false, exactReply };
+    // After a status answer: the AI ends its answer with these lines, as they are.
+    return { text: JSON.stringify({ missing: lines.length, endYourAnswerWith: lines.length ? `Missing:\n${out.join("\n")}` : `Nothing missing (checked ${checked}).`, instruction: "End your answer with endYourAnswerWith, exactly. It is read from the stored setup checks: do not add to it or guess others." }), isError: false, wrote: false };
+  }
+
+  /**
    * "Refresh Fick's rankings": there is no such tool. What the owner needs is the facts: when the Google ranks were last checked, whether the schedule is on
    * and when the next check is due, and what a fresh (paid) one would cost: all stored, nothing run, nothing logged, no document.
    */
@@ -1004,6 +1114,7 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
     const args = picked(def, rawArgs && typeof rawArgs === "object" ? rawArgs : {});
     try {
       if (name === "recheck_last_action") return await recheckLast(ctx);
+      if (["keyword_rank_list", "client_gaps"].includes(name) && !args.project) return { text: JSON.stringify({ error: "Which client? Name one." }), isError: true, wrote: false };
       if (name === "rank_check_info" && !args.project) return { text: JSON.stringify({ error: "Which client? Name one." }), isError: true, wrote: false };
       // A client named loosely ("407", "nvs") is looked up here, so the tool gets its exact id and the person is not asked to confirm it.
       if (def.parameters.properties.project && args.project && !(def.name === "tracking_health" && args.project.trim().toLowerCase() === "all")) {
@@ -1048,6 +1159,8 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
       }
       if (name === "work_items") return await workItems(args);
       if (name === "rank_check_info") return await rankCheckInfo(args, ctx);
+      if (name === "keyword_rank_list") return await keywordRankList(args, ctx);
+      if (name === "client_gaps") return await clientGaps(args, ctx);
       if (name === "list_clients") return { text: cap(JSON.stringify({ clients: (await listClients()).map((c) => ({ id: c.id, name: c.name, domain: c.domain ?? null, status: statusOfRow(c).label, ...(reportableRow(c) ? {} : { noMonthlyReport: true }) })) })), isError: false, wrote: false };
       if (name === "monthly_report") {
         // args.project is already the exact client (resolved above).

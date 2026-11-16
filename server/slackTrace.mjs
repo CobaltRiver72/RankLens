@@ -17,6 +17,13 @@ export function whenPt(ms) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: ZONE, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).formatToParts(new Date(t)).map((x) => [x.type, x.value]));
   return `${p.weekday} ${p.day} ${p.month} ${p.hour}:${p.minute} ${String(p.dayPeriod).toUpperCase()} PT`;
 }
+/** "14 Nov" (Pacific) from a time in ms; "" when there is none. */
+export function dayPt(ms) {
+  const t = Number(ms);
+  if (!Number.isFinite(t) || t <= 0) return "";
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: ZONE, day: "numeric", month: "short" }).formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+  return `${p.day} ${p.month}`;
+}
 /** "built 61 times" / "built once". */
 export const timesWord = (n) => (Number.isFinite(Number(n)) && n != null ? (Number(n) === 1 ? "built once" : `built ${n} times`) : null);
 
@@ -95,6 +102,26 @@ export function claimKindOf(text) {
   return null;
 }
 
+/**
+ * "Give me the Maps rankings of all the keywords", "I need all 44 keywords rankings", "every keyword's rank": the person wants EVERY row. The answer is built in
+ * code from the read (keyword_rank_list), never summarised and never "narrow it down".
+ */
+export function wantsAllRanks(text) {
+  const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'");
+  if (/\b(reports?|pdfs?)\b/.test(t)) return false;
+  return /\b(all|every|each|entire|complete|full)\b/.test(t) && /\b(keywords?|rank(?:ing)?s?|positions?)\b/.test(t) && /\b(rank(?:ing)?s?|positions?|maps?|google|where)\b/.test(t) && !/\b(what changed|moved|changes?|gains?|losses|drops?)\b/.test(t);
+}
+/** "What's missing for Fick's?", "is Buffalo set up?", "what do we need for X?": a plain list of what is not set up yet (client_gaps). */
+export function wantsMissing(text) {
+  const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'");
+  return /\bwhat(?:'s|s| is| are)?\s+(?:still\s+|else\s+)?(?:missing|not set up|left to set up|left to do for|not done)\b/.test(t)
+    || /\b(?:anything|something)\s+(?:still\s+)?missing\b/.test(t)
+    || /\bis\s+.{1,40}?\s+(?:fully\s+)?set ?up\b/.test(t)
+    || /\bwhat do we (?:still )?need\b/.test(t)
+    || /\bset ?up (?:status|gaps?)\b/.test(t)
+    || /\bwhat(?:'s|s| is)? (?:left|remaining) (?:to set up|for)\b/.test(t);
+}
+
 // ---- the trace as text ------------------------------------------------------------------------------------------------------------
 const clip = (s, n) => {
   const t = String(s ?? "").replace(/\s+/g, " ").trim();
@@ -130,7 +157,7 @@ export function toolOutcome(out) {
 
 /** The read tools' plain names, for the "Checked:" line. */
 const SOURCE_LABELS = {
-  rank_check_info: "stored rank checks and schedule", tracked_keywords: "tracked keywords", rank_positions: "rank positions", rank_changes: "rank changes (Search Console)", map_grid: "map grid scan", map_grid_competitors: "map grid competitors",
+  rank_check_info: "stored rank checks and schedule", keyword_rank_list: "tracked keywords and their stored checks", client_gaps: "setup status and stored client facts", tracked_keywords: "tracked keywords", rank_positions: "rank positions", rank_changes: "rank changes (Search Console)", map_grid: "map grid scan", map_grid_competitors: "map grid competitors",
   monthly_report: "stored monthly report", reports_status: "report status", work_items: "work plan", costs_this_month: "costs", tracking_health: "tracking health",
   all_clients_snapshot: "all-clients snapshot", client_info: "client record", onboarding_status: "setup status", list_clients: "client list", my_requests: "requests",
   rank_history: "rank history", serp_changes: "Google results changes", competitor_positions: "competitor positions", gbp_reviews: "Google reviews", gbp_posts_photos: "Google posts and photos",
@@ -147,9 +174,33 @@ export function checkedLine(names) {
   }
   return seen.length ? `Checked: ${seen.join(", ")}` : null;
 }
-/** The answer with any "Checked:" line the AI wrote taken out, then the real one added when reads ran. */
+/**
+ * A block printed twice in one answer (2026-11-15, a Buffalo list: the whole block twice) is printed once: the whole text repeated end to end, or a paragraph
+ * of 60+ characters that already appeared above. Short repeated lines ("Yes.") and a list's own rows are left alone.
+ */
+export function withoutRepeats(text) {
+  const t = String(text ?? "").trim();
+  const half = Math.floor(t.length / 2);
+  for (const cut of [half, half - 1, half + 1, half - 2, half + 2]) {
+    const a = t.slice(0, cut).trim();
+    const b = t.slice(cut).trim();
+    if (a.length >= 60 && a === b) return a;
+  }
+  const seen = new Set();
+  return t
+    .split(/\n{2,}/)
+    .filter((para) => {
+      const key = para.replace(/\s+/g, " ").trim();
+      if (key.length < 60) return true;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .join("\n\n");
+}
+/** The answer with every "Checked:" the AI wrote taken out (a whole line, or the end of a line it tacked one onto), then the one real line added at the end when reads ran. */
 export function withChecked(text, names) {
-  const body = String(text ?? "").replace(/^\s*[_*]*Checked[_*]*:[^\n]*$/gim, "").replace(/\n{3,}/g, "\n\n").trim();
+  const body = withoutRepeats(String(text ?? "").replace(/^\s*[_*]*Checked[_*]*:[^\n]*$/gim, "").replace(/[ \t]*[_*]*Checked[_*]*:[^\n]*/g, "").replace(/\n{3,}/g, "\n\n").trim());
   const line = checkedLine(names);
   return line ? `${body}\n\n${line}` : body;
 }
