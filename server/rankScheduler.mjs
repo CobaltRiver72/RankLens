@@ -1284,16 +1284,6 @@ export function dataforseoMaps(env = process.env) {
     const { mapsPost } = await import("../companion/providers/dataforseo.mjs");
     return mapsPost(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, locationBook: await locationBookFor(env) });
   };
-  /** Free: each task read ONCE, with DataForSEO's own status kept (recover_lost_checks: why a read fails). Nothing is posted. */
-  fn.getOnce = async (tasks, opts, onResult) => {
-    const { serpGetOnce } = await import("../companion/providers/dataforseo.mjs");
-    return serpGetOnce(tasks, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, ...opts }, onResult);
-  };
-  /** Free, read only: where one task id is held (every endpoint, tasks_ready, the key's account). */
-  fn.probe = async (taskId, opts = {}) => {
-    const { taskProbe } = await import("../companion/providers/dataforseo.mjs");
-    return taskProbe(taskId, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, ...opts });
-  };
   fn.poll = async (tasks, opts, onResult) => {
     if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new Error("no DataForSEO key on this server");
     const { mapsPoll } = await import("../companion/providers/dataforseo.mjs");
@@ -1344,6 +1334,16 @@ export function dataforseoSerp(env = process.env) {
     return serpCheck(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, mode: "standard", locationBook: await locationBookFor(env), onPosted: hooks.onPosted, onItem: hooks.onItem, deadlineMs: hooks.deadlineMs });
   };
   fn.available = () => !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD);
+  /** Free: each task read ONCE, with DataForSEO's own status kept (recover_lost_checks: why a read fails). Nothing is posted. */
+  fn.getOnce = async (tasks, opts, onResult) => {
+    const { serpGetOnce } = await import("../companion/providers/dataforseo.mjs");
+    return serpGetOnce(tasks, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, ...opts }, onResult);
+  };
+  /** Free, read only: where one task id is held (every endpoint, tasks_ready, the key's account). */
+  fn.probe = async (taskId, opts = {}) => {
+    const { taskProbe } = await import("../companion/providers/dataforseo.mjs");
+    return taskProbe(taskId, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, ...opts });
+  };
   /** Free: read posted tasks again by id (a check that timed out after it was paid for). */
   fn.poll = async (tasks, opts, onResult) => {
     const { serpPoll } = await import("../companion/providers/dataforseo.mjs");

@@ -342,6 +342,53 @@ const OUT_OF_STATE = org([[1, "a.example", "Elite Wraps Dallas, TX"], [2, "b.exa
   ok("recover_lost_checks keeps DataForSEO's own status per task (not-found vs still in the queue), probes a sample when nothing comes back, posts nothing");
 }
 
+// --- 8. the REAL provider wiring behind /api/market/recover-checks (the fake above would not have caught a method on the wrong provider) -----------------------------------
+{
+  const { dataforseoSerp, dataforseoMaps } = await import("../server/rankScheduler.mjs");
+  const real = dataforseoSerp({});
+  assert.equal(typeof real.getOnce, "function", "dataforseoSerp() carries getOnce: recover_lost_checks reads each task once with DataForSEO's own status");
+  assert.equal(typeof real.probe, "function", "dataforseoSerp() carries probe");
+  assert.equal(typeof real.poll, "function");
+  assert.equal(typeof dataforseoMaps({}).getOnce, "undefined", "the Maps provider does not");
+  // Against a fake DataForSEO on this machine (the provider accepts only a local base URL): the real getOnce keeps the status code, the real probe asks every place, nothing is posted.
+  const http = await import("node:http");
+  const seen = [];
+  const srv = http.createServer((req, res) => {
+    seen.push(`${req.method} ${req.url}`);
+    const ok = (tasks) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ status_code: 20000, tasks }));
+    if (req.url.includes("/task_get/advanced/T-gone")) return ok([{ id: "T-gone", status_code: 40401, status_message: "Task Not Found." }]);
+    if (req.url.includes("/task_get/advanced/T-queued")) return ok([{ id: "T-queued", status_code: 40602, status_message: "Task In Queue." }]);
+    if (req.url.includes("/task_get/advanced/T-ready")) return ok([{ id: "T-ready", status_code: 20000, status_message: "Ok.", result: [{ items: [{ type: "organic", rank_group: 1, domain: "a.example", url: "https://a.example/" }] }] }]);
+    if (req.url.includes("/tasks_ready")) return ok([{ result: [] }]);
+    if (req.url.includes("/appendix/user_data")) return ok([{ result: [{ login: "owner@example.test", timezone: "America/Los_Angeles" }] }]);
+    return ok([{ id: "x", status_code: 40401, status_message: "Task Not Found." }]);
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  process.env.DATAFORSEO_BASE_URL = `http://127.0.0.1:${srv.address().port}`;
+  const got = [];
+  const keyed = dataforseoSerp({ DATAFORSEO_LOGIN: "l", DATAFORSEO_PASSWORD: "p" });
+  await keyed.getOnce([{ id: "1", taskId: "T-gone", item: { id: "1", keyword: "k" } }, { id: "2", taskId: "T-queued", item: { id: "2", keyword: "k" } }, { id: "3", taskId: "T-ready", item: { id: "3", keyword: "k" } }], {}, (r) => got.push(r));
+  const by = Object.fromEntries(got.map((r) => [r.taskId, r]));
+  assert.equal(by["T-gone"].statusCode, 40401, "the real status code comes through, not 'timed out'");
+  assert.equal(by["T-queued"].pending, true);
+  assert.ok(!by["T-ready"].error && by["T-ready"].items.length === 1);
+  const probe = await keyed.probe("T-gone");
+  assert.ok(probe.places.length >= 5 && probe.places.every((p) => p.code === 40401), "the probe asks every endpoint");
+  assert.equal(probe.keyLogin, "owner@example.test");
+  assert.equal(probe.inTasksReady, false);
+  // End to end through recoverLostChecks with the REAL provider object: nothing recovered, so the statuses are listed and the probe runs.
+  const NOW = Date.parse("2026-11-03T12:00:00Z");
+  store.addCheck({ id: "rl-e2e", projectId: "p10", keyword: "k e2e", locationName: NAPLES, device: "mobile", depth: 20, checkedAt: NOW - 3 * DAY, error: "Task Not Found. (persisted past the 120s grace window)", taskId: "T-gone" }, "schedule");
+  const r = await recoverLostChecks({ store, serp: keyed, now: () => NOW, dryRun: false });
+  assert.equal(r.recovered, 0);
+  assert.equal(r.byStatus["40401 Task Not Found."].n, 4, "(this one and the three left by the section above) live-shaped answer: DataForSEO's own status, not 'timed out'");
+  assert.ok(r.probe.length >= 1 && r.probe.length <= 3, "the probe ran");
+  assert.ok(!seen.some((l) => l.startsWith("POST")), "nothing was posted: every call was a GET");
+  delete process.env.DATAFORSEO_BASE_URL;
+  srv.close();
+  ok("the real dataforseoSerp() provider: getOnce keeps the status code, probe asks every place, recoverLostChecks lists the statuses and probes, only GETs are made");
+}
+
 store.close();
 fs.rmSync(dir, { recursive: true, force: true });
 console.log("fix21_data_check: ok");
