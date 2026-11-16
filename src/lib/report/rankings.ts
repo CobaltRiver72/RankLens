@@ -8,6 +8,7 @@ import { comparisonProblem, type Measurement } from "./measurement.ts";
 import type { ProfileRank } from "./profiles.ts";
 import { normalizeDomain } from "../projectDomain.ts";
 import { normKey, type SectionSelection } from "./selection.ts";
+import { dayIn, monthWindow } from "./clientZone.ts";
 
 export interface RankCheck {
   keyword: string;
@@ -77,6 +78,8 @@ export interface RankingsPart {
   profiles?: ProfileRank[];
   primaryDevice?: "mobile" | "desktop";
   period: { start: string; end: string };
+  /** The client's own time zone the month was cut in (FIX 21 item 1); absent on a report built before: UTC. */
+  zone?: string;
   keywords: KeywordRank[];
   /** Unfiltered cohort, retained for headline counts and device conversion. */
   cohortKeywords?: KeywordRank[];
@@ -152,17 +155,17 @@ export function mapPosition(items: RankCheck["items"], id: RankIdentity): number
 }
 
 const DAY = 86_400_000;
-const monthBounds = (month: string) => {
+/** The month as the client lives it (FIX 21 item 1): `zone` is the client's own time zone; without one, UTC as before. */
+const monthBounds = (month: string, zone?: string | null) => {
   const [y, m] = month.split("-").map(Number);
-  const start = Date.UTC(y, m - 1, 1);
-  const end = Date.UTC(y, m, 1) - 1;
-  const last = new Date(end).toISOString().slice(0, 10);
+  const { start, end } = monthWindow(month, zone);
+  const last = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
   return { start, end, startDay: `${month}-01`, endDay: last };
 };
 
 /** The first and last good check of each keyword for the month, by position. `organic` and `maps` are the stored checks (a few weeks either side of the month is enough). */
-export function buildRankings(organic: readonly RankCheck[], maps: readonly RankCheck[], id: RankIdentity, month: string, opts: { max?: number; startedOn?: string | null; selection?: SectionSelection | null; cohortPass?: boolean; trackedRoster?: readonly {query:string}[] } = {}): RankingsPart | null {
-  const b = monthBounds(month);
+export function buildRankings(organic: readonly RankCheck[], maps: readonly RankCheck[], id: RankIdentity, month: string, opts: { max?: number; /** The client's own time zone: the month is cut and every day named in it (FIX 21 item 1). */ zone?: string | null; startedOn?: string | null; selection?: SectionSelection | null; cohortPass?: boolean; trackedRoster?: readonly {query:string}[] } = {}): RankingsPart | null {
+  const b = monthBounds(month, opts.zone);
   const sel = { ...opts.selection, devices: opts.selection?.devices ?? ["mobile"] };
   const onlyPhone = !!sel?.devices && sel.devices.length === 1 && sel.devices[0] === "mobile";
   const noPhone = !!sel?.devices && !sel.devices.includes("mobile");
@@ -208,7 +211,7 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
   const gPos=(c:RankCheck)=>readable(c)?googlePosition(c.items,id.domain):null;
   const mPos=(c:RankCheck)=>readable(c)?mapPosition(c.items,id):null;
   const rows: KeywordRank[] = [];
-  const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const dayOf = (ms: number) => dayIn(ms, opts.zone);
   /** The last check made on a day. */
   const onDay = (cs: RankCheck[] | undefined, d: string) => [...(cs ?? [])].reverse().find((c) => dayOf(c.checkedAt) === d) ?? null;
   const cmp = sel?.compare;
@@ -269,7 +272,7 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
   }
   const narrowed = !opts.cohortPass && !!(sel.include?.length || sel.exclude?.length || sel.limit || sel.compare || sel.items);
   // Section choices affect rows and comparison dates, never the standard monthly cohort.
-  const cohort = narrowed ? buildRankings(organic,maps,id,month,{startedOn:opts.startedOn,selection:{devices:sel.devices},cohortPass:true,trackedRoster:opts.trackedRoster}) : null;
+  const cohort = narrowed ? buildRankings(organic,maps,id,month,{zone:opts.zone,startedOn:opts.startedOn,selection:{devices:sel.devices},cohortPass:true,trackedRoster:opts.trackedRoster}) : null;
   if (!rows.length) return cohort ? {...cohort,keywords:[],cohortKeywords:cohort.cohortKeywords ?? cohort.keywords} : null;
   const was = (r: KeywordRank, f: (n: number | null) => boolean) => r.comparable && f(r.google.start);
   const top3 = (n: number | null) => n != null && n <= 3;
@@ -296,6 +299,7 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
     primaryDevice: onlyPhone ? "mobile" : "desktop",
     ...(custom ? { datesShown: true } : {}),
     period: { start: b.startDay, end: b.endDay },
+    ...(opts.zone ? { zone: opts.zone } : {}),
     keywords: rows.slice(0, sel?.limit ?? opts.max ?? rows.length),
     cohortKeywords: cohort?.cohortKeywords ?? rows,
     summary: cohort?.summary ?? {

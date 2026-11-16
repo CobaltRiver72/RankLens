@@ -46,7 +46,7 @@ export function autoCards(r: ClientReport): Required<ReportCards> {
   if (rank) {
     // FIX 19b: the card and the headline count page 1 over every search with a Google reading (googlePage1Now). When this line counts only the searches read at BOTH times, it says so, so 25 and 14 are never two answers to one question (SpeedEFX).
     // FIX 20 item 4: "both months" only when the starting readings are from an earlier month; a starting-month report compares readings from the report month itself (SpeedEFX: 29 and 31 Oct).
-    const monthOf=(t:number|string|null|undefined)=>t==null?"":new Date(t).toLocaleDateString("en-CA",{timeZone:"America/Los_Angeles"}).slice(0,7);
+    const monthOf=(t:number|string|null|undefined)=>t==null?"":new Date(t).toLocaleDateString("en-CA",{timeZone:rank.zone??"America/Los_Angeles"}).slice(0,7);
     const startMonths=rank.keywords.filter(k=>k.comparable&&k.startAt).map(k=>monthOf(k.startAt));
     const earlierMonth=!startMonths.length||startMonths.some(m=>m&&m<r.month);
     const p1Both=rank.summary.comparable??0,p1Same=rank.summary.googlePage1ComparableNow==null||rank.summary.googlePage1ComparableNow===rank.summary.googlePage1Now;

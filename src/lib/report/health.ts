@@ -1,4 +1,5 @@
 import type { DataState } from "./measurement.ts";
+import {monthWindow} from './clientZone.ts';
 import type { ClientReport } from './monthly.ts';
 import { isHiddenGridNote } from './local.ts';
 import { plainCopyWarning } from './readinessWords.ts';
@@ -19,7 +20,7 @@ export function analyticsSourceState(snapshot:Record<string,any>|null|undefined,
 /** Coherent missing data is disclosed; impossible comparisons and unsupported completed claims fail validation. */
 export function reportReadiness(r:ClientReport, warnings:string[]=[]):ReportReadiness {
  const exceptions:ReviewException[]=[], add=(id:string,level:ReviewException['level'],message:string,action:string,details?:string[])=>{if(!exceptions.some(e=>e.id===id))exceptions.push({id,level,message,action,...(details&&details.length>1?{details}:{})});};
- const end=Date.parse(`${r.month}-01T00:00:00Z`), d=new Date(end);d.setUTCMonth(d.getUTCMonth()+1);const through=d.getTime()-1;
+ const through=monthWindow(r.month,r.rankings?.zone).end; // the client's own month (FIX 21 item 1)
  for(const k of r.rankings?.keywords??[]){
   if(k.endAt>through || k.startAt!=null && (k.startAt>k.endAt||k.startAt>through))add('ranking-dates','invalid','A ranking comparison uses an impossible or future endpoint.','Rebuild with eligible stored checks.');
   for(const m of Object.values(k.measurements??{}))if(m.state==='measured'&&m.value==null)add('missing-measured-value','invalid','A measured result has no value.','Check the stored reading.');

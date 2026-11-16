@@ -37,6 +37,7 @@ import { gsc, gscClientForProject, makeEnricher, excluderFor, excludedQueriesFor
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, resolveProjects } from "../toolkit.mjs";
 import { issueAfterForMonth, readIssueEvents } from "./issues.mjs";
 import { startedDay } from "../../src/lib/report/startDate.ts";
+import { clientZone } from "../../src/lib/report/clientZone.ts";
 
 const MONTH = z.string().regex(/^\d{4}-\d{2}$/, "yyyy-mm").refine((s) => Number(s.slice(5, 7)) >= 1 && Number(s.slice(5, 7)) <= 12, "a real calendar month is required");
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "client";
@@ -52,6 +53,8 @@ async function localFor(p, month, tracked = [], selection = null) {
   const id = encodeURIComponent(p.id);
   // The owner's main (money) searches are drawn first as map grid pictures (at most 4; each one stored scan, read free).
   const main = tracked.filter((k) => k.projectId === p.id && k.tier === "money" && k.status !== "retired").map((k) => String(k.query));
+  // FIX 21 item 1: the month is cut in the client's own time zone (the same one the server's rankings read uses).
+  const zone = clientZone({ ga4: p.ga4, homePoint: p.homePoint, locations: [...tracked.filter((k) => k.projectId === p.id && k.status === "active" && k.track !== false).map((k) => k.location), ...(p.cities ?? [])] }).zone;
   const local = await readLocalInput(
     {
       grid: () => market(`grid/scans?client=${id}&limit=1000`),
@@ -59,7 +62,7 @@ async function localFor(p, month, tracked = [], selection = null) {
       shots: () => market(`shots?client=${id}`),
       gridScan: (scanId) => market(`grid/scan?client=${id}&id=${encodeURIComponent(scanId)}`),
     },
-    { month, main, selection },
+    { month, main, selection, zone },
   );
   local.shots = (
     await Promise.all(

@@ -9,6 +9,7 @@ import { projectDomain } from "../src/lib/projectDomain.ts";
 import { buildRankings, googlePosition, mapPosition } from "../src/lib/report/rankings.ts";
 import { safeLine } from "../src/lib/report/evidence.ts";
 import { startedDay } from "../src/lib/report/startDate.ts";
+import { clientZone, dayIn, monthWindow } from "../src/lib/report/clientZone.ts";
 import { clientCid } from "../src/lib/client/listingId.ts";
 import { THIN_ANSWER_MIN } from "../src/lib/grid/metrics.ts";
 
@@ -47,9 +48,9 @@ export function clientIdentity(store, project) {
 /** `selection` is the rankings section's choices (src/lib/report/selection.ts), or null. */
 export function reportData(store, project, month, selection = null, tracked = [], profiles = []) {
   const activeTracked = tracked.filter(k => k.status === "active" && k.track !== false);
-  const [y, m] = month.split("-").map(Number);
-  const start = Date.UTC(y, m - 1, 1);
-  const end = Date.UTC(y, m, 1) - 1;
+  // FIX 21 item 1: the month is the client's own (a check run the evening of 31 Oct in Florida is October, not 1 Nov UTC).
+  const zone = clientZone({ ga4: project.ga4, homePoint: project.homePoint, locations: [...tracked.map((k) => k.location), ...(project.cities ?? [])] }).zone;
+  const { start, end } = monthWindow(month, zone);
   const days = chosenDays(selection);
   // A year-ago comparison reads back a year; a chosen day reads its own day.
   const from = Math.min(start - 12 * DAY, ...days.map((d) => d - DAY), ...(selection?.compare?.vs === "year-ago" ? [end - 380 * DAY] : []));
@@ -68,8 +69,8 @@ export function reportData(store, project, month, selection = null, tracked = []
   const maps = eligibleChecks(merge(read("maps"), readStart("maps")), project, activeTracked);
   const id = clientIdentity(store, project);
   const settings = settingsOf({ settings: project.reportSettings });
-  const rankings = buildRankings(organic, maps, id, month, { startedOn, selection, trackedRoster:activeTracked });
-  if (rankings && settings.profiles) rankings.profiles = profileRanks(organic, profiles, month, selection?.devices ?? reportDevices(settings));
+  const rankings = buildRankings(organic, maps, id, month, { zone, startedOn, selection, trackedRoster:activeTracked });
+  if (rankings && settings.profiles) rankings.profiles = profileRanks(organic, profiles, month, selection?.devices ?? reportDevices(settings), zone);
   // Notable changes in Google's results for this client's keywords, in words a client reads (RankLens's own wording of what changed; guarded).
   const market = store
     .events(project.id, { from: start, to: end, limit: 500 })
@@ -85,8 +86,9 @@ export function reportData(store, project, month, selection = null, tracked = []
  * day. Read-only; nothing is bought. The newest `perKeyword` days of each.
  */
 export function reportOptions(store, project, month, { perKeyword = 90, days = 400, tracked = [] } = {}) {
-  const [y, m] = month.split("-").map(Number);
-  const end = Date.UTC(y, m, 1) - 1 + 40 * DAY;
+  // the days listed are the client's own days, the same ones the report prints (FIX 21 item 1)
+  const zone = clientZone({ ga4: project.ga4, homePoint: project.homePoint, locations: [...tracked.map((k) => k.location), ...(project.cities ?? [])] }).zone;
+  const end = monthWindow(month, zone).end + 40 * DAY;
   const from = end - days * DAY;
   const read = (kind) => eligibleChecks(store.checksBetween(project.id, { from, to: end, kind, items: 100, limit: 20000 }), project, tracked);
   const id = clientIdentity(store, project);
@@ -95,7 +97,7 @@ export function reportOptions(store, project, month, { perKeyword = 90, days = 4
   const put = (c, field, val) => {
     const key = `${String(c.keyword).trim().toLowerCase().replace(/\s+/g, " ")}|${String(c.location ?? "").toLowerCase()}`;
     const e = byKey.get(key) ?? { keyword: c.keyword, location: c.location ?? null, days: new Map() };
-    const day = new Date(c.checkedAt).toISOString().slice(0, 10);
+    const day = dayIn(c.checkedAt, zone);
     const d = e.days.get(day) ?? { day, google: null, phone: null, map: null };
     d[field] = val;
     e.days.set(day, d);
