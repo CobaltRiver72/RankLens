@@ -23,10 +23,10 @@ import { presentedReport } from "./layoutV2.ts";
 import { WORK, promiseCovered, PROMISE, promiseNamed, positionText } from "./numericResults.ts";
 import { aiTotalOf } from "./aiSearch.ts";
 import { heldSteady } from "./cards.ts";
-import { internalWording, isFinishedWork, NEXT_STEP_AFTER, plainStep, repeatsFinishedWork, sameTask, taskOf, thirdPerson } from "./clientCopy.ts";
+import { AFTER_SERVICES_ADDED, internalWording, isFinishedWork, NEXT_STEP_AFTER, SERVICES_ADDED, STILL_MISSING_SERVICES, plainStep, repeatsFinishedWork, sameTask, taskOf, thirdPerson } from "./clientCopy.ts";
 
 /** Bumped when the checks change: a stored result of an older version is worked out again (the build keeps no stale "no findings"). */
-export const CONSISTENCY_VERSION = 5;
+export const CONSISTENCY_VERSION = 6;
 
 export interface ConsistencyFinding {
   /** The section(s) that disagree, in the words the page uses ("Your core services and Results by service and city"). */
@@ -719,6 +719,7 @@ function priorityCopy({ L, r }: Ctx): ConsistencyFinding[] {
       else if (thirdPerson(s, name)) say("talks about the shop in the third person; a report says \"you\" and \"your shop\".");
       else if (isFinishedWork(s)) say("is written as finished work. A priority says what is still to do; finished work belongs in the work list.");
       else if (plainStep(s).replace(/[.!?]$/, "") !== s.replace(/[.!?]$/, "") && /^(?:prepare|review|choose|check|compare|benchmark|weekly updates:|add suitable)\b|\bschema\b|\bhidden (?:business|website|service|address)|\bSEO blogs?\b|\bblog addresses\b|\bmissing-page\b|\b(?:website|site) access\b/i.test(s)) say(`is not in plain owner words. Change it to, for example, "${clip(plainStep(s), 160)}".`);
+      else if (s.replace(/[.!?]$/, "") === STILL_MISSING_SERVICES.replace(/[.!?]$/, "") && workLines.some((w) => SERVICES_ADDED.test(w) && /\bgoogle (?:business )?(?:profile|listing)\b/i.test(w))) say(`says services are still missing from your Google listing, and this month's finished work says services were added ("${clip(workLines.find((w) => SERVICES_ADDED.test(w))!, 70)}"). Next must name a new step (for example "${AFTER_SERVICES_ADDED.replace(/\.$/, "")}") or say which services are still missing.`);
       else if (repeatsFinishedWork(s, workLines)) { const done = repeatsFinishedWork(s, workLines)!, task = taskOf(s); say(`is the same planning step as this month's finished work ("${clip(done, 70)}"). Next must name the NEW step${task && NEXT_STEP_AFTER[task] ? ` (for example "${NEXT_STEP_AFTER[task].replace(/\.$/, "")}")` : ""}.`); }
       else { const d = workLines.find((w) => sameTask(s, w)); if (d) { const k = `dup|${s}`; if (!seen.has(k)) { seen.add(k); out.push({ where: `Next priorities`, note: true, what: `"${clip(s)}" repeats what this month's work list already says ("${clip(d, 70)}"). A priority says what is new; the line is the owner's, so it is kept as written.` }); } } }
     }
@@ -1050,6 +1051,39 @@ function exactSearch({ L, r, pres }: Ctx): ConsistencyFinding[] {
   return out;
 }
 
+/**
+ * FIX 20 (2026-11-16 re-check of FIX 19): labels and pointers the page must keep true.
+ *  1. "shown in the Google details" points to a section the page does not have ("What Google sent you" is the real one).
+ *  2. A row "service (City)" reads like the search "service city" when that row is in the same table: the plain service checked from a city says "(checked from City)".
+ *  3. A work line "started checking ... <Month Year>" is dated by when checking began: a first look says "Tracking since <Month Year>", so the line cannot be dated earlier.
+ *  4. "checked both months" needs readings from two months: a starting-month report has only the month's own readings.
+ *  8. "Each tracking check has a date" over a table that shows no dates.
+ */
+function fix20Text({ L, r }: Ctx): ConsistencyFinding[] {
+  const out: ConsistencyFinding[] = [];
+  const has = (re: RegExp) => L.some((l) => re.test(l));
+  if (has(/\bshown in the Google details\b/) && !has(/^\d+ · Google details$/)) out.push({ where: SEC.wins, what: `A win says "The change is shown in the Google details", and the report has no such section. Say "The change is shown in ${SEC.search}." or take the sentence out.` });
+  const rows = new Set(L.map((l) => l.trim().toLowerCase()));
+  for (const l of new Set(L)) {
+    const m = /^([a-z][a-z ]+) \(([A-Z][A-Za-z .]+)\)$/.exec(l.trim());
+    if (m && rows.has(`${m[1]} ${m[2].toLowerCase()}`)) out.push({ where: SEC.rankings, what: `"${l}" reads like the search "${m[1]} ${m[2].toLowerCase()}", which is also a row here. Label the plain service "${m[1]} (checked from ${m[2]})", or take one of the two rows out.` });
+  }
+  const tracked = L.map((l) => new RegExp(`\\bTracking since ((?:${MONTHS}) \\d{4})`).exec(l)?.[1]).find(Boolean);
+  const start = tracked ? L.find((l) => /started checking where you show up/.test(l) && !l.includes(tracked)) : undefined;
+  const dated = start ? new RegExp(`((?:${MONTHS}) \\d{4})(?: to [A-Za-z]+(?: \\d{4})?)?$`).exec(start)?.[1] : undefined;
+  if (start && dated && dated !== tracked) out.push({ where: "Progress We Made For You", what: `"${clip(start, 90)}" is dated ${dated}, and the cover says "Tracking since ${tracked}". Say only "Saved your starting point." for ${dated}, or date the checking ${tracked}.` });
+  const startNote = L.find((l) => new RegExp(`^(?:${MONTHS}) \\d{4} is your starting month`).test(l));
+  const both = L.find((l) => /\bchecked both months\b/.test(l));
+  if (both && startNote && r && startNote.startsWith(r.monthLabel)) out.push({ where: SEC.honest, what: `"${clip(both, 80)}" says the searches were checked in two months, and the page says "${clip(startNote, 50)}": every reading is from the starting month. Say "read at both times", or take the from-number out.` });
+  // 5. the honest part quotes a Next priority: the words must be on the page in Next priorities
+  const nextText = sectionRange(L, /^\d+ · Next$/, [/^\d+ · /, /^Part \d/]).join(" ");
+  for (const l of L) { const q = /This is in Next priorities: (.+?[.!?])(?:\s|$)/.exec(l)?.[1]; if (q && nextText && !nextText.includes(q)) out.push({ where: SEC.honest, what: `"What we do" quotes the Next priority "${clip(q, 90)}", and Next priorities does not say it in those words. Quote the priority as Next priorities prints it.` }); }
+  const rk = sectionRange(L, /^\d+ · Google results/, [/^\d+ · /, /^Part \d/]);
+  const dateLine = rk.find((l) => /\bEach (?:tracking )?check has a date\b/.test(l));
+  if (dateLine && !rk.some((l) => /^(?:Date|Checked|Checked on|Day)$/.test(l))) out.push({ where: SEC.rankings, what: `"${clip(dateLine.slice(dateLine.indexOf("Each"), dateLine.indexOf("Each") + 60))}" is printed above a table with no dates. Take that sentence out of the rank table's intro (Report words → Where you show up on Google), or add the check dates.` });
+  return out;
+}
+
 const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
   ["impossible change", impossibleChange],
   ["map top 3", mapTop3],
@@ -1079,6 +1113,7 @@ const CHECKS: [string, (c: Ctx) => ConsistencyFinding[]][] = [
   ["page rows vs totals", pageRowsVsTotals],
   ["click split", clickSplit],
   ["exact search", exactSearch],
+  ["FIX 20 labels", fix20Text],
 ];
 
 /**

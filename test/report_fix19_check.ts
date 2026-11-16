@@ -176,7 +176,8 @@ const withSearch = (clicks: number, prev: number, o: Record<string, unknown> = {
   const { autoCards } = await import("../src/lib/report/cards.ts");
   const titles = (x: ClientReport) => autoCards(x).drops.map((d) => d.title).filter((t) => /^Page 1 on Google/.test(t));
   const speed = titles(mk(25, 14, 39));
-  assert.deepEqual(speed, ["Page 1 on Google (of the 39 searches checked both months): 14, from 16"]);
+  // FIX 20 item 4: the fixture's start readings are in the report month, so the base reads "at both times" (the month-aware "both months" is in report_fix20_check.ts)
+  assert.deepEqual(speed, ["Page 1 on Google (of the 39 searches read at both times): 14, from 16"]);
   assert.deepEqual(titles(mk(14, 14, 39)), ["Page 1 on Google: 14, from 16"], "the same cohort: the plain label, the same number as the card");
   // the gate: an unlabelled count that is not the card's
   const html = renderReportHtml(r).replace("</main>", `<section><div class="ey">5 · The honest part</div><div class="down"><ul><li>Page 1 on Google: ${s.googlePage1Now + 11}, from 16</li></ul></div></section></main>`);

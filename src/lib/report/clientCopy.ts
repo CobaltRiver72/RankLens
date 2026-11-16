@@ -143,6 +143,10 @@ export const NEXT_STEP_AFTER: Record<string, string> = {
   "listing-services": "Add the services you offer that are still missing from your Google listing.",
   "listing-posts": "Publish a new post on your Google listing every week.",
 };
+/** FIX 20 item 6 (Precision): "Rebuilt the services list on your Google listing, adding new services" is the services work done; a Next step "Add the services you offer that are still missing" then says the opposite, so it becomes a new step. */
+export const STILL_MISSING_SERVICES = "Add the services you offer that are still missing from your Google listing.";
+export const AFTER_SERVICES_ADDED = "Add a short description to each service on your Google listing.";
+export const SERVICES_ADDED = /\b(?:rebuilt|rebuilding|added|adding)\b[^.]*\bservices\b/i;
 /** True when a next priority is the same task at the same planning stage as finished work: a repeat, not a next step. */
 export function repeatsFinishedWork(next: string, done: readonly string[]): string | null {
   const task = taskOf(next);
@@ -170,6 +174,7 @@ export function cleanPriorities<T extends PriorityCardLike>(cards: readonly T[],
       // the same planning task as finished work becomes the NEW step that follows it (a repeat of "benchmarked" is "use what we found"), once per card
       const again = repeatsFinishedWork(s, o.done), task = taskOf(s);
       if (again && task && NEXT_STEP_AFTER[task]) { s = NEXT_STEP_AFTER[task]; if (keep.includes(s)) continue; }
+      if (s === STILL_MISSING_SERVICES && o.done.some((d) => SERVICES_ADDED.test(d) && IS_LISTING.test(d))) { s = AFTER_SERVICES_ADDED; if (keep.includes(s)) continue; }
       const bad = internalWording(s) ? `it has ${internalWording(s)}` : thirdPerson(s, o.clientName) ? "it talks about the shop in the third person" : isFinishedWork(s) ? "it is written as finished work" : o.done.some((d) => sameTask(s, d)) || repeatsFinishedWork(s, o.done) ? "this month's work list already says it" : null;
       if (bad) removed.push({ text: s, why: bad });
       else keep.push(s);

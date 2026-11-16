@@ -31,7 +31,7 @@ export function autoCards(r: ClientReport): Required<ReportCards> {
     const better = lower ? delta < 0 : delta > 0;
     const shownNow=formatNumber(now,1),shownBefore=formatNumber(before,1);
     const title = measuredChange == null || unit === "%" ? `${label}: ${shownNow}${unit}, from ${shownBefore}${unit}` : `${label}: ${shownNow}${unit}, ${lower ? `${formatNumber(Math.abs(measuredChange),1)} places ${measuredChange > 0 ? "worse" : "better"} than before` : `down ${pct(measuredChange)}`}`;
-    if (better && (section === "ai" || label === "Clicks from Google")) wins.push({number:section === "ai" ? `${shownBefore} to ${shownNow}` : measuredChange == null ? before ? pct((now - before) / before * 100) : shownNow : pct(measuredChange),title:label,sentence:section === "search" ? `${shownNow}${unit} this month. The change is shown in the Google details.` : `${shownNow}${unit} this month, from ${shownBefore}${unit} before.`});
+    if (better && (section === "ai" || label === "Clicks from Google")) wins.push({number:section === "ai" ? `${shownBefore} to ${shownNow}` : measuredChange == null ? before ? pct((now - before) / before * 100) : shownNow : pct(measuredChange),title:label,sentence:section === "search" ? `${shownNow}${unit} this month. The change is shown in What Google sent you.` : `${shownNow}${unit} this month, from ${shownBefore}${unit} before.`});
     else if (!better) drops.push({title,why:"These readings do not tell us why this changed.",whatWeDo:"We will check the next reading and review the related work."});
   };
   const s = r.search;
@@ -45,8 +45,12 @@ export function autoCards(r: ClientReport): Required<ReportCards> {
   const rank = r.rankings;
   if (rank) {
     // FIX 19b: the card and the headline count page 1 over every search with a Google reading (googlePage1Now). When this line counts only the searches read at BOTH times, it says so, so 25 and 14 are never two answers to one question (SpeedEFX).
+    // FIX 20 item 4: "both months" only when the starting readings are from an earlier month; a starting-month report compares readings from the report month itself (SpeedEFX: 29 and 31 Oct).
+    const monthOf=(t:number|string|null|undefined)=>t==null?"":new Date(t).toLocaleDateString("en-CA",{timeZone:"America/Los_Angeles"}).slice(0,7);
+    const startMonths=rank.keywords.filter(k=>k.comparable&&k.startAt).map(k=>monthOf(k.startAt));
+    const earlierMonth=!startMonths.length||startMonths.some(m=>m&&m<r.month);
     const p1Both=rank.summary.comparable??0,p1Same=rank.summary.googlePage1ComparableNow==null||rank.summary.googlePage1ComparableNow===rank.summary.googlePage1Now;
-    compare("rankings",p1Same||!p1Both?"Page 1 on Google":`Page 1 on Google (of the ${p1Both} searches checked both months)`,rank.summary.googlePage1ComparableNow ?? rank.summary.googlePage1Now,rank.summary.comparable ? rank.summary.googlePage1Start : null);
+    compare("rankings",p1Same||!p1Both?"Page 1 on Google":`Page 1 on Google (of the ${p1Both} searches ${earlierMonth?"checked both months":"read at both times"})`,rank.summary.googlePage1ComparableNow ?? rank.summary.googlePage1Now,rank.summary.comparable ? rank.summary.googlePage1Start : null);
     compare("rankings","Top 3 on Google",rank.summary.googleTop3ComparableNow ?? rank.summary.googleTop3Now,rank.summary.comparable ? rank.summary.googleTop3Start : null);
     // FIX 17 stage 3: one definition of "top 3 on the Google map" (mapDefinition.ts). When every search with a map reading was also read at the start, N is the headline's and the
     // card's N; when only some were, the card says how many searches the comparison is over, so it is never read as the same number.

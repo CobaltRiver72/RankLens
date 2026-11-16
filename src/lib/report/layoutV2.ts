@@ -12,7 +12,7 @@ import {cleanPriorities,internalWording} from './clientCopy.ts';
 import {visibilityScore,moveOf,type ScoreKey} from './visibilityScore.ts';
 import {mapReadRows,mapTop3Reading} from './mapDefinition.ts';
 import {fitToTotals, FORM_SENT} from "./leadPages.ts";
-import {positionText,uniqueRankRows,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,methodFreeText,promiseCovered} from './numericResults.ts';
+import {positionText,uniqueRankRows,displayedRankRows,rowSearchLabels,rankNote,corePositions,winningNow,groupedHonest,printedQueries,ownerPressStatus,methodFreeText,promiseCovered} from './numericResults.ts';
 import { authoredResultBlock } from './authoredResults.ts';
 import { cloudDone, cloudPriority } from './cloudWords.ts';
 import { competingShop, marketWin, priorityHope, clientResultText } from './resultWords.ts';
@@ -55,15 +55,19 @@ const TOC_NAMES: Record<string, string> = { overview: "At a glance", onpageWork:
 export const V2_ORDER = [...V2_PART1,"marketShare","rankings","mapGrid","pr","gbp","ai","aiKeywords"];
 /** The one line a client reads about tracking setup, in the client's starting month only. */
 export const TRACKING_LINE = "Saved your starting point and started checking where you show up on Google and the map.";
-const E = (s: unknown) => {
+/** FIX 20 item 3: a client whose first results came after the work began (a first look) was not checked yet in the work month, so the line says only that the starting point was saved. */
+export const TRACKING_LINE_LATE = "Saved your starting point.";
+/** The words a client reads for a stored text (E without the escaping): what a sentence that quotes another part of the page must match. */
+const shownText = (s: unknown) => {
   // Kept word for word: the three tool names, and the owner-approved "Progress We Made For You" sentence that says "redirects" (src/lib/report/progressLines.ts).
   const names = ["Google Search Console","Google Analytics","RankLens","Fixed broken pages and redirects so visitors and Google reach the right page."];
   let text=String(s??"").replace(/\bGoogle AI Overviews?\b/g,"Google AI box");
   names.forEach((name,i)=>{text=text.split(name).join(`REPORTTOOL${i}TOKEN`)});
   text=plainText(text);
   names.forEach((name,i)=>{text=text.split(`REPORTTOOL${i}TOKEN`).join(name)});
-  return esc(text);
+  return text;
 };
+const E = (s: unknown) => esc(shownText(s));
 const source = (_s: string) => "";
 const empty = (reason: string) => `<p class="empty">${E(reason)}</p>`;
 const rawTable = (heads: string[], rows: string) => `<table><thead><tr>${heads.map((h,i)=>`<th${i ? ' class="n"' : ""}>${E(h)}</th>`).join("")}</tr></thead><tbody>${rows.replace(/<tr([^>]*)>([\s\S]*?)<\/tr>/g,(_match,attrs:string,cells:string)=>{let i=0;return `<tr${attrs}>${cells.replace(/<td([^>]*)>/g,(_cell,props:string)=>`<td${props} data-label="${E(heads[i++]??"")}">`)}</tr>`;})}</tbody></table>`;
@@ -340,7 +344,7 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
   // Tracking housekeeping is ONE line, in the client's starting month only; in later months it never reaches the client.
   const startingMonth=!!r.startedOn&&r.startedOn.slice(0,7)===r.month;
   const trackingRows=eligibleWork.filter(w=>TRACKING_KINDS.has(w.kind??""));
-  const trackingWork=startingMonth&&trackingRows.length?[{id:"tracking-setup",kind:"tracking-setup",line:TRACKING_LINE,doneOn:trackingRows.map(w=>w.doneOn).sort()[0],proven:true}]:[];
+  const trackingWork=startingMonth&&trackingRows.length?[{id:"tracking-setup",kind:"tracking-setup",line:r.firstLook?TRACKING_LINE_LATE:TRACKING_LINE,doneOn:trackingRows.map(w=>w.doneOn).sort()[0],proven:true}]:[];
   const workWords=new Set<string>();
   // Cloud links, citations, press releases, page and schema work and Google listing work all stay here, once. The press section does not repeat them.
   const work = [...trackingWork,...eligibleWork.filter(w=>!TRACKING_KINDS.has(w.kind??"")&&!internalSetupLine(w.line))].filter(w=>{const line=methodFreeText(E(cloudDone(w.line,w.kind)));if(workWords.has(line))return false;workWords.add(line);return true;}).filter(w=>{
@@ -366,7 +370,9 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
   // FIX 17 stage 5: Next priorities say what is NEW and still to do: no finished work, no internal wording, no task this month's work list already says (the owner's own cards are left as written).
   const cleaned=cleanPriorities(cards.priorities,{done:[...work.map(w=>cloudDone(w.line,w.kind)),...extraWork.map(x=>x.text)],clientName:r.client.name,owner:!!r.custom?.priorities}),priorities=cleaned.cards;
   for(const x of cleaned.removed)left.push({id:"next",label:`Next priorities: "${x.text.length>110?x.text.slice(0,109)+"…":x.text}"`,why:`left out because ${x.why}`,part:true});
-  const honest=groupedHonest(r,drops,priorities);
+  const ownerEdits={...r.custom?.content,...r.custom?.clientContent,...r.custom?.draftContent} as Record<string,{text?:string}|undefined>;
+  // FIX 20 item 5: "This is in Next priorities: <step>" quotes the priority as the Next section prints it (the plain-word pass changes some stored wording), so the quote is always found there.
+  const honest=groupedHonest(r,drops,priorities.map((p,i)=>{const edited=ownerEdits[`next/div.steps/priority.${i}/description/raw/text`]?.text;return {...p,text:typeof edited==="string"&&edited.trim()?edited.trim():shownText(cloudPriority(p.text,r.nextClientPackage??r.clientPackage)).replace(/\. (?=\()/g,' ')};}));
   add("honest","The honest part","What went down, and what we are doing",honest?`<div class="down" data-report-key="drop.0"><h3>${E(honest.title)}</h3><ul>${[...new Set(drops.map(d=>d.title))].map(t=>`<li>${E(t)}</li>`).join('')}</ul><div class="row">${honest.why.trim()?`<b>Why</b><span>${E(honest.why)}</span>`:""}${honest.whatWeDo.trim()?`<b>What we do</b><span>${E(honest.whatWeDo)}</span>`:""}</div></div>`:empty("No confirmed drop was found in the results for this month."));
   const shownHopes=new Set<string>();
   const hope=(text:string)=>{const line=priorityHope(text);if(!line||shownHopes.has(line))return '';shownHopes.add(line);return `<p class="hope">${E(line)}</p>`;};
@@ -382,9 +388,9 @@ function buildSections(input: ClientReport): { sections: IdSection[]; left: Left
   }else add("marketShare","Search results","Results by service and city",empty("No service comparison is saved for your shop this month."));
   const ranks = r.rankings;
   const curatedRankTable=r.custom?.blocks?.some(b=>/^.+?: Google (?:\d+|not found); Maps /im.test(b.text));
-  const rankRows=displayedRankRows(r),rankMonth=r.monthLabel.replace(/\s+\d{4}$/,'');
+  const rankRows=displayedRankRows(r),rowLabel=rowSearchLabels(rankRows,printedQueries(r).map(q=>q.query)),rankMonth=r.monthLabel.replace(/\s+\d{4}$/,'');
   const noRanks=ranks?.keywords.length?'No searches are selected for this report.':`Your rank tracking has no results for ${rankMonth} yet.`;
-  if(!curatedRankTable)add("rankings","Google results","Where you show up on Google",rankRows.length?(s?'<p class="small">Each rank here is one search checked on one day. It is not the average place in What Google sent you, which is Google Search Console\'s average over everyone who searched.</p>':'')+table(["Search","Google","Google map","Note"],rankRows.map(k=>row([E(searchSubject(k.keyword,k.location)),E(positionText(k.google.end,k.measurements?.google,k.computerRead!==false)),E(positionText(k.map.end,k.measurements?.map,k.mapRead!==false)),E(rankNote(k))])).join(''))+(()=>{const m=mapTop3Reading(r.rankings),all=uniqueRankRows(r.rankings?.keywords??[]).length;return m?`<p class="small">${m.now} of the ${m.of} searches with a Google map reading ${m.now===1?"is":"are"} in the top 3 on the Google map.${rankRows.length<all?` This table lists ${rankRows.length} of the ${all} searches we track.`:""}</p>`:"";})():empty(noRanks));
+  if(!curatedRankTable)add("rankings","Google results","Where you show up on Google",rankRows.length?(s?'<p class="small">Each rank here is one search checked on one day. It is not the average place in What Google sent you, which is Google Search Console\'s average over everyone who searched.</p>':'')+table(["Search","Google","Google map","Note"],rankRows.map(k=>row([E(rowLabel(k.keyword,k.location)),E(positionText(k.google.end,k.measurements?.google,k.computerRead!==false)),E(positionText(k.map.end,k.measurements?.map,k.mapRead!==false)),E(rankNote(k))])).join(''))+(()=>{const m=mapTop3Reading(r.rankings),all=uniqueRankRows(r.rankings?.keywords??[]).length;return m?`<p class="small">${m.now} of the ${m.of} searches with a Google map reading ${m.now===1?"is":"are"} in the top 3 on the Google map.${rankRows.length<all?` This table lists ${rankRows.length} of the ${all} searches we track.`:""}</p>`:"";})():empty(noRanks));
   const pics=r.local?.grid?.pictures??[];
   if (pics.length) {
     // FIX 17 stage 3: strongest and weakest are the highest and lowest share among this month's grids, a 0% grid included, and only when the grids differ (all equal: neither).
@@ -633,13 +639,15 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   // Part 1 (fewer when one is hidden), whatever order the client or the draft chose, and the Part 2 band prints once, before the first section after them.
   const numbered=(s:IdSection)=>/<div class="ey">\d+ · /.test(s.html);
   const part1Count=laid.filter(s=>numbered(s)&&(V2_PART1 as readonly string[]).includes(s.id)).length;
+  // FIX 20 item 7: the Part 1 line names "the honest part" only when the report has that section.
+  const hasHonest=laid.some(s=>s.id==="honest"&&numbered(s));
   let position=0,part="";const shownParts=new Set<string>();
   // The contents list at the top names the sections the page really has, in the order it has them (Fix 15: nothing left out is listed).
   const toc:{part1:string[];part2:string[]}={part1:[],part2:[]};
   const sections=numberSections(laid).map(s=>{
     const group=numbered(s)?(++position<=part1Count?"part1":"part2"):(part||"part1");
     if(numbered(s)&&TOC_NAMES[s.id])toc[group==="part2"?"part2":"part1"].push(TOC_NAMES[s.id]);
-    const band=group!==part&&!shownParts.has(group)?`<div class="part${group==="part2"?" two":""}" data-report-scope="${group}">${group==="part1"?'Part 1 · The one-minute read<small>The main results, our work, the honest part and what comes next.</small>':'Part 2 · The details<small>Where drivers can find you and what comes next.</small>'}</div>`:"";
+    const band=group!==part&&!shownParts.has(group)?`<div class="part${group==="part2"?" two":""}" data-report-scope="${group}">${group==="part1"?`Part 1 · The one-minute read<small>The main results, our work${hasHonest?", the honest part and what comes next":" and what comes next"}.</small>`:'Part 2 · The details<small>Where drivers can find you and what comes next.</small>'}</div>`:"";
     part=group;shownParts.add(group);return band+s.html;
   }).join("");
   const note=noteHtml(editorial.note);
