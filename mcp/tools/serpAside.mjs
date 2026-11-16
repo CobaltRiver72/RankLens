@@ -2,6 +2,9 @@
 //   set_serp_check_aside      WRITE (free). Set ONE stored Google check (organic or map) aside, or bring it back. Like set_grid_scan_aside: kept, left out of every number.
 //   set_broken_checks_aside   WRITE (free). Find the broken checks of a date range (Google reported 0 results, most results other states' shops) and set them aside.
 //   reread_goto_results       WRITE (free). Re-read stored results wrapped as google.com/goto?url=... as the site they point to; shows the client's rank before and after.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { z } from "zod";
 import { DAY, PROJECT, allProjects, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
 import { market } from "./competitors.mjs";
@@ -26,6 +29,37 @@ const range = ({ from, to }) => {
   if (t - f > 120 * 86_400_000) throw new Error("A range is at most 120 days: run it in parts.");
   return `from=${f}&to=${t}`;
 };
+
+/** The dry run as a readable file for review before anything is set aside: a Markdown table (or CSV when the file ends in .csv) of client, keyword, device, day, why. Returns the path written. */
+function writeReview(file, { from, to, scanned, found, heldBack }, name) {
+  const target = file || path.join(os.tmpdir(), `ranklens-broken-checks-${from}_${to}.md`);
+  const csv = /\.csv$/i.test(target);
+  const cell = (v) => (csv ? `"${String(v ?? "").replace(/"/g, '""')}"` : String(v ?? "").replace(/\|/g, "\\|").replace(/\n/g, " "));
+  const row = (r, kind) => (csv ? [kind, name(r.client), r.keyword, r.device, r.day, r.checkId, r.why].map(cell).join(",") : `| ${[name(r.client), r.keyword, r.device, r.day, r.why, r.checkId].map(cell).join(" | ")} |`);
+  const text = csv
+    ? ["status,client,keyword,device,day,checkId,why", ...found.map((r) => row(r, "would set aside")), ...heldBack.map((r) => row(r, "held back"))].join("\n") + "\n"
+    : [
+        `# Broken Google checks, ${from} to ${to} (DRY RUN: nothing has been set aside)`,
+        "",
+        `${scanned} checks read. ${found.length} would be set aside; ${heldBack.length} reported 0 results but do not clearly come from another state (held back, listed below for a person to judge).`,
+        "",
+        "## Would be set aside",
+        "",
+        "| Client | Keyword | Device | Day | Why | Check id |",
+        "|---|---|---|---|---|---|",
+        ...found.map((r) => row(r)),
+        "",
+        "## Held back (0 results reported, not clearly out of state)",
+        "",
+        "| Client | Keyword | Device | Day | Why | Check id |",
+        "|---|---|---|---|---|---|",
+        ...heldBack.map((r) => row(r)),
+        "",
+      ].join("\n");
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, text);
+  return target;
+}
 
 /** A row of a dry run in words the owner reads: client, keyword, device, day, why. */
 const line = (name) => (r) => ({ client: name(r.client), clientId: r.client, keyword: r.keyword, device: r.device, day: r.day, checkId: r.checkId, why: r.why });
@@ -81,18 +115,21 @@ export function registerSerpAsideTools(server) {
         from: DAY.describe("First day (UTC), e.g. 2026-10-28."),
         to: DAY.describe("Last day (UTC), included, e.g. 2026-10-31. At most 120 days after from."),
         checkIds: z.array(z.string()).max(2000).optional().describe("With confirm: only these checks (the dry run's checkIds; a check from heldBack can be named here too)."),
+        file: z.string().max(500).optional().describe("Dry run: where to write the list as a readable file for review (an absolute path; .md table, or .csv). Default: a file in the temp folder; the answer says the path."),
         confirm: CONFIRM,
       },
     },
-    guarded(async ({ project, from, to, checkIds, confirm }) => {
+    guarded(async ({ project, from, to, checkIds, file, confirm }) => {
       const p = project ? await resolveProject(project) : null;
       const name = await namesOf();
       const qs = `${p ? `client=${q(p.id)}&` : ""}${range({ from, to })}${confirm ? "&confirm=1" : ""}`;
       const r = await market(`checks/aside-broken?${qs}`, { method: "POST", body: JSON.stringify(checkIds ? { ids: checkIds } : {}), headers: { "content-type": "application/json" } });
       const clients = (byClient) => Object.entries(byClient ?? {}).map(([id, n]) => ({ client: name(id), checks: n }));
       if (r.dryRun) {
+        const reviewFile = writeReview(file, { from, to, scanned: r.scanned, found: r.found, heldBack: r.heldBack }, name);
         return json({
           dryRun: true,
+          reviewFile,
           wrote: false,
           ...(p ? { project: projectRef(p) } : { project: "every client" }),
           range: `${from} to ${to}`,
@@ -102,7 +139,7 @@ export function registerSerpAsideTools(server) {
           checks: r.found.map(line(name)),
           checkIds: r.found.map((f) => f.checkId),
           heldBack: r.heldBack.map(line(name)),
-          summary: `${r.wouldSetAside} broken check${r.wouldSetAside === 1 ? "" : "s"} of ${r.scanned} read would be set aside${r.heldBack.length ? `; ${r.heldBack.length} more reported 0 results but ${r.heldBack.length === 1 ? "does" : "do"} not clearly come from another state, and ${r.heldBack.length === 1 ? "is" : "are"} held back` : ""}. Nothing was changed. Call again with confirm: true (and checkIds) after the owner's yes.`,
+          summary: `${r.wouldSetAside} broken check${r.wouldSetAside === 1 ? "" : "s"} of ${r.scanned} read would be set aside${r.heldBack.length ? `; ${r.heldBack.length} more reported 0 results but ${r.heldBack.length === 1 ? "does" : "do"} not clearly come from another state, and ${r.heldBack.length === 1 ? "is" : "are"} held back` : ""}. Nothing was changed. The list is written to ${reviewFile} for review. Call again with confirm: true (and checkIds) only after it has been checked.`,
         });
       }
       return json({

@@ -143,6 +143,11 @@ async function main() {
   assert.equal(dryB.dryRun, true);
   assert.equal(dryB.wouldSetAside, 2);
   assert.deepEqual(dryB.checkIds.sort(), ["bad1", "bad2"]);
+  const fs = await import("node:fs");
+  const review = fs.readFileSync(dryB.reviewFile, "utf8");
+  assert.match(review, /DRY RUN: nothing has been set aside/);
+  assert.match(review, /\| Fix Twentyone Detailing \| ppf near me \| mobile \| \d{4}-\d{2}-\d{2} \| Google reported 0 results/, "the dry run is written as a readable table: client, keyword, device, day, why");
+  assert.match(review, /ceramic near me/, "the held-back list is in it too");
   assert.deepEqual(dryB.checks.map((c) => [c.client, c.keyword, c.device, c.day].join(" | ")).sort(), [`${P.name} | ppf near me | mobile | ${dayOf(at(3))}`, `${P.name} | window tint near me | mobile | ${dayOf(at(3))}`].sort());
   assert.match(dryB.checks[0].why, /0 results/);
   assert.deepEqual(dryB.heldBack.map((c) => c.checkId), ["held1"]);

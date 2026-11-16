@@ -61,7 +61,7 @@ export async function recoverLostChecks({ store, serp = null, now = Date.now, dr
   // A good check that already holds this task's answer (an earlier run of this, or the scheduler's own later read of the task).
   const answered = db.prepare("SELECT 1 FROM serp_check WHERE task_id = ? AND error IS NULL LIMIT 1");
 
-  const out = { candidates: 0, recovered: 0, stillNotFound: 0, alreadyRecovered: 0, errors: 0, byClient: {}, ...(dryRun ? { dryRun: true } : {}) };
+  const out = { candidates: 0, recovered: 0, stillNotFound: 0, stillInQueue: 0, alreadyRecovered: 0, errors: 0, byStatus: {}, byClient: {}, ...(dryRun ? { dryRun: true } : {}) };
   const client = (id) => (out.byClient[id] ||= { candidates: 0, recovered: 0, stillNotFound: 0 });
   const todo = new Map();
   for (const r of rows) {
@@ -76,7 +76,7 @@ export async function recoverLostChecks({ store, serp = null, now = Date.now, dr
   }
   if (dryRun || !todo.size) return out;
 
-  if (typeof serp?.poll !== "function" || serp.available?.() === false) {
+  if (typeof (serp?.getOnce ?? serp?.poll) !== "function" || serp.available?.() === false) {
     out.errors = todo.size;
     out.error = "no DataForSEO key on this server: nothing was read";
     return out;
@@ -87,13 +87,21 @@ export async function recoverLostChecks({ store, serp = null, now = Date.now, dr
     const chunk = tasks.slice(i, i + CHUNK);
     try {
       // deadline 0 and no first wait: each task is asked once. One still not found / not ready comes back as an error and is left for a later run.
-      await serp.poll(chunk.map((r) => ({ id: String(r.task_id), taskId: String(r.task_id), item: itemOf(r) })), { deadline: 0, initialDelayMs: 0 }, (res) => {
+      // Each task is read once and DataForSEO's own status is kept (serp.getOnce), so a failure says WHY (Task Not Found, still in its queue, a refusal, a read
+      // that failed). serp.poll (a provider without getOnce) turns every one of those into "timed out".
+      const read = serp.getOnce ?? serp.poll;
+      await read.call(serp, chunk.map((r) => ({ id: String(r.task_id), taskId: String(r.task_id), item: itemOf(r) })), { deadline: 0, initialDelayMs: 0 }, (res) => {
         const row = todo.get(String(res?.taskId));
         if (!row || seen.has(row.task_id)) return;
         seen.add(row.task_id);
         const c = client(row.project);
         if (res.error) {
-          if (/not found|timed out/i.test(String(res.error))) (out.stillNotFound++, c.stillNotFound++);
+          const why = res.statusCode != null ? `${res.statusCode} ${res.statusMessage ?? ""}`.trim() : res.readError ? "the read itself failed" : /not found/i.test(String(res.error)) ? "Task Not Found" : /timed out/i.test(String(res.error)) ? "timed out" : "other";
+          const b = (out.byStatus[why] ||= { n: 0, sampleTaskIds: [] });
+          b.n++;
+          if (b.sampleTaskIds.length < 3) b.sampleTaskIds.push(row.task_id);
+          if (res.pending) out.stillInQueue++;
+          if (/not found|timed out/i.test(String(res.error)) || res.pending || res.statusCode != null) (out.stillNotFound++, c.stillNotFound++);
           else out.errors++;
           return;
         }
@@ -125,6 +133,12 @@ export async function recoverLostChecks({ store, serp = null, now = Date.now, dr
       out.errors += chunk.filter((r) => !seen.has(r.task_id)).length;
       out.error = String(e?.message || e);
     }
+  }
+  // Nothing came back: say where the tasks are. A free, read-only probe of up to 3 of the tasks that were not found, at every place DataForSEO could hold them.
+  if (out.recovered === 0 && out.stillNotFound > 0 && typeof serp.probe === "function") {
+    const sample = Object.values(out.byStatus).flatMap((b) => b.sampleTaskIds).slice(0, 3);
+    out.probe = [];
+    for (const id of sample) out.probe.push(await serp.probe(id).catch((e) => ({ taskId: id, error: String(e?.message || e).slice(0, 200) })));
   }
   return out;
 }

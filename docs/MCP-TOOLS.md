@@ -1696,6 +1696,7 @@ FREE. Finds the BROKEN stored Google checks of a date range and sets them aside 
 | `from` | string | yes | First day (UTC), e.g. 2026-10-28. |
 | `to` | string | yes | Last day (UTC), included, e.g. 2026-10-31. At most 120 days after from. |
 | `checkIds` | string[] |  | With confirm: only these checks (the dry run's checkIds; a check from heldBack can be named here too). |
+| `file` | string |  | Dry run: where to write the list as a readable file for review (an absolute path; .md table, or .csv). Default: a file in the temp folder; the answer says the path. |
 | `confirm` | boolean |  | true: really do it. Without it this is a DRY RUN: it lists what it would do and changes nothing. |
 
 ### `reread_goto_results`

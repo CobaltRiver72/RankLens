@@ -28,8 +28,10 @@ export function registerRecoverChecksTools(server) {
           report: `${counts.candidates} lost Google check(s) could be recovered${counts.alreadyRecovered ? ` (${counts.alreadyRecovered} more already have their answer)` : ""}. Free: reads answers DataForSEO already holds, no new tasks. Nothing was read or stored. Call again with confirm: true to recover them.`,
         });
       }
+      const why = Object.entries(counts.byStatus ?? {}).map(([k, v]) => `${v.n} × ${k}`).join(", ");
       return json({
         ...counts,
+        ...(why ? { whyNotRecovered: `DataForSEO answered: ${why}.${counts.probe?.length ? " byStatus lists sample task ids; probe asks every endpoint, tasks_ready and the key's account about 3 of them (read only)." : ""}` } : {}),
         report: `Read ${counts.candidates} lost check(s), free: ${counts.recovered} recovered and stored as good checks, ${counts.stillNotFound} still not found (left for a later run), ${counts.alreadyRecovered} already had their answer, ${counts.errors} error(s).${counts.error ? ` ${counts.error}` : ""}`,
       });
     }),

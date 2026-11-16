@@ -14,6 +14,7 @@ import { dropSetAside, isSetAside, isUnusable } from "../src/lib/serp/aside.ts";
 import { eligibleCheck } from "../src/lib/rank/checkEligibility.ts";
 import { ownKeysOf, rescorePoints } from "../src/lib/grid/rescore.ts";
 import { bestAvailableCycles, newestFullCycles, summarizeCycles } from "../src/lib/ai/cycles.ts";
+import { recoverLostChecks } from "../server/recoverChecks.mjs";
 import { layoutSummary } from "../mcp/tools/reportLayoutSummary.mjs";
 import { gridPoints } from "../src/lib/grid/geometry.ts";
 
@@ -314,6 +315,31 @@ const OUT_OF_STATE = org([[1, "a.example", "Elite Wraps Dallas, TX"], [2, "b.exa
   assert.ok(JSON.stringify(s).length < 5000, "the summary is small");
   assert.ok(s.totalChars > 500_000);
   ok("layoutSummary: sections, selection keys and sizes, the biggest parts first, a few KB for an 800K layout");
+}
+
+// --- 7. recover_lost_checks says WHY a task is not found, and never posts -------------------------------------------------------------------------------------------
+{
+  const NOW = Date.parse("2026-11-03T12:00:00Z");
+  for (const [id, task] of [["rl-1", "T-a"], ["rl-2", "T-b"], ["rl-3", "T-c"]]) store.addCheck({ id, projectId: "p9", keyword: `k ${id}`, locationName: NAPLES, device: "mobile", depth: 20, checkedAt: NOW - 3 * DAY, error: "Task Not Found. (persisted past the 120s grace window)", taskId: task }, "schedule");
+  const status = { "T-a": [40401, "Task Not Found."], "T-b": [40602, "Task In Queue."], "T-c": [40401, "Task Not Found."] };
+  let posted = 0;
+  const probed = [];
+  const fake = {
+    available: () => true,
+    async post() { posted++; },
+    async getOnce(tasks, _o, onResult) { for (const t of tasks) { const [statusCode, statusMessage] = status[t.taskId]; await onResult({ id: t.id, taskId: t.taskId, error: `${statusMessage} (${statusCode})`, statusCode, statusMessage, pending: statusCode === 40602 }); } },
+    async probe(id) { probed.push(id); return { taskId: id, places: [{ label: "organic regular", code: 40401 }] }; },
+  };
+  const r = await recoverLostChecks({ store, serp: fake, now: () => NOW, dryRun: false });
+  assert.equal(r.recovered, 0);
+  assert.equal(r.stillNotFound, 3);
+  assert.equal(r.stillInQueue, 1);
+  assert.equal(r.byStatus["40401 Task Not Found."].n, 2, "DataForSEO's own status is kept, not 'timed out'");
+  assert.equal(r.byStatus["40602 Task In Queue."].n, 1);
+  assert.ok(r.byStatus["40401 Task Not Found."].sampleTaskIds.length >= 1);
+  assert.ok(r.probe.length >= 1 && probed.length === r.probe.length, "when nothing is recovered it probes a few tasks (read only)");
+  assert.equal(posted, 0, "nothing is ever posted");
+  ok("recover_lost_checks keeps DataForSEO's own status per task (not-found vs still in the queue), probes a sample when nothing comes back, posts nothing");
 }
 
 store.close();

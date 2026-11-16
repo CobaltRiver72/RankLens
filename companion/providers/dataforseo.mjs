@@ -942,6 +942,80 @@ export function serpPoll(tasks, opts = {}, onResult) {
   return pollDurable("organic", tasks, buildSerpResult, authOf(opts), { deadline: opts.deadline ?? Date.now() + BATCH_DEADLINE_MS, signal: opts.signal, initialDelayMs: opts.initialDelayMs, delayMs: opts.delayMs }, onResult);
 }
 
+/**
+ * Read posted organic tasks ONCE each, free, and say what DataForSEO answered (FIX 21): `tasks` [{ id, taskId, item }]. pollDurable cannot be used to find out
+ * WHY a read failed: with no wait left it turns every status that is not "ready" (a task still in the queue, "Task Not Found", a refusal) into the same
+ * "Timed out" error. This keeps the real answer: a ready task gets the usual result; any other gets an error result carrying `statusCode`, `statusMessage`
+ * and `pending` (true for the queue states 20100 / 40601 / 40602), or `readError` when the HTTP read itself failed. Nothing is posted.
+ */
+export async function serpGetOnce(tasks, opts = {}, onResult) {
+  const auth = authOf(opts);
+  let cursor = 0;
+  const worker = async () => {
+    for (;;) {
+      const t = tasks[cursor++];
+      if (!t) return;
+      let json = null;
+      try {
+        json = await dfsRequest(`/v3/serp/google/organic/task_get/advanced/${encodeURIComponent(t.taskId)}`, "GET", auth, undefined, opts.signal);
+      } catch (e) {
+        await onResult({ ...buildSerpResult(t.item, undefined, `The read failed: ${String(e?.message || e).slice(0, 200)}`), taskId: t.taskId, readError: String(e?.message || e).slice(0, 200) });
+        continue;
+      }
+      const task = Array.isArray(json.tasks) ? json.tasks[0] : null;
+      const code = task?.status_code;
+      if (code === 20000) await onResult({ ...buildSerpResult(t.item, organicItems(task), undefined, taskProof(task)), taskId: t.taskId });
+      else if (code === 40102) await onResult({ ...buildSerpResult(t.item, [], undefined, taskProof(task)), taskId: t.taskId });
+      else await onResult({ ...buildSerpResult(t.item, undefined, `${task?.status_message || "no answer"} (${code ?? "no status"})`), taskId: t.taskId, statusCode: code ?? null, statusMessage: task?.status_message ?? null, pending: code === 20100 || code === 40601 || code === 40602 });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(opts.concurrency ?? 6, tasks.length) }, worker));
+}
+
+/**
+ * Where is this task? FREE, read only, nothing posted (FIX 21): the same task id asked of every place DataForSEO could be holding it, so "Task Not Found" can be
+ * told apart: the wrong endpoint (regular / html / maps / local finder instead of advanced), a task not yet collected (tasks_ready), or another account
+ * (the login the key belongs to, against the account number inside the task id: MMDDHHMM-<account>-…). Returns one line per place.
+ */
+export async function taskProbe(taskId, opts = {}) {
+  const auth = authOf(opts);
+  const id = encodeURIComponent(taskId);
+  const out = { taskId, idAccount: String(taskId).split("-")[1] ?? null, places: [] };
+  const ask = async (label, path) => {
+    try {
+      const json = await dfsRequest(path, "GET", auth, undefined, opts.signal);
+      const t = Array.isArray(json.tasks) ? json.tasks[0] : null;
+      out.places.push({ label, code: t?.status_code ?? json?.status_code ?? null, message: t?.status_message ?? json?.status_message ?? null, results: Array.isArray(t?.result) ? t.result.length : 0 });
+    } catch (e) {
+      out.places.push({ label, error: String(e?.message || e).slice(0, 160) });
+    }
+  };
+  for (const [label, path] of [
+    ["organic advanced (the one used)", `/v3/serp/google/organic/task_get/advanced/${id}`],
+    ["organic regular", `/v3/serp/google/organic/task_get/regular/${id}`],
+    ["organic html", `/v3/serp/google/organic/task_get/html/${id}`],
+    ["maps advanced", `/v3/serp/google/maps/task_get/advanced/${id}`],
+    ["local finder advanced", `/v3/serp/google/local_finder/task_get/advanced/${id}`],
+  ]) await ask(label, path);
+  try {
+    const ready = await dfsRequest("/v3/serp/google/organic/tasks_ready", "GET", auth, undefined, opts.signal);
+    const ids = (Array.isArray(ready.tasks) ? ready.tasks : []).flatMap((t) => (Array.isArray(t?.result) ? t.result : []).map((r) => r?.id));
+    out.inTasksReady = ids.includes(taskId);
+    out.tasksReadyCount = ids.length;
+  } catch (e) {
+    out.tasksReadyError = String(e?.message || e).slice(0, 160);
+  }
+  try {
+    const u = await dfsRequest("/v3/appendix/user_data", "GET", auth, undefined, opts.signal);
+    const r = Array.isArray(u.tasks) ? u.tasks[0]?.result?.[0] : null;
+    out.keyLogin = r?.login ?? null;
+    out.keyTimezone = r?.timezone ?? null;
+  } catch (e) {
+    out.userDataError = String(e?.message || e).slice(0, 160);
+  }
+  return out;
+}
+
 /** Post Google Maps tasks (PAID). One `{ id, taskId | error }` per item. */
 export async function mapsPost(items, opts = {}) {
   const auth = authOf(opts);
