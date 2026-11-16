@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { buildRankings } from "../src/lib/report/rankings.ts";
 import { clientZone, dayIn, monthWindow, zoneOfPlace } from "../src/lib/report/clientZone.ts";
-import { hiddenGridsOf, pickGridKeywords, pickGridPairs, type ReportGridScan } from "../src/lib/report/local.ts";
+import { hiddenGridsOf, pickGridKeywords, pickGridPairs, pickMonthGrids, readLocalInput, type ReportGridScan } from "../src/lib/report/local.ts";
 import { buildReport, renderReportHtml, type ClientReport } from "../src/lib/report/monthly.ts";
 import { monthlyInput } from "./lib/brandFixture.ts";
 import { consistencyFindings, printedLines } from "../src/lib/report/consistency.ts";
@@ -66,6 +66,12 @@ const organic = (rank: number | null) => (rank == null ? [] : [{ type: "organic"
   assert.equal(pickGridPairs(scans, "2026-10", [], null).length, 7, "default selection: no cap");
   assert.equal(pickGridPairs(scans, "2026-10", [], { limit: 3 } as never).length, 3, "a report's own limit caps");
   assert.equal(pickGridPairs(scans, "2026-10", [], { include: kws.slice(0, 6) } as never).length, 6, "include of 6 shows 6 (FD)");
+  // the default draws the grids scanned IN the month; a keyword last scanned in an older month is not drawn as this month's
+  const staleScan = scan("stale", "old keyword", "2026-08-12", "schedule", 30);
+  assert.deepEqual(pickMonthGrids([...scans, staleScan], "2026-10").map((x) => x.id).sort(), scans.map((x) => x.id).sort());
+  assert.ok(!pickGridPairs([...scans, staleScan], "2026-10", [], null).some((x) => x.after.id === "stale"));
+  assert.ok(pickGridPairs([...scans, staleScan], "2026-10", [], { include: ["old keyword"] } as never).some((x) => x.after.id === "stale"), "an explicit include may still name it");
+  assert.equal(pickMonthGrids([staleScan], "2026-10").length, 1, "a client with no scan in the month keeps the old reading");
   // a scheduled scan and a same-month one-off rescan of one grid: the scheduled scan stands (Huncho)
   const sched = scan("sched", "ppf near me", "2026-10-29", "schedule", 35), oneOff = scan("oneoff", "ppf near me", "2026-10-30", "manual", 65), claude = scan("c", "ppf near me", "2026-10-31", "claude", 70);
   assert.equal(pickGridKeywords([sched, oneOff, claude], "2026-10")[0].id, "sched");
@@ -109,6 +115,19 @@ const organic = (rank: number | null) => (rank == null ? [] : [{ type: "organic"
   const notYet = renderReportHtml(g).replace("not in top 20", "not yet");
   assert.ok(consistencyFindings(g, notYet).some((x) => /legend says "not yet"/.test(x.what)));
   ok("item 3: the legend says not in top 20 (100 for a deeper scan), never 'not yet'");
+  // the "before" of a grid is the scheduled scan of the month before, not the one-off rescan the server calls "previous"
+  {
+    const mk = (id: string, d: string, source: string, found = 30, previousId?: string) => ({ id, keyword: "ppf near me", size: 3, spacingMiles: 1, startedAt: at(d) - 60_000, finishedAt: at(d), status: "done", source, ...(previousId ? { previousId } : {}), metrics: { points: 9, shareTop3: 40, avgRank: 5, foundAt: found } });
+    const all = [mk("sep1", "2026-09-29", "schedule"), mk("sep2", "2026-09-30", "manual", 30, "sep1"), mk("oct1", "2026-10-29", "schedule", 30, "sep2")];
+    const detail = (id: string) => { const x = all.find((y) => y.id === id)!; return { scan: { keyword: x.keyword, size: 3, spacingMiles: 1, startedAt: x.startedAt, finishedAt: x.finishedAt, source: undefined }, metrics: { points: 9, shareTop3: 40, foundAt: 30 }, points: Array.from({ length: 9 }, (_, i) => ({ row: Math.floor(i / 3), col: i % 3, rank: 2 })) }; };
+    const local = await readLocalInput({ grid: async () => ({ scans: all }), gridScan: async (id: string) => detail(id) }, { month: "2026-10" });
+    assert.equal(local.gridPictures?.length, 1);
+    assert.equal(local.gridPictures![0].now.day, "2026-10-29");
+    assert.equal(local.gridPictures![0].before?.day, "2026-09-29", "the scheduled scan of September, not the one-off rescan of 30 Sep");
+    // a scheduled scan that found the shop nowhere while the same month's rescan found it: the rescan stands
+    const broken = { ...mk("b1", "2026-10-28", "schedule", 0), metrics: { points: 9, shareTop3: 0, avgRank: null, foundAt: 0 } }, found = mk("b2", "2026-10-29", "manual", 80);
+    assert.equal(pickGridKeywords([broken as never, found as never], "2026-10")[0].id, "b2");
+  }
   ok("item 2: no default grid cap; an explicit limit/include still decides; the scheduled scan beats a same-month one-off; BrightLocal is not mistaken for either");
 }
 
@@ -132,6 +151,13 @@ const organic = (rank: number | null) => (rank == null ? [] : [{ type: "organic"
   // a failed phone check (status) hands its day over the same way
   const failed = go([chk("mobile", d("2026-10-29"), null, { status: "failed" }), chk("desktop", d("2026-10-29", 17), 2)]);
   assert.equal(failed.google.end, 2);
+  // a good phone MAP check the same day does not stop the set-aside phone GOOGLE check handing its day to the computer check (Buffalo: map #1 and the Google check broken)
+  const withMap = buildRankings([chk("mobile", d("2026-10-29"), null, { asideAt: d("2026-11-03") }), chk("desktop", d("2026-10-29", 17), 1)], [{ keyword: "ppf near me", location: "Buffalo,New York,United States", device: "mobile", checkedAt: d("2026-10-29"), items: pack(2) }], ID, "2026-10", { selection: { devices: ["mobile"] } })!.keywords[0];
+  assert.equal(withMap.google.end, 1, "the computer check stands in even though the phone map check is good");
+  assert.equal(withMap.map.end, 2);
+  // a key whose only phone checks are set aside is read from its computer checks on every day
+  const onlyAside = go([chk("mobile", d("2026-10-20"), null, { asideAt: 1 }), chk("desktop", d("2026-10-27"), 7)]);
+  assert.equal(onlyAside.google.end, 7);
   // a search with no phone check at all still falls back to the computer (as since 2026-11-13)
   assert.equal(go([chk("desktop", d("2026-10-29"), 5)]).google.end, 5);
   // selection.rankings.devices works: a report that names the computer is not turned back into phone rows
@@ -162,6 +188,17 @@ const organic = (rank: number | null) => (rank == null ? [] : [{ type: "organic"
   // the shop IS in a thin answer: that is a rank
   const found = buildRankings([org("a b")], [mk("a b", [{ type: "maps", rankGroup: 1, domain: "client.example" }])], ID, "2026-10", { selection: { devices: ["mobile"] } })!.keywords[0];
   assert.equal(positionText(found.map.end, found.measurements?.map, found.mapRead !== false), "#1");
+  // the page and the gate: the thin row prints "No usable map reading" and nothing is flagged
+  {
+    const base = buildReport(monthlyInput());
+    const thinRank = { ...base, rankings: { ...rk, primaryDevice: "mobile" as const } } as ClientReport;
+    const html = renderReportHtml(thinRank);
+    const lines = printedLines(html);
+    assert.ok(lines.includes("No usable map reading"), JSON.stringify(lines.filter((l) => /Not in top|ppf fresno|map reading/i.test(l))));
+    assert.ok(!lines.some((l, i) => l === "ppf fresno" && /Not in top 100/.test(lines[i + 2] ?? "")), "the thin search is not 'Not in top 100'");
+    const f = consistencyFindings(thinRank, html).filter((x) => /map reading|ppf fresno/i.test(x.what));
+    assert.deepEqual(f, [], JSON.stringify(f));
+  }
   ok("item 5: a map that listed too few businesses reads 'No usable map reading' and is out of the map denominators");
 }
 

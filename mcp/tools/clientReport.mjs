@@ -121,7 +121,8 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   // A client whose package shows no AI data (Fix 11) is built without AI at all: its AI sources are off for this report only; the saved settings are not changed.
   const settings = aiInReport ? settingsOf({ settings: reportSettings }) : (() => { const s = settingsOf({ settings: reportSettings }); return { ...s, sources: { ...s.sources, aiAnswers: false, aiOverview: false } }; })();
   const sources = settings.sources;
-  selection = { ...selection, rankings: { ...selection.rankings, devices: reportDevices(settings) } };
+  // FIX 21 item 4: the report's own devices choice (selection.rankings.devices) stands; the client's saved device setting is only the default.
+  selection = { ...selection, rankings: { ...selection.rankings, devices: selection.rankings?.devices?.length ? selection.rankings.devices : reportDevices(settings) } };
   hidden = [...new Set([...hidden, "authority", ...(!sources.ranks ? ["rankings", "marketChanges", "googleShots"] : []), ...(!sources.searchConsole ? ["search"] : []), ...(!sources.mapGrid ? ["mapGrid"] : []), ...(!sources.businessProfile ? ["gbp", "gbpTable"] : []), ...(!sources.aiAnswers ? ["ai"] : []), ...(!sources.analytics ? ["analytics"] : [])])];
   const gscClient = sources.searchConsole ? await gscClientForProject(p.id) : null;
   let readers = null;
@@ -176,7 +177,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   // Each tracked search against the AI tools and Google's AI box (free reads of stored answers).
   let aiKeywords = null;
   if (aiInReport) try {
-    const res = await authedFetch(`/api/ai/report-keywords?client=${encodeURIComponent(p.id)}&month=${encodeURIComponent(month)}`);
+    const res = await authedFetch(`/api/ai/report-keywords?client=${encodeURIComponent(p.id)}&month=${encodeURIComponent(month)}&zone=${encodeURIComponent(zoneOfClient(p, tables.trackedKeyword || []))}`);
     const body = await res.json().catch(() => null);
     if (res.ok && body?.ok) aiKeywords = body.part ?? null;
   } catch {

@@ -144,7 +144,12 @@ export function newerScan(s: ReportGridScan, cur: ReportGridScan | undefined, mo
   const at = (x: ReportGridScan) => x.finishedAt ?? x.startedAt;
   if (day(at(s), zone).slice(0, 7) === month && day(at(cur), zone).slice(0, 7) === month) {
     const sched = (x: ReportGridScan) => x.source === "schedule";
-    if (sched(s) !== sched(cur) && s.source !== "brightlocal" && cur.source !== "brightlocal") return sched(s) ? s : cur;
+    // (a scheduled scan that found the shop nowhere while the same month's rescan found it is the broken-batch pattern: the rescan stands)
+    const nowhere = (x: ReportGridScan) => x.metrics?.foundAt === 0 && (x.metrics?.points ?? 0) > 0;
+    if (sched(s) !== sched(cur) && s.source !== "brightlocal" && cur.source !== "brightlocal") {
+      const [sc, other] = sched(s) ? [s, cur] : [cur, s];
+      return nowhere(sc) && !nowhere(other) ? other : sc;
+    }
   }
   return at(s) > at(cur) ? s : cur;
 }
@@ -166,6 +171,16 @@ export function pickGridKeywords(scans: readonly ReportGridScan[], month: string
     .slice(0, max);
 }
 
+/**
+ * FIX 21 item 2: the grids a report draws by default: every grid SCANNED IN THE MONTH (newest scan of each keyword, the scheduled one when the month also has a one-off rescan), the owner's
+ * main searches first. A keyword last scanned in an older month is not drawn as if it were this month's; a client with no scan in the month keeps the old reading (the newest scans, at most 4).
+ */
+export function pickMonthGrids(scans: readonly ReportGridScan[], month: string, main: readonly string[] = [], zone?: string | null): ReportGridScan[] {
+  const all = pickGridKeywords(scans, month, main, 999, zone);
+  const cur = all.filter((s) => day(s.finishedAt ?? s.startedAt, zone).slice(0, 7) === month);
+  return cur.length ? cur : all.slice(0, 4);
+}
+
 export interface GridPick {
   after: ReportGridScan;
   /** The before scan the report's choices name; absent: the scan before it, as the server knows it. */
@@ -180,7 +195,7 @@ export function pickGridPairs(scans: readonly ReportGridScan[], month: string, m
   const base = pickGridKeywords(scans, month, main, 999, zone);
   const byId = new Map(scans.map((s) => [s.id, s]));
   const chosen = new Map<string, GridPick>();
-  const want = sel?.include?.length ? sel.include.map(normKey) : base.map((s) => normKey(s.keyword));
+  const want = sel?.include?.length ? sel.include.map(normKey) : pickMonthGrids(scans, month, main, zone).map((s) => normKey(s.keyword));
   for (const kw of want) {
     const item = sel?.items?.[kw];
     const named = item?.after ? byId.get(item.after) : undefined;
@@ -266,7 +281,19 @@ export async function readLocalInput(
   const detail = f.gridScan;
   if (detail && o.month && grid.length) {
     const byId = new Map(grid.map((s) => [s.id, s]));
-    const picks = o.selection ? pickGridPairs(pickable, o.month, o.main ?? [], o.selection, o.zone) : pickGridKeywords(pickable, o.month, o.main ?? [], undefined, o.zone).map((s): GridPick => ({ after: s }));
+    const picked = o.selection ? pickGridPairs(pickable, o.month, o.main ?? [], o.selection, o.zone) : pickMonthGrids(pickable, o.month, o.main ?? [], o.zone).map((s): GridPick => ({ after: s }));
+    // FIX 21 item 2: the "before" of a grid is the scheduled scan of the month before when that month also had a one-off rescan (the server's own "previous" is simply the scan just before, which
+    // would make next month show October's one-off rescan as the starting point and a false drop). A choice of the report's own (beforeId) is left alone.
+    const picks = picked.map((pk): GridPick => {
+      if (pk.beforeId) return pk;
+      const monthOfScan = (x: ReportGridScan) => day(x.finishedAt ?? x.startedAt, o.zone).slice(0, 7);
+      const afterMonth = monthOfScan(pk.after);
+      const earlier = grid.filter((x) => norm(x.keyword) === norm(pk.after.keyword) && finishedBy(x, Number.MAX_SAFE_INTEGER) && monthOfScan(x) < afterMonth && !gridMismatch(pk.after as never, x as never));
+      if (!earlier.length) return pk;
+      const lastMonth = earlier.map(monthOfScan).sort().pop()!;
+      const pref = earlier.filter((x) => monthOfScan(x) === lastMonth).reduce<ReportGridScan | undefined>((cur, x) => newerScan(x, cur, lastMonth, o.zone), undefined);
+      return pref && pref.id !== pk.after.previousId ? { ...pk, beforeId: pref.id } : pk;
+    });
     const got = await Promise.all(
       picks.map(async (pk) => {
         let pic = await safe(() => detail(pk.after.id), (d) => pictureFromDetail(d as GridDetailIn, o.zone), null as ReportGridPicture | null);

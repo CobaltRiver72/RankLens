@@ -1098,7 +1098,7 @@ function fix21Text({ L, r, pres }: Ctx): ConsistencyFinding[] {
   if (grid && (pres ?? r)?.local?.zone) {
     const drawn = new Set((grid.pictures ?? []).map((p) => p.keyword.trim().toLowerCase()));
     const sel = r?.custom?.selection?.mapGrid;
-    const missing = (grid.rows ?? []).filter((x) => !drawn.has(x.keyword.trim().toLowerCase()));
+    const missing = (grid.rows ?? []).filter((x) => !drawn.has(x.keyword.trim().toLowerCase()) && (!grid.month || x.scannedOn.slice(0, 7) === grid.month));
     if (missing.length && drawn.size && !sel?.include?.length && !sel?.exclude?.length && !sel?.limit) out.push({ where: SEC.map, what: `${missing.length} grid${missing.length === 1 ? "" : "s"} scanned this month ${missing.length === 1 ? "is" : "are"} not drawn (${missing.slice(0, 3).map((x) => x.keyword).join(", ")}). The grid %, Strongest/Weakest and visibility must be worked out over every grid shown: draw them, or choose which grids to show in the report's map grid choices.` });
     for (const p of grid.pictures ?? []) if (p.now.source && !L.some((l) => l.includes(`${p.now.size}×${p.now.size}`) && /BrightLocal|imported|import/i.test(l)) && /^brightlocal$/i.test(p.now.source)) { out.push({ where: SEC.map, what: `The grid for "${p.keyword}" is an import from BrightLocal and the page does not say so. Label it "BrightLocal · ${p.now.size}×${p.now.size}".` }); break; }
   }

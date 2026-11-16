@@ -176,19 +176,22 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
   // "Not in top 20" because the phone check broke (Buffalo "ppf near me": the phone check came back with no results, the computer check minutes apart had the shop at #1).
   const keyOf = (c: RankCheck) => `${String(c.keyword).toLowerCase()}|${String(c.location ?? "").toLowerCase()}`;
   const isPhone = (c: RankCheck) => (c.device ?? "desktop") === "mobile";
-  const phoneBrokenDays = new Set([...organic, ...maps].filter((c) => isPhone(c) && (c.asideAt != null || (!!c.status && !["done", "ok", "success", "completed"].includes(c.status)))).map((c) => `${keyOf(c)}|${dayIn(c.checkedAt, opts.zone)}`));
-  const usablePhoneDays = new Set([...organic, ...maps].filter((c) => isPhone(c) && c.asideAt == null && (!c.status || ["done", "ok", "success", "completed"].includes(c.status))).map((c) => `${keyOf(c)}|${dayIn(c.checkedAt, opts.zone)}`));
+  const dayKey = (c: RankCheck) => `${keyOf(c)}|${dayIn(c.checkedAt, opts.zone)}`;
+  const goodStatus = (c: RankCheck) => !c.status || ["done", "ok", "success", "completed"].includes(c.status);
   const desk = (all: readonly RankCheck[]) => {
     const cs = all.filter((c) => c.asideAt == null);
     // The main column is the computer, or the phone when the report's choices ask for the phone only. Phone-only (every client report since
     // 2026-11-13): a search with no phone check at all falls back to its computer checks, still shown simply as "Google", so it never vanishes.
     if (!onlyPhone) return cs.filter((c) => !isPhone(c));
-    const phoneKeys = new Set(all.filter(isPhone).map((c) => keyOf(c)));
+    // (built per kind, from the checks of THIS kind: a good phone MAP check that day must not stop a set-aside phone Google check handing its day to the computer check)
+    const phones = all.filter(isPhone);
+    const phoneKeys = new Set(phones.filter((c) => c.asideAt == null && goodStatus(c)).map(keyOf));
+    const brokenDays = new Set(phones.filter((c) => c.asideAt != null || !goodStatus(c)).map(dayKey));
+    const usableDays = new Set(phones.filter((c) => c.asideAt == null && goodStatus(c)).map(dayKey));
     return cs.filter((c) => {
       if (isPhone(c)) return true;
       if (!phoneKeys.has(keyOf(c))) return true;
-      const day = `${keyOf(c)}|${dayIn(c.checkedAt, opts.zone)}`;
-      return phoneBrokenDays.has(day) && !usablePhoneDays.has(day);
+      return brokenDays.has(dayKey(c)) && !usableDays.has(dayKey(c));
     });
   };
   const group = (cs: readonly RankCheck[]) => {

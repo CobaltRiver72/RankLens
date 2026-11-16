@@ -49,7 +49,7 @@ export function clientIdentity(store, project) {
 export function reportData(store, project, month, selection = null, tracked = [], profiles = []) {
   const activeTracked = tracked.filter(k => k.status === "active" && k.track !== false);
   // FIX 21 item 1: the month is the client's own (a check run the evening of 31 Oct in Florida is October, not 1 Nov UTC).
-  const zone = clientZone({ ga4: project.ga4, homePoint: project.homePoint, locations: [...tracked.map((k) => k.location), ...(project.cities ?? [])] }).zone;
+  const zone = clientZone({ ga4: project.ga4, homePoint: project.homePoint, locations: [...activeTracked.map((k) => k.location), ...(project.cities ?? [])] }).zone; // the same list the MCP votes over (mcp/tools/clientReport.mjs zoneOfClient)
   const { start, end } = monthWindow(month, zone);
   const days = chosenDays(selection);
   // A year-ago comparison reads back a year; a chosen day reads its own day.
@@ -87,7 +87,7 @@ export function reportData(store, project, month, selection = null, tracked = []
  */
 export function reportOptions(store, project, month, { perKeyword = 90, days = 400, tracked = [] } = {}) {
   // the days listed are the client's own days, the same ones the report prints (FIX 21 item 1)
-  const zone = clientZone({ ga4: project.ga4, homePoint: project.homePoint, locations: [...tracked.map((k) => k.location), ...(project.cities ?? [])] }).zone;
+  const zone = clientZone({ ga4: project.ga4, homePoint: project.homePoint, locations: [...tracked.filter((k) => k.status === "active" && k.track !== false).map((k) => k.location), ...(project.cities ?? [])] }).zone;
   const end = monthWindow(month, zone).end + 40 * DAY;
   const from = end - days * DAY;
   const read = (kind) => eligibleChecks(store.checksBetween(project.id, { from, to: end, kind, items: 100, limit: 20000 }), project, tracked);
