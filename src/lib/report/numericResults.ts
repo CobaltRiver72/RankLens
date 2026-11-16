@@ -23,6 +23,17 @@ export function searchSubject(query:string,location?:string|null):string {
  const phrase=query.trim().replace(/\s+/g,' '),city=location?.split(',')[0].trim();
  return city&&!/\d|near me|shop pin|united states|city center/i.test(city)&&!key(phrase).includes(key(city))?`${phrase} (${city})`:phrase;
 }
+/**
+ * FIX 20 item 2: the label of a rank row. The plain service checked from a city is "ceramic coating (Hilo)"; when the search "ceramic coating hilo" is also a row, the two read as one
+ * search with two ranks, (or a search printed in Top searches), so the plain one says where it was checked from: "ceramic coating (checked from Hilo)". Rows with no such twin keep the label they had.
+ */
+export function rowSearchLabels(rows:readonly {keyword:string;location?:string|null}[],printedSearches:readonly string[]=[]):(keyword:string,location?:string|null)=>string {
+ const names=new Set([...rows.map(k=>k.keyword),...printedSearches].map(key));
+ return (keyword,location)=>{
+  const label=searchSubject(keyword,location),m=/^(.+) \((.+)\)$/.exec(label);
+  return m&&label!==keyword.trim()&&names.has(key(`${m[1]} ${m[2]}`))?`${m[1]} (checked from ${m[2]})`:label;
+ };
+}
 export function positionText(rank:number|null,measurement?:Measurement,read=true):string {
  if(measurement&&!['measured','checked-not-found'].includes(measurement.state)||!measurement&&!read)return 'Not checked';
  const value=measurement?measurement.value:rank;
