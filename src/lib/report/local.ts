@@ -194,7 +194,10 @@ export function selectScheduledGrids(scans: readonly ReportGridScan[], month: st
   const inMonth = (s: ReportGridScan) => day(s.finishedAt ?? s.startedAt, zone).slice(0, 7) === month;
   const out: ReportGridScan[] = [];
   const seen = new Set<string>();
-  for (const sk of rules.scheduled) {
+  // The month's schedule: today's schedule, plus every keyword that was scanned ON its schedule in the month (a keyword taken off the schedule since,
+  // Fick's Oct 2026 "ceramic coating near me", still counts for the month it was scheduled in).
+  const monthSched = scans.filter((s) => s.source === "schedule" && inMonth(s)).map((s) => ({ keyword: s.keyword, size: s.size, spacingMiles: s.spacingMiles }));
+  for (const sk of [...rules.scheduled, ...monthSched]) {
     const key = norm(sk.keyword);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -289,6 +292,8 @@ export interface HiddenGrid {
  * The grids of a month that cannot be trusted: a keyword whose newest scan of the month found the shop at 0 points while a later scan of the same grid (same keyword,
  * source, size, spacing and centre, finished after the month) found it. Only that keyword is hidden; every other grid of the month is shown as before.
  */
+/** FIX 23: how much of the grid a later scan must find the shop in (foundAt, % of spots) to prove a 0% month wrong. */
+export const PROVEN_FOUND_AT = 20;
 export function hiddenGridsOf(scans: readonly ReportGridScan[], month: string, main: readonly string[] = [], zone?: string | null, rules?: GridRules | null): HiddenGrid[] {
   const nextStart = monthWindow(month, zone).end + 1;
   const near = (a?: { lat: number; lng: number }, b?: { lat: number; lng: number }) => !a || !b || (Math.abs(a.lat - b.lat) < 1e-4 && Math.abs(a.lng - b.lng) < 1e-4);
@@ -297,7 +302,9 @@ export function hiddenGridsOf(scans: readonly ReportGridScan[], month: string, m
   for (const s of reads) {
     const at = s.finishedAt ?? s.startedAt;
     if (!(s.metrics?.foundAt === 0 && s.metrics.points > 0) || day(at, zone).slice(0, 7) !== month || at >= nextStart) continue;
-    const later = scans.find((l) => norm(l.keyword) === norm(s.keyword) && (l.finishedAt ?? l.startedAt) >= nextStart && (l.metrics?.foundAt ?? 0) > 0 && !gridMismatch(l as never, s as never) && near(l.center, s.center));
+    // (the later scan must find the shop in at least PROVEN_FOUND_AT % of the spots to prove the 0% wrong: SoFlo "window tint near me" 0% in October, 6% in
+    // November is a weak shop, not a broken scan, and is shown; DecoTinting's 0% vs 96% was broken)
+    const later = scans.find((l) => norm(l.keyword) === norm(s.keyword) && (l.finishedAt ?? l.startedAt) >= nextStart && (l.metrics?.foundAt ?? 0) >= PROVEN_FOUND_AT && !gridMismatch(l as never, s as never) && near(l.center, s.center));
     if (later) out.push({ keyword: s.keyword, scanId: s.id, scannedOn: day(at, zone), laterId: later.id, laterOn: day(later.finishedAt ?? later.startedAt, zone) });
   }
   // A scan that found the shop nowhere on a day when other scans are PROVEN wrong (a later scan found the shop) is left out too, even with no

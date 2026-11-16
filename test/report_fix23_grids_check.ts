@@ -32,8 +32,11 @@ const project = (scheduled: string[], extra: Record<string, unknown> = {}) => ({
   const partial = scan("p1", "ppf alpharetta", "2026-10-22", "schedule", 30, { status: "partial" }), partial2 = scan("p2", "ppf alpharetta", "2026-10-23", "manual", 30, { status: "partial" });
   assert.deepEqual(ids(selectScheduledGrids([partial, partial2], "2026-10", rules)), [], "partial scans leave the keyword out (no empty card)");
   // a keyword not on the schedule is never drawn, even when scanned in the month
-  const off = scan("x1", "tint removal near me", "2026-10-22", "schedule", 50);
+  const off = scan("x1", "tint removal near me", "2026-10-22", "manual", 50);
   assert.deepEqual(ids(selectScheduledGrids([off, sched], "2026-10", rules)), ["s1"]);
+  // a keyword scanned ON its schedule in the month counts even if taken off the schedule since (Fick's Oct 2026)
+  const gone = scan("g1", "ceramic coating near me", "2026-10-22", "schedule", 96);
+  assert.deepEqual(ids(selectScheduledGrids([gone, sched], "2026-10", rules)), ["g1", "s1"]);
   // a BrightLocal import never counts when it is the only scan; a RankLens scan stands over it
   const bl = scan("bl1", "window tint near me", "2026-10-25", "brightlocal", 80);
   assert.deepEqual(ids(selectScheduledGrids([bl], "2026-10", rules)), [], "a BrightLocal-only keyword is left out");
@@ -59,7 +62,7 @@ const project = (scheduled: string[], extra: Record<string, unknown> = {}) => ({
     scan("c", "ceramic coating alpharetta", "2026-10-13", "manual", 1),
     scan("cn", "ceramic coating alpharetta", "2026-11-06", "schedule", 20), // its first scheduled scan: November
     scan("brand", "precision auto", "2026-10-21", "schedule", 90),
-    scan("extra", "tint removal near me", "2026-10-21", "schedule", 55),
+    scan("extra", "tint removal near me", "2026-10-21", "manual", 55),
     scan("bl", "ppf alpharetta", "2026-10-21", "brightlocal", 55),
   ];
   assert.deepEqual(ids(pickMonthGrids(scans, "2026-10", [], null, rules)), ["a", "b", "c"], "scheduled keywords (scheduled or same-size one-off), no brand, no off-schedule, no import");
