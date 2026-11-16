@@ -32,7 +32,7 @@ const WRITE = new Set([
   "run_due_checks", "gbp_read_now", "area_pull_now", "take_screenshot_set", "placement_recheck", "evidence_run_now", "linkmap_job", "linkmap_scan_now", "linkmap_verify_redirects",
   "upsert_service", "seed_profiles", "upsert_profile", "update_intake_answer", "carry_intake_answer",
   "review_check_locations", "set_report_headline", "revert_report_headline", "build_all_reports", "ai_tick",
-  "update_annotation", "screenshot_of_check", "upload_file", "recover_lost_checks",
+  "update_annotation", "screenshot_of_check", "upload_file", "recover_lost_checks", "set_serp_check_aside", "set_broken_checks_aside", "reread_goto_results", "rescore_grid_scans",
   "update_request", "set_report_defaults", "set_report_glossary", "set_report_brand", "set_report_preferences", "edit_report_draft", "set_report_goals", "save_report_template", "apply_report_template",
 ]);
 const EXISTING = new Set([

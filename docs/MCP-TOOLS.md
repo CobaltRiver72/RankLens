@@ -1674,6 +1674,55 @@ FREE: reads answers DataForSEO already holds, no new tasks are posted and nothin
 |---|---|---|---|
 | `confirm` | boolean |  | true: really read and store the answers (free). Without it only counts, and reads nothing. |
 
+### `set_serp_check_aside`
+
+Set ONE stored Google check ASIDE (organic or map), or bring it back. Claude never deletes a check: a set-aside check is kept with who set it aside and why, but left out of every read and number: list_serp_checks, rank_history, positions_table, the SERP Tracker, the Competitors tab's tiles, the page-1 % and map top-3 % and the monthly reports (each says how many were left out and takes includeSetAside: true to read them). Use it for a check that should not count: a broken one (Google reported 0 results, other states' shops), a test, one run from the wrong place. FREE and reversible (aside: false brings it back). It is the owner's choice: use it ONLY when the owner asks, for the check they name (checkId from list_serp_checks). Without confirm: true it is a DRY RUN (the check and what would change). Logged in the Change Log as made by Claude. A check that failed (an error) has no answer to count and cannot be set aside. Arguments: project, checkId, aside (true sets it aside, false brings it back), reason (a short plain sentence, kept with the check), confirm.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `checkId` | string | yes | The stored check's id (list_serp_checks lists it). |
+| `aside` | boolean | yes | true: set it aside. false: bring it back. |
+| `reason` | string |  | Why, in a short plain sentence (kept with the check; ignored when bringing it back). |
+| `confirm` | boolean |  | true: really do it. Without it this is a DRY RUN: it lists what it would do and changes nothing. |
+
+### `set_broken_checks_aside`
+
+FREE. Finds the BROKEN stored Google checks of a date range and sets them aside (kept, hidden from every number, brought back one by one with set_serp_check_aside aside: false). A check is broken when Google reported 0 results for the search and most of the results it did list are shops from other states: the mobile 'near me' checks of 28-31 Oct 2026 read this way, and show 'Not in top 20' where the shop is #1 to #12. Each check is judged on its own (no earlier good check needed). Checks with 0 results reported but results that do not name another state are NOT set aside: they come back as heldBack for a person to judge. Without confirm: true this is a DRY RUN: it lists every check it would set aside (client, keyword, device, day, why) and checkIds, and changes nothing. With confirm: true it sets them aside (asideBy auto); pass checkIds from the dry run to set aside exactly those. Running it again sets nothing twice: only checks not yet set aside are found, so it can be run again after recover_lost_checks stores more checks for the same days. project: one client, or leave out for every client. The OWNER decides: run it only after his yes. Only organic Google checks.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  | One client. Omit for every client. |
+| `from` | string | yes | First day (UTC), e.g. 2026-10-28. |
+| `to` | string | yes | Last day (UTC), included, e.g. 2026-10-31. At most 120 days after from. |
+| `checkIds` | string[] |  | With confirm: only these checks (the dry run's checkIds). |
+| `confirm` | boolean |  | true: really do it. Without it this is a DRY RUN: it lists what it would do and changes nothing. |
+
+### `reread_goto_results`
+
+FREE (no new Google or DataForSEO call: it re-reads what is stored). Some Google results are wrapped as google.com/goto?url=… and were stored as the domain google.com, so the shop looked absent from the results ('Not in top 20' where it ranked: Fick's 'window tinting auburn mi', SpeedEFX 'paint protection film centennial', Buffalo 'windshield protection film near me', 808's computer checks). This reads the site each wrapped result points to and stores it as the result's domain (the old domain is kept in a log). New checks are matched the same way already. Without confirm: true this is a DRY RUN: it lists every check it would change with the client's rank before and after (clientRankBefore / clientRankAfter; rankChanged marks where the place moves), how many results are already read and how many wrapped addresses name no site (unreadable). With confirm: true it applies. Running it twice changes nothing twice. project: one client, or leave out for every client. Reports read the same way afterwards.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  | One client. Omit for every client. |
+| `from` | string |  | First day (UTC). Default: 120 days ago. |
+| `to` | string |  | Last day (UTC), included. Default: today. |
+| `confirm` | boolean |  | true: really do it. Without it this is a DRY RUN: it lists what it would do and changes nothing. |
+
+### `rescore_grid_scans`
+
+FREE (nothing is asked of Google or DataForSEO: it re-reads what is stored). When a shop's Google listing links to a DIFFERENT website than the client's (DecoTinting: listing → tintamerica.com), the scan could not tell which pin was the shop's own: it was counted as a competitor and the scan read 0% where the real figures were 96% and 24%. This matches the client by its listing id first (the cid from the client's Maps link, or a place id you pass), then by its website, and rewrites the client's rank at each point from the businesses each point stored. The old ranks are kept (a log), so it can be undone. Without confirm: true this is a DRY RUN: it lists each scan with the share of the top 3, found-at %, average rank and total rank BEFORE and AFTER, how many points change, how it matched and the website the matched listing has. With confirm: true it applies. undo: true puts a scan back to the ranks it had before its last re-score. A sister branch on the same website is not 'you' when the listing id is known. BrightLocal imports are left alone (they hold no businesses per point). A scan set aside or still running is not listed. Arguments: project; scanIds or keyword (default: every scan of the client); cid / placeId (default: the client's cid from its pin or Maps link); confirm; undo.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `scanIds` | string[] |  | Only these scans (grid_results lists the ids). Default: every scan of the client (or of `keyword`). |
+| `keyword` | string |  | Only this grid keyword's scans. |
+| `cid` | string |  | The client's Google cid (digits), when the project has none saved. Default: the client's pin or Maps link. |
+| `placeId` | string |  | The client's Google place id (ChIJ…), for scans that keyed businesses by it. |
+| `confirm` | boolean |  | true: really rewrite the ranks. Without it only the before/after is shown. |
+| `undo` | boolean |  | true: put the named scans back to the ranks they had before their last re-score (needs scanIds). |
+
 ## Read tools (new)
 
 ### `links_to_page`
@@ -1834,6 +1883,7 @@ Day-by-day position for one keyword (or one page) over a range, every point with
 | `device` | `desktop` \| `mobile` |  | Only SERP checks for this device. |
 | `summary` | boolean \| `week` \| `month` |  | Instead of every day: one row per week or month (true picks week for ranges up to 180 days, else month): best, average (impression-weighted) and last position from Search Console, best and last SERP check, clicks, impressions, the URL that ranked most, and the moves. Use it for long ranges (a whole stored range can be 180,000 characters day by day). |
 | `limit` | integer |  | Day by day: only the newest N points (the answer says how many there were). |
+| `includeSetAside` | boolean |  | Also read Google checks that were SET ASIDE (kept but left out of every number: a broken check). Default false. |
 
 ### `rank_movers`
 
@@ -2742,6 +2792,18 @@ Read-only. For the newest cycle: per platform, in how many answers the client wa
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `matrix` | boolean |  | Include the prompts × platforms matrix (default true). |
 
+### `ai_cycles`
+
+Read-only (FIX 21). Every AI round (cycle) stored for a client in a period, per AI tool (ChatGPT, Gemini, AI Mode, Claude, Perplexity…): the cycle id, the dates (the cycle time, when its first run was queued, when its last answer arrived), how many prompts it asked and answered, how many runs and answers, how many runs are still waiting or failed, and whether the round is FULL (nothing waiting, nothing failed, and it asked as many prompts as that tool's biggest round in the period). notFullBecause says why not. kind is cycle (the scheduled round, the one a report reads), daily or manual; scope is prompts (the client's saved prompts) or keywords (its tracked keywords asked as typed). newestFull names the newest full scheduled round of each tool and scope: the one a monthly report should use. Use it to check a report's AI tables against the round they came from (ai_visibility reads only the newest round). month (yyyy-mm, UTC) or from / to (yyyy-mm-dd, both included); default: the last 120 days.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string |  | yyyy-mm (UTC), e.g. 2026-10. |
+| `from` | string |  | First day, yyyy-mm-dd (with `to`). |
+| `to` | string |  | Last day, yyyy-mm-dd, included. |
+| `platform` | string |  | Only this tool (chatgpt, gemini, …). |
+
 ### `ai_answer`
 
 Read-only. One prompt on one platform: every run for the newest cycles with the answer text, whether the client was named, at what rank, cited or not, which competitors were named, the sources, the model and where it was asked from, and the provider's check link. Platform ids: chatgpt, gemini, ai_overview, ai_mode, copilot (and claude, perplexity when on). It also reads a KEYWORD run (the keyword exactly as typed, asked of a platform): pass keyword: true and the keyword as `prompt` (or its id, which starts 'kw:'). Google's AI Overview on a keyword is read from the Google check, not run: see ai_keyword_visibility.
@@ -3459,6 +3521,7 @@ ONE call instead of one serp_snapshot per keyword. For a list of keywords (defau
 | `keywords` | string[] |  | Default: every tracked keyword (state tracking). Or name the keywords. |
 | `devices` | `desktop` \| `mobile` \| `both` |  | "both" (default), "desktop" (a computer) or "mobile" (a phone). |
 | `state` | `tracking` \| `filed` \| `retired` \| `all` |  | Which roster keywords when keywords is not given. Default tracking. |
+| `includeSetAside` | boolean |  | Also read Google checks that were SET ASIDE (kept but left out of every number: a broken check). Default false: the newest check that still counts answers. |
 
 ### `tracking_cost_summary`
 
@@ -3743,13 +3806,14 @@ Read-only. The app's Keywords / Pages opportunity views for one client: each row
 
 ### `report_layout`
 
-Read-only. Fixed `note` is first after the cover and `glossary` last. `note` lists effective text/off, source agency/client/draft and inherited layers. `glossary` lists shared terms/forms, draft definition overrides and final-text matched entries in first-occurrence order. These fixed ids use dedicated fields rather than generic move/hide controls. For a client's monthly report (default: last month): every SECTION with its id, heading, group, position, whether it is shown and why not (hidden by the client's preferences or by an edit on this draft), whether it is pinned (the honest part can be moved, never hidden) and any note under it; the custom BLOCKS (title, text, which section each follows, on or off); the client's PREFERENCES that apply every month (order, hidden, requirements, pictures); a text OUTLINE of the page in order; the GOALS (set for this month, set for next month, what the page shows, a SUGGESTION for next month's goals built from where the client stands now: a proposal only, nothing is set), whether the goals can still change, and warnings (a hidden part the headline still mentions). `editable` lists every copy id with automatic/current words, kind, source and hidden state, including honest lines, number-strip labels, closing, sub-parts, table columns, captions, legends, Work Log lines and competitor names. `numberStrip.available` lists selectable measured numbers. Warnings include stale edited numbers. `selections` lists EVERY section's data choices: what it supports, the client's default, this draft's choices, the effective choice and what is AVAILABLE to pick from (the stored checks with their days and positions, the map grid scans with date, size and source, the AI platforms, the work items, links and pictures). includeHtml adds the rendered page. Use it before set_report_preferences, edit_report_draft or set_report_goals so you name real ids. Without a built report it still gives the client's preferences and the ids a draft can use.
+Read-only. Discover the approved v2 monthly section order, all editable copy IDs, hidden sections, notes, blocks, selections, settings and number-strip choices. cards lists automatic, effective and draft wins/drops/priorities. Opening note and final-text glossary have dedicated controls. Every sentence, label, table column/cell, caption, legend, source and competitor name can be edited, hidden or reverted with content. Each card field accepts null to revert to automatic. No approval, sending, paid checks or email.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `month` | string |  | The report month (default: last month). |
 | `includeHtml` | boolean |  | Include the rendered page (default false). |
+| `summary` | boolean |  | true: the SHAPE only, not the whole layout (one client's layout can run to 800K characters and make every edit slow): the sections and whether each is shown, the keys of each selection with their sizes, the number of editable items and the size of every top-level part. Read one part afterwards with the full call. includeHtml is ignored. |
 
 ### `report_defaults`
 
@@ -3776,6 +3840,7 @@ Read-only. The good Google checks stored for a client, newest last: id, keyword,
 | `kind` | `organic` \| `maps` \| `finder` |  |  |
 | `days` | integer |  | Default 30. |
 | `limit` | integer |  | Most recent N (default 100). |
+| `includeSetAside` | boolean |  | Also list checks that were SET ASIDE (kept but left out of every number: a broken check). Default false; the answer says how many were left out. Each listed one carries setAside: { at, reason, by }. |
 
 ### `file_link`
 

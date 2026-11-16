@@ -941,6 +941,19 @@ every 10 minutes for 3 days). A second start for the same client while one runs 
 **Related pages.** SERP Explorer (every check), Competitors (the client-wide view), GMB (map grid), Link Plan (where "Add to
 Link Plan" lands), Backlinks (competitor links), Client → Location (the shop pin the grid and "The shop" need).
 
+### Google checks set aside, broken checks, goto results (FIX 21; MCP and server, no screen yet)
+
+- **A stored Google check set aside** (organic or map; kept, never deleted): `asideAt` / `asideReason` / `asideBy` ("you", "claude", "auto") on the check
+  (`serp_check.aside_at`, log in `serp_check_aside_log`, shown in the Change Log). Left out of the SERP Tracker's latest and history, the Competitors tab's
+  tiles, the page-1 % and map top-3 %, share of market and the monthly reports; `includeSetAside` reads them. MCP: `set_serp_check_aside` (dry run first,
+  `confirm: true` applies; only when the owner asks), `list_serp_checks` / `rank_history` / `positions_table` leave them out and say how many.
+  Setting one aside never makes a check due again (no spend). Server: `POST /api/market/checks/aside`; shared predicate `src/lib/serp/aside.ts`.
+- **Broken checks of a date range** (`set_broken_checks_aside`): Google reported 0 results and most results are other states' shops (the 28-31 Oct mobile
+  "near me" checks). Judged on the check alone; dry run lists client, keyword, device, day, why; held-back (0 results, not clearly elsewhere) listed apart;
+  confirm sets them aside as "auto"; safe to run again.
+- **Results wrapped as google.com/goto?url=…** are read as the site they point to (`src/lib/serp/goto.ts`): new checks store the shop's own domain;
+  `reread_goto_results` re-reads stored checks (free, dry run shows the client's rank before and after, old domain kept in `serp_item_goto_log`).
+
 ## SERP Explorer (`serp`)
 
 **What it's for.** Exactly what Google showed for each search, where the client came up on Google and in the map pack, and what
@@ -1250,6 +1263,11 @@ Business Profile and Maps". The old **Demand** tab (which cities search for whic
     `GET /api/market/grid/scans?includeSetAside=1`; stored on the scan row (`aside_at`, `aside_reason`, `aside_by`) and in `grid_scan_aside_log`.
     MCP: `set_grid_scan_aside` (owner action: only when the owner asks); `grid_results` and `grid_competitors` leave set-aside scans out and say
     how many (`setAsideLeftOut`), `includeSetAside: true` reads them.
+  - **Re-score a stored scan for the right "you"** (FIX 21, MCP only for now): when the shop's Google listing links to a different website than the
+    client's (DecoTinting: listing → tintamerica.com) the scan counted the shop's own pin as a competitor and read 0%. `rescore_grid_scans` matches the
+    client by its listing id (cid / place id) first, then its website, and rewrites the client's rank at each point from the stored businesses. Free; dry
+    run first (share of top 3, found at, average rank before and after); undo puts the ranks back (kept in `grid_rescore_log`). Imported scans are left
+    alone. Server: `POST /api/market/grid/rescore`; logic `src/lib/grid/rescore.ts`.
   - The dots shrink with the grid (36 px for 3 × 3 to 5 × 5, down to 20 px for 15 × 15) so the map, the dots and the four cards fit at
     1280 and 375 px.
 - **An imported scan** (a BrightLocal Local Search Grid PDF read by the `brightlocal-grid-import` skill): free, never posted to
@@ -1581,6 +1599,7 @@ and Claude and Perplexity after a price check), how high, whether its site is ci
 | Task | Tool(s) | Read/Write |
 |---|---|---|
 | Overview: named in N of M, share of voice, trend, what changed | `ai_visibility` | Read |
+| The AI rounds per tool: dates, prompts asked / answered, full or not (FIX 21) | `ai_cycles` | Read |
 | One answer (text, rank, cited, sources, samples) | `ai_answer` | Read |
 | Every client's AI line | `ai_portfolio` | Read |
 | Keywords as typed, across AI places | `ai_keyword_visibility` | Read |

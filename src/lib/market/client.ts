@@ -21,6 +21,10 @@ export interface MarketCheck {
   suspect?: string;
   rechecked?: boolean;
   note?: string;
+  /** Set aside by a person, Claude or the broken-check rule (src/lib/serp/aside.ts): kept, left out of every number. Absent: in use. */
+  asideAt?: number;
+  asideReason?: string | null;
+  asideBy?: string | null;
   /** The proof of how it was run (L0): DataForSEO's Google link for the same search, what was asked, where it ran. */
   checkUrl?: string;
   checkedFrom?: SerpCheckedFrom;

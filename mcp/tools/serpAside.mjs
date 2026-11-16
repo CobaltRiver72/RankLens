@@ -39,7 +39,7 @@ export function registerSerpAsideTools(server) {
         "Set ONE stored Google check ASIDE (organic or map), or bring it back. Claude never deletes a check: a set-aside check is kept with who set it aside and why, but left out of every read and number: list_serp_checks, rank_history, positions_table, the SERP Tracker, the Competitors tab's tiles, the page-1 % and map top-3 % and the monthly reports (each says how many were left out and takes includeSetAside: true to read them). Use it for a check that should not count: a broken one (Google reported 0 results, other states' shops), a test, one run from the wrong place. FREE and reversible (aside: false brings it back). It is the owner's choice: use it ONLY when the owner asks, for the check they name (checkId from list_serp_checks). Without confirm: true it is a DRY RUN (the check and what would change). Logged in the Change Log as made by Claude. A check that failed (an error) has no answer to count and cannot be set aside. Arguments: project, checkId, aside (true sets it aside, false brings it back), reason (a short plain sentence, kept with the check), confirm.",
       inputSchema: {
         project: PROJECT,
-        checkId: z.string().min(3).max(400).describe("The stored check's id (list_serp_checks lists it)."),
+        checkId: z.string().min(1).max(400).describe("The stored check's id (list_serp_checks lists it)."),
         aside: z.boolean().describe("true: set it aside. false: bring it back."),
         reason: z.string().max(300).optional().describe("Why, in a short plain sentence (kept with the check; ignored when bringing it back)."),
         confirm: CONFIRM,
