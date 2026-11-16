@@ -236,11 +236,13 @@ function mapSection({ L }: Ctx): ConsistencyFinding[] {
   const cards: { share: number; tags: string; keyword: string; at: number }[] = [];
   S.forEach((l, i) => {
     // a card: [tags] keyword, then its scan lines ("Starting point · 28 Oct", "Top 3: 55% …"); the CURRENT scan's percent is the card's
-    if (SCAN.test(l) || /^Top 3:/.test(l) || TAG.test(l) || !SCAN.test(S[i + 1] ?? "")) return;
+    // (the alt line of a grid picture, "Map grid for X on September 2026", is not a card title: a Before + After card prints one before its After line)
+    if (SCAN.test(l) || /^Top 3:/.test(l) || TAG.test(l) || /^Map grid for /.test(l) || !SCAN.test(S[i + 1] ?? "")) return;
     const tags = TAG.test(S[i - 1] ?? "") ? S[i - 1] : "";
     let share: number | null = null;
     for (let k = i + 1; k < Math.min(S.length, i + 10) && share == null; k++) {
-      if (/^(?:Starting point|First scan|After) · /.test(S[k])) { const m = /^Top 3: (\d+)%/.exec(S[k + 1] ?? ""); if (m) share = Number(m[1]); }
+      // (the share is on the scan line itself when the scan has no spot count: "Starting point · October 2026 · Top 3: 27%")
+      if (/^(?:Starting point|First scan|After) · /.test(S[k])) { const m = /^Top 3: (\d+)%/.exec(S[k + 1] ?? "") ?? /· Top 3: (\d+)%/.exec(S[k]); if (m) share = Number(m[1]); }
     }
     if (share != null) cards.push({ share, tags, keyword: l, at: i });
   });

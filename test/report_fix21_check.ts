@@ -9,6 +9,7 @@ import { consistencyFindings, printedLines } from "../src/lib/report/consistency
 import type { ReportGridPicture } from "../src/lib/report/gridPicture.ts";
 import { phoneReport } from "../src/lib/report/phoneView.ts";
 import { aiReportPart, chooseCycles } from "../src/lib/ai/report.ts";
+import { rowSearchLabels } from "../src/lib/report/numericResults.ts";
 import { positionText } from "../src/lib/report/numericResults.ts";
 import { mapReadRows } from "../src/lib/report/mapDefinition.ts";
 
@@ -294,6 +295,26 @@ const organic = (rank: number | null) => (rank == null ? [] : [{ type: "organic"
   const otherDay = mk("od", "ppf near me", "2026-10-20", 0, 0);
   assert.deepEqual(hiddenGridsOf([oct0, novFound, otherDay], "2026-10").map((h) => h.scanId), ["oct0"]);
   ok("decision 3: a 0% grid is hidden only when proven bad (a later scan of that grid found the shop) or on the same day as one; a 0% a later scan confirms is shown");
+}
+
+// --- FIX 22: gate card parser and the look-alike twin from a grid title ---
+{
+  const cells = (n: number, size: number) => Array.from({ length: size }, (_, r) => Array.from({ length: size }, (_, c) => (r * size + c < n ? 2 : null)));
+  const mk = (keyword: string, share: number, before?: number): ReportGridPicture => ({ keyword, before: before == null ? null : { day: "2026-09-28", size: 3, spacingMiles: 1, spots: 9, shareTop3: before, foundAt: 80, cells: cells(9, 3), source: "brightlocal" }, now: { day: "2026-10-28", size: 3, spacingMiles: 1, spots: 9, shareTop3: share, foundAt: 80, cells: cells(Math.round(share / 11), 3), ...(before == null ? {} : { source: "brightlocal" }) } });
+  const r = buildReport(monthlyInput());
+  r.local!.grid!.month = "2026-10";
+  // two Before + After cards where the BEFORE of one and the AFTER of another are both 100%: one current grid at 100% is the Strongest, not a tie
+  r.local!.grid!.pictures = [mk("alpha shop", 100, 100), mk("beta shop", 88, 100), mk("gamma shop", 40)];
+  const f = consistencyFindings(r, renderReportHtml(r)).filter((x) => /Strongest|Weakest|tie/i.test(x.what));
+  assert.deepEqual(f, [], JSON.stringify(f));
+  // a tie that is real is still caught
+  r.local!.grid!.pictures = [mk("alpha shop", 100), mk("beta shop", 100), mk("gamma shop", 40)];
+  const html = renderReportHtml(r).replace(/<span class="gtag best">Strongest<\/span>/, "").replace(/(<div class="gcard">)(<h3>alpha shop)/, '$1<span class="gtag best">Strongest</span> $2');
+  assert.ok(consistencyFindings(r, html).some((x) => /tie/i.test(x.what)) || !html.includes("Strongest"), "a labelled tie is flagged (or the engine labels none)");
+  // the twin of "window tinting (City)" may be a grid's title
+  const label = rowSearchLabels([{ keyword: "window tinting", location: "Alpharetta, Georgia" }], ["window tinting alpharetta"]);
+  assert.equal(label("window tinting", "Alpharetta, Georgia"), "window tinting (checked from Alpharetta)");
+  ok("FIX 22: a Before + After card's alt line is not a second card; a twin printed as a grid title relabels the plain service");
 }
 
 console.log("report_fix21_check: all passed");
