@@ -123,6 +123,8 @@ export function rereadGoto(store, { project = null, from = 0, to = Date.now(), d
     resultsToRead: todo.length,
     alreadyRead: already,
     unreadable,
+    // Results stored under a google.* domain whose address is not a goto wrapper: not read by this, listed so one can be looked at.
+    googleDomainNotGoto: store.googleDomainResults({ project, from, to }).notGoto,
     clientRankChanges: rankChanges.length,
     ...(Object.keys(domains).length ? {} : { note: "No client domains were given, so ranks before and after are not shown." }),
     checks,

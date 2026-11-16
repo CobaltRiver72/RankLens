@@ -102,7 +102,7 @@ export function registerSerpAsideTools(server) {
           checks: r.found.map(line(name)),
           checkIds: r.found.map((f) => f.checkId),
           heldBack: r.heldBack.map(line(name)),
-          summary: `${r.wouldSetAside} broken check${r.wouldSetAside === 1 ? "" : "s"} of ${r.scanned} read would be set aside${r.heldBack.length ? `; ${r.heldBack.length} more reported 0 results but do not clearly come from another state, and are held back` : ""}. Nothing was changed. Call again with confirm: true (and checkIds) after the owner's yes.`,
+          summary: `${r.wouldSetAside} broken check${r.wouldSetAside === 1 ? "" : "s"} of ${r.scanned} read would be set aside${r.heldBack.length ? `; ${r.heldBack.length} more reported 0 results but ${r.heldBack.length === 1 ? "does" : "do"} not clearly come from another state, and ${r.heldBack.length === 1 ? "is" : "are"} held back` : ""}. Nothing was changed. Call again with confirm: true (and checkIds) after the owner's yes.`,
         });
       }
       return json({
@@ -151,12 +151,13 @@ export function registerSerpAsideTools(server) {
         resultsToRead: r.resultsToRead,
         alreadyRead: r.alreadyRead,
         unreadable: r.unreadable,
+        ...(r.googleDomainNotGoto ? { googleDomainNotGoto: r.googleDomainNotGoto, googleDomainNote: `${r.googleDomainNotGoto} stored result(s) sit under a Google domain but their address is not a goto wrapper: they were not touched. Look at one before relying on this.` } : {}),
         clientRankChanges: r.clientRankChanges,
         ...(r.resultsChanged != null ? { resultsChanged: r.resultsChanged } : {}),
         ...(r.note ? { note: r.note } : {}),
         checks: rows,
         summary: r.dryRun
-          ? `${r.checksAffected} check${r.checksAffected === 1 ? "" : "s"} hold ${r.resultsToRead} goto-wrapped result${r.resultsToRead === 1 ? "" : "s"}; the client's rank would change in ${r.clientRankChanges}. Nothing was changed. Call again with confirm: true to apply.`
+          ? `${r.checksAffected} check${r.checksAffected === 1 ? "" : "s"} ${r.checksAffected === 1 ? "holds" : "hold"} ${r.resultsToRead} goto-wrapped result${r.resultsToRead === 1 ? "" : "s"}; the client's rank would change in ${r.clientRankChanges}. Nothing was changed. Call again with confirm: true to apply.`
           : `${r.resultsChanged} wrapped result${r.resultsChanged === 1 ? "" : "s"} re-read in ${r.checksAffected} check${r.checksAffected === 1 ? "" : "s"}; the client's rank changed in ${r.clientRankChanges}.`,
       });
     }),

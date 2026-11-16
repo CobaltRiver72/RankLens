@@ -999,6 +999,18 @@ function createMarketStore(db, file) {
         WHERE i.type = 'organic' AND i.url LIKE '%google.%/goto%' AND (? IS NULL OR c.project = ?) AND c.checked_at BETWEEN ? AND ? AND c.error IS NULL ORDER BY c.project, c.checked_at, i.pos`,
     ).all(project ? String(project) : null, project ? String(project) : null, from, to);
   }
+  /**
+   * Organic results of good checks in a range that are stored under a google.* domain, and how many of them are NOT a goto wrapper (their address is something
+   * else): a shape the re-read cannot unwrap, shown by the dry run so a person can look at one before trusting "0 checks affected".
+   */
+  function googleDomainResults({ project = null, from = 0, to = Date.now() } = {}) {
+    const r = prep(
+      `SELECT COUNT(*) AS n, SUM(CASE WHEN i.url LIKE '%google.%/goto%' THEN 0 ELSE 1 END) AS other
+         FROM serp_item i JOIN serp_check c ON c.id = i.check_id
+        WHERE i.type = 'organic' AND (i.domain LIKE 'google.%' OR i.domain LIKE '%.google.%') AND (? IS NULL OR c.project = ?) AND c.checked_at BETWEEN ? AND ? AND c.error IS NULL`,
+    ).get(project ? String(project) : null, project ? String(project) : null, from, to);
+    return { total: Number(r?.n) || 0, notGoto: Number(r?.other) || 0 };
+  }
   /** Write the re-read domains (each: { checkId, pos, url, oldDomain, newDomain }); the old one is kept in serp_item_goto_log. Returns how many results changed. */
   function applyWrappedDomains(rows, { by = "claude", at = Date.now() } = {}) {
     const upd = prep("UPDATE serp_item SET domain = ? WHERE check_id = ? AND type = 'organic' AND pos = ? AND url = ? AND (domain IS NOT ? OR domain IS NULL)");
@@ -1946,5 +1958,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, emptyOrganic, failedChecks, lastDesktopBoxes, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, seenOf, markSeen, runningScansOf, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, asideCount, setScanAside, asideLog, rescoreScan, undoRescore, rescoredScans, deleteScan, deleteLog, businessLocations, scanById, scanPoints, lastScans, failStaleScans, recentScans, markNoResultsScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, checkById, setCheckAside, checkAsideLog, checkAsideCount, checksToJudge, wrappedResults, applyWrappedDomains, noteCheck, removeStrayChecks, goodChecksSince, organicChecksAfter, lastCheckCursor, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, mergedFor, competitorSummaries, competitorImports, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
+  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, emptyOrganic, failedChecks, lastDesktopBoxes, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, seenOf, markSeen, runningScansOf, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, asideCount, setScanAside, asideLog, rescoreScan, undoRescore, rescoredScans, deleteScan, deleteLog, businessLocations, scanById, scanPoints, lastScans, failStaleScans, recentScans, markNoResultsScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, checkById, setCheckAside, checkAsideLog, checkAsideCount, checksToJudge, wrappedResults, googleDomainResults, applyWrappedDomains, noteCheck, removeStrayChecks, goodChecksSince, organicChecksAfter, lastCheckCursor, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, mergedFor, competitorSummaries, competitorImports, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
 }
