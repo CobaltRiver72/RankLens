@@ -111,6 +111,18 @@ export function wantsAllRanks(text) {
   if (/\b(reports?|pdfs?)\b/.test(t)) return false;
   return /\b(all|every|each|entire|complete|full)\b/.test(t) && /\b(keywords?|rank(?:ing)?s?|positions?)\b/.test(t) && /\b(rank(?:ing)?s?|positions?|maps?|google|where)\b/.test(t) && !/\b(what changed|moved|changes?|gains?|losses|drops?)\b/.test(t);
 }
+/**
+ * "Refresh the report", "send me Fick's report 'Refreshed/Rebuilt' one", "rebuild it, then send the PDF", "update the draft": a rebuild is asked for, in
+ * either order with the word report, draft or PDF, in any form (refresh, refreshed, rebuild, rebuilt, re-run, update, fresh). NOT a question about a past rebuild
+ * ("when was it rebuilt?", "last refreshed"), and not a rankings refresh (wantsRankRefresh) unless the report itself is named.
+ */
+export function wantsReportRefresh(text) {
+  const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/<@\w+>/g, " ").trim();
+  if (!/\b(?:reports?|drafts?|pdfs?)\b/.test(t)) return false;
+  if (/^(?:when|was|were|has|have|had|how (?:often|many|long)|what time)\b/.test(t) || /\blast (?:refresh\w*|rebuil\w*|rebuilt|updated)\b/.test(t)) return false;
+  if (/\b(?:any|an|no|latest|status|quick|new)\s+updates?\b/.test(t)) return false;
+  return /\b(?:refresh\w*|re-?build\w*|rebuil\w*|re-?built|re-?run\w*|re-?generat\w*|redo|fresh|updat\w*)\b/.test(t);
+}
 /** "What's missing for Fick's?", "is Buffalo set up?", "what do we need for X?": a plain list of what is not set up yet (client_gaps). */
 export function wantsMissing(text) {
   const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'");

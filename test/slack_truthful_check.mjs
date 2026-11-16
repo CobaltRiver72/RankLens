@@ -189,7 +189,7 @@ let thread;
   openaiScript = [callTool("refresh_report", { project: "Fick's Detailing", month: "2026-10" }), say("x")];
   await ask("refresh Fick's October report");
   const text = posts().at(-1);
-  assert.match(text, /I rebuilt Fick's Detailing October 2026: its data changed, so this is a new draft, built Sun 15 Nov 2:11 PM PT \(built 64 times\) \(it was built Sun 15 Nov 10:11 AM PT \(built 63 times\)\)\./);
+  assert.match(text, /I rebuilt Fick's Detailing October 2026 just now: its data changed, so this is a new draft, built Sun 15 Nov 2:11 PM PT \(built 64 times\) \(it was built Sun 15 Nov 10:11 AM PT \(built 63 times\)\)\./);
   const row = store.traces({ tool: "refresh_report" }).traces[0].tools.find((x) => x.name === "refresh_report");
   assert.equal(row.proof.changed, true);
   assert.equal(row.outcome, "done, changed");

@@ -131,7 +131,7 @@ const ask = async (text, { user = "UKALRAJ01", thread } = {}) => {
   assert.deepEqual(openaiCalls[0].tool_choice, { type: "function", function: { name: "rank_check_info" } }, "'refresh rankings' forces the facts tool, not a request or a document");
   const text = posts().at(-1);
   assert.match(text, /Fick's Detailing's Google ranks were last checked Sat 14 Nov 2:00 AM PT \(48 checks stored in the last 30 days\)\./);
-  assert.match(text, /Scheduled checks are on \(every 7 days\)\./);
+  assert.match(text, /Scheduled checks are on\. All 12 keywords every 7 days\./);
   assert.match(text, /Nothing is due right now; the next check is due about Sat 21 Nov\./);
   assert.match(text, /The schedule costs about \$3\.60 over 30 days\./);
   assert.match(text, /A fresh paid check is your call in the app \(it spends DataForSEO money\), so I haven't run one\./);

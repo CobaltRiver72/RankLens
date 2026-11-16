@@ -26,7 +26,7 @@ import {safeText} from "./slackWorkflow.mjs";
 import crypto from "node:crypto";
 import { monthContext, REPORT_HOLD } from "./slackTools.mjs";
 import { sweetReply, sweetEmoji } from "./slackLove.mjs";
-import { NO_ACTION_LINE, claimNudge, findUnbackedClaim, formatTrace, shortArgs, toolOutcome, wantsAllRanks, wantsMissing, wantsRecheck, wantsTrace, withChecked, checkedLine } from "./slackTrace.mjs";
+import { NO_ACTION_LINE, claimNudge, findUnbackedClaim, formatTrace, shortArgs, toolOutcome, wantsAllRanks, wantsMissing, wantsRecheck, wantsReportRefresh, wantsTrace, withChecked, checkedLine } from "./slackTrace.mjs";
 
 /** Kalraj chose gpt-4.1 (2026-11-15): it follows tool instructions and writes fuller, checked answers. A model saved in Settings still wins over this. */
 export const DEFAULT_MODEL = "gpt-4.1";
@@ -109,9 +109,11 @@ export function extractReaction(text) {
 }
 
 /** The "working on it" line, chosen from what was asked (no AI). `rand` picks among the general lines (tests). */
+const REBUILD_HOLD = "♻️ Rebuilding the report…";
 const GENERAL_HOLDS = ["⏳ On it…", "🔎 Digging in…", "👀 Looking now…"];
 export function holdLine(text, rand = Math.random) {
   const t = String(text ?? "").toLowerCase();
+  if (wantsReportRefresh(t)) return REBUILD_HOLD; // a rebuild says "Rebuilding", not "Pulling" (2026-11-16: "Pulling the report…" while it was rebuilding)
   if (/\b(reports?|pdfs?)\b/.test(t)) return REPORT_HOLD;
   if (/\b(spend|spent|spending|costs?|costing|bill|billed|budget|money|dollars?|cheap|expensive)\b|\$/.test(t)) return "💸 Adding up the spend…";
   if (/\b(maps?|grids?|geo-?grid|scans?|map pack|3-?pack)\b/.test(t)) return "🗺️ Reading the map scans…";
@@ -488,7 +490,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       // thread ("Naveed has no tasks") instead of calling work_items.
       // "Are you sure?" comes first: it must re-read what is stored, never run the action again or answer from memory.
       const has = (n) => tools.definitions.some((d) => d.function?.name === n);
-      const force = step !== 0 ? null : /^done\s*:/i.test(ctx.text) && has("close_work") ? "close_work" : wantsRecheck(ctx.text) && has("recheck_last_action") ? "recheck_last_action" : wantsRankRefresh(ctx.text) && has("rank_check_info") ? "rank_check_info" : wantsAllRanks(ctx.text) && has("keyword_rank_list") ? "keyword_rank_list" : wantsMissing(ctx.text) && has("client_gaps") ? "client_gaps" : /\brefresh\b.*\breport\b/i.test(ctx.text) && has("refresh_report") ? "refresh_report" : /\bwaiting for me\b/i.test(ctx.text) && has("waiting_for_me") ? "waiting_for_me" : wantsReportPdf(ctx.text) && has("report_pdf") ? "report_pdf" : wantsAiSpend(ctx.text) && has("bot_ai_spend") ? "bot_ai_spend" : wantsReportsStatus(ctx.text) && has("reports_status") ? "reports_status" : wantsWorkItems(ctx.text) && has("work_items") ? "work_items" : null;
+      const force = step !== 0 ? null : /^done\s*:/i.test(ctx.text) && has("close_work") ? "close_work" : wantsRecheck(ctx.text) && has("recheck_last_action") ? "recheck_last_action" : wantsRankRefresh(ctx.text) && has("rank_check_info") ? "rank_check_info" : wantsAllRanks(ctx.text) && has("keyword_rank_list") ? "keyword_rank_list" : wantsMissing(ctx.text) && has("client_gaps") ? "client_gaps" : wantsReportRefresh(ctx.text) && has("refresh_report") ? "refresh_report" : /\bwaiting for me\b/i.test(ctx.text) && has("waiting_for_me") ? "waiting_for_me" : wantsReportPdf(ctx.text) && has("report_pdf") ? "report_pdf" : wantsAiSpend(ctx.text) && has("bot_ai_spend") ? "bot_ai_spend" : wantsReportsStatus(ctx.text) && has("reports_status") ? "reports_status" : wantsWorkItems(ctx.text) && has("work_items") ? "work_items" : null;
       const r = await chat(messages, force ? { type: "function", function: { name: force } } : "auto", { modelId: answerModel });
       if (r.capped) return { text: POLITE_CAP, logged, outcome: "capped" };
       if (!r.ok) {

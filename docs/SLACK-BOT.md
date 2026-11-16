@@ -139,6 +139,16 @@ Tests: `slack_truthful_check.mjs`, `slack_reads_check.mjs`, `slack_trace_mcp_che
   STATUS answer the tool hands the lines to the AI to end with (`endYourAnswerWith`). It only reports: it connects and switches nothing on.
   Test: `slack_fix2_check.mjs`.
 
+### Bot v2, third live test (2026-11-16)
+
+- **A rebuild ask rebuilds first.** `wantsReportRefresh` (slackTrace.mjs) catches refresh, refreshed, rebuild, rebuilt, re-run, update, fresh, in either order with
+  report, draft or PDF ("send me the report 'Refreshed/Rebuilt' one"), but not questions about a past rebuild ("when was it rebuilt?") or "any update on the report?".
+  It forces `refresh_report` as the first call; the answer says which case it was ("nothing in its data changed since <time>, so it's the same draft (built 67 times)" or
+  "rebuilt just now: its data changed ... (it was ...)") and then the DRAFT PDF job of what the rebuild produced. Every phrasing takes this one path.
+- **"Rebuilding the report…"** is the hold line of a rebuild (not "Pulling the report…").
+- **Schedule line** of `rank_check_info`: grouped by count, "(its own)" left out: "Most keywords every 7 days; 12 every 14 days; 3 every 30 days."
+  Test: `slack_fix3_check.mjs`.
+
 ## Intake, routing and missing details
 
 A client action logs a Request and reads stored setup, LinkMap page notes and exact proposed

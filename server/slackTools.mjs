@@ -881,6 +881,25 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
   }
 
   /**
+   * The schedule in words, grouped by how many keywords: "Most keywords every 7 days; 12 every 14 days; 3 every 30 days." (never one phrase per keyword, never
+   * "(its own)"). `every` is rank_schedule's keywordSummary.checkedEvery: { "every 7 days": 12, "every 14 days (its own)": 3, "not scheduled": 1 }.
+   */
+  function cadenceWords(every) {
+    const groups = new Map();
+    for (const [k, n] of Object.entries(every ?? {})) {
+      if (k === "not scheduled" || !Number.isFinite(Number(n))) continue;
+      const label = k.replace(/\s*\(its own\)\s*/gi, "").trim();
+      groups.set(label, (groups.get(label) ?? 0) + Number(n));
+    }
+    const sorted = [...groups].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], undefined, { numeric: true }));
+    const total = sorted.reduce((a, [, n]) => a + n, 0);
+    const up = (x) => x.replace(/^./, (c) => c.toUpperCase());
+    if (!sorted.length) return "None of the keywords";
+    if (sorted.length === 1) return up(`${total === 1 ? "the keyword" : `all ${total} keywords`} ${sorted[0][0]}`);
+    return sorted.map(([label, n], i) => (i === 0 && n * 2 > total ? `most keywords ${label}` : `${n} ${label}`)).join("; ").replace(/^./, (c) => c.toUpperCase());
+  }
+
+  /**
    * "Refresh Fick's rankings": there is no such tool. What the owner needs is the facts: when the Google ranks were last checked, whether the schedule is on
    * and when the next check is due, and what a fresh (paid) one would cost: all stored, nothing run, nothing logged, no document.
    */
@@ -915,7 +934,7 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
     else if (!cadence || cadence === "off" || !scheduled.length) lines.push("Scheduled checks are off for this client, so none will run on their own.");
     else {
       const days = scheduled.map((k) => Number(/every (\d+) day/.exec(k)?.[1])).filter(Number.isFinite);
-      lines.push(`Scheduled checks are on (${scheduled.join(", ")}).`);
+      lines.push(`Scheduled checks are on. ${cadenceWords(every)}.`);
       if (due > 0) lines.push(`${due} keyword${due === 1 ? " is" : "s are"} due now; the scheduler picks them up on its next pass (it runs every 15 minutes).`);
       else if (newest && days.length) lines.push(`Nothing is due right now; the next check is due about ${whenPt(newest + Math.min(...days) * 86400_000).replace(/ \d{1,2}:\d{2} [AP]M PT$/, "")}.`);
     }

@@ -254,7 +254,7 @@ export function createSlackWorkflow({store, listClients, readClient, readReport,
       if (!known) line = `I rebuilt ${label}, but I can't read its build time back, so I can't say whether anything changed.`;
       else if (!before) line = `I built ${label} for the first time: ${stateText(after)}.`;
       else if (!changed) line = `I rebuilt ${label}: nothing in its data changed since ${whenPt(before.builtAt)}, so it's the same draft (${timesWord(after.builds) ?? 'build count not on record'}).`;
-      else line = `I rebuilt ${label}: its data changed, so this is a new draft, ${stateText(after)} (it was ${stateText(before)}).`;
+      else line = `I rebuilt ${label} just now: its data changed, so this is a new draft, ${stateText(after)} (it was ${stateText(before)}).`;
       return {reportReady:true,client:client.id,month,proof,proofText:line};
     }
     return null;
