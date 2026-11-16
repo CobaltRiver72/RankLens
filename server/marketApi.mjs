@@ -308,7 +308,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         const tracked = (tables.trackedKeyword ?? []).filter((k) => k.projectId === client);
         const profiles = (tables.profileEntry ?? []).filter((e) => e.projectId === client);
         const configured = { ...project, reportSettings: settingsOf(reportPrefs(client)) };
-        const data=reportData(store, configured, month, { ...selection, devices: reportDevices(configured.reportSettings) }, tracked, profiles);
+        const data=reportData(store, configured, month, { ...selection, devices: selection?.devices?.length ? selection.devices : reportDevices(configured.reportSettings) }, tracked, profiles); // FIX 21 item 4: a report's own devices choice is honoured
         const lateOctober=month==='2026-10'&&['Eclipse Auto Pros','Eco Wash Hawaii','Portland Window Tinting ENM'].includes(project.name);
         return sendJson(res, 200, { ok: true,
           ...data,

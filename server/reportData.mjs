@@ -70,7 +70,7 @@ export function reportData(store, project, month, selection = null, tracked = []
   const id = clientIdentity(store, project);
   const settings = settingsOf({ settings: project.reportSettings });
   const rankings = buildRankings(organic, maps, id, month, { zone, startedOn, selection, trackedRoster:activeTracked });
-  if (rankings && settings.profiles) rankings.profiles = profileRanks(organic, profiles, month, selection?.devices ?? reportDevices(settings), zone);
+  if (rankings && settings.profiles) rankings.profiles = profileRanks(organic.filter((c) => c.asideAt == null), profiles, month, selection?.devices ?? reportDevices(settings), zone);
   // Notable changes in Google's results for this client's keywords, in words a client reads (RankLens's own wording of what changed; guarded).
   const market = store
     .events(project.id, { from: start, to: end, limit: 500 })

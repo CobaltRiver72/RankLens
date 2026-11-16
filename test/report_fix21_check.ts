@@ -7,6 +7,7 @@ import { buildReport, renderReportHtml, type ClientReport } from "../src/lib/rep
 import { monthlyInput } from "./lib/brandFixture.ts";
 import { printedLines } from "../src/lib/report/consistency.ts";
 import type { ReportGridPicture } from "../src/lib/report/gridPicture.ts";
+import { phoneReport } from "../src/lib/report/phoneView.ts";
 
 const ok = (m: string) => console.log(`  ✓ ${m}`);
 const ID = { domain: "client.example" };
@@ -89,6 +90,41 @@ const organic = (rank: number | null) => (rank == null ? [] : [{ type: "organic"
   assert.ok(printedLines(renderReportHtml(r)).some((l) => /^Colors:.*not in top 100$/.test(l)), "a top-100 scan says top 100");
   ok("item 3: the legend says not in top 20 (100 for a deeper scan), never 'not yet'");
   ok("item 2: no default grid cap; an explicit limit/include still decides; the scheduled scan beats a same-month one-off; BrightLocal is not mistaken for either");
+}
+
+// --- item 4: phone first; a set-aside or broken phone check hands its day to the same day's computer check ---
+{
+  const d = (day: string, h = 16) => Date.parse(`${day}T${h}:00:00Z`);
+  const chk = (device: string, at: number, rank: number | null, extra: Record<string, unknown> = {}) => ({ keyword: "ppf near me", location: "Buffalo,New York,United States", device, checkedAt: at, items: organic(rank), ...extra });
+  const go = (cs: ReturnType<typeof chk>[]) => buildRankings(cs, [], ID, "2026-10", { selection: { devices: ["mobile"] } })!.keywords[0];
+  // the phone check broke (set aside), the computer check minutes apart is clean: the computer's #1 shows
+  const broken = go([chk("mobile", d("2026-10-29"), null, { asideAt: d("2026-11-03") }), chk("desktop", d("2026-10-29", 17), 1)]);
+  assert.equal(broken.google.end, 1, "the same day's computer check stands in for the set-aside phone check");
+  // a phone check that is fine is read as before; the computer check beside it is not used
+  const fine = go([chk("mobile", d("2026-10-29"), 4), chk("desktop", d("2026-10-29", 17), 1)]);
+  assert.equal(fine.google.end, 4, "phone first");
+  // a set-aside phone check with no computer check that day: not read (no false 'Not in top 20')
+  const none = buildRankings([chk("mobile", d("2026-10-29"), null, { asideAt: 1 })], [], ID, "2026-10", { selection: { devices: ["mobile"] } });
+  assert.ok(!none || none.keywords.length === 0, "a set-aside check is never read");
+  // a phone check on another day does not borrow a computer check from a day with a good phone check
+  const two = go([chk("mobile", d("2026-10-27"), 6), chk("mobile", d("2026-10-29"), 3), chk("desktop", d("2026-10-30"), 1)]);
+  assert.equal(two.google.end, 3, "the computer check of a day with no broken phone check is not mixed in");
+  // a failed phone check (status) hands its day over the same way
+  const failed = go([chk("mobile", d("2026-10-29"), null, { status: "failed" }), chk("desktop", d("2026-10-29", 17), 2)]);
+  assert.equal(failed.google.end, 2);
+  // a search with no phone check at all still falls back to the computer (as since 2026-11-13)
+  assert.equal(go([chk("desktop", d("2026-10-29"), 5)]).google.end, 5);
+  // selection.rankings.devices works: a report that names the computer is not turned back into phone rows
+  {
+    const cs = [chk("desktop", d("2026-10-29"), 5)];
+    const desk = buildRankings(cs, [], ID, "2026-10", { selection: { devices: ["desktop"] } })!;
+    const base = buildReport(monthlyInput());
+    const named = { ...base, rankings: desk, custom: { ...(base.custom ?? { order: [], notes: {}, charts: { donut: true, bars: true } }), selection: { rankings: { devices: ["desktop"] } } } } as ClientReport;
+    assert.equal(phoneReport(named).rankings?.keywords.length, 1, "the computer rows stay");
+    const unnamed = { ...named, custom: { ...named.custom!, selection: {} } } as ClientReport;
+    assert.equal(phoneReport(unnamed).rankings, null, "no choice: desktop-only rows are never shown as phone rows");
+  }
+  ok("item 4: set-aside checks are never read; a broken phone check hands its day to the computer check; phone first otherwise");
 }
 
 console.log("report_fix21_check: all passed");

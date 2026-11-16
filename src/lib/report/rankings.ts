@@ -20,6 +20,8 @@ export interface RankCheck {
   source?: string;
   status?: string;
   depth?: number;
+  /** FIX 21 item 4: when the check was set aside as broken (Google reported no results, most results out of state). null/absent = in use. Set by the stored check's own flag (set_serp_check_aside); a report never reads a set-aside check. */
+  asideAt?: number | null;
   /** Where the check was made from, as it was stored ("Kissimmee, FL", "Shop pin", "ZIP 34741"); absent on checks stored before it was kept. */
   items: readonly { type: string; rankGroup?: number | null; domain?: string; url?: string; title?: string; cid?: string; ratingValue?: number; ratingVotes?: number }[];
 }
@@ -169,14 +171,25 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
   const sel = { ...opts.selection, devices: opts.selection?.devices ?? ["mobile"] };
   const onlyPhone = !!sel?.devices && sel.devices.length === 1 && sel.devices[0] === "mobile";
   const noPhone = !!sel?.devices && !sel.devices.includes("mobile");
-  const desk = (cs: readonly RankCheck[]) => {
+  // FIX 21 item 4: a check set aside as broken is never read. A phone check that was set aside (or failed) hands its day to the computer check made the same day, so a search is not
+  // "Not in top 20" because the phone check broke (Buffalo "ppf near me": the phone check came back with no results, the computer check minutes apart had the shop at #1).
+  const keyOf = (c: RankCheck) => `${String(c.keyword).toLowerCase()}|${String(c.location ?? "").toLowerCase()}`;
+  const isPhone = (c: RankCheck) => (c.device ?? "desktop") === "mobile";
+  const phoneBrokenDays = new Set([...organic, ...maps].filter((c) => isPhone(c) && (c.asideAt != null || (!!c.status && !["done", "ok", "success", "completed"].includes(c.status)))).map((c) => `${keyOf(c)}|${dayIn(c.checkedAt, opts.zone)}`));
+  const usablePhoneDays = new Set([...organic, ...maps].filter((c) => isPhone(c) && c.asideAt == null && (!c.status || ["done", "ok", "success", "completed"].includes(c.status))).map((c) => `${keyOf(c)}|${dayIn(c.checkedAt, opts.zone)}`));
+  const desk = (all: readonly RankCheck[]) => {
+    const cs = all.filter((c) => c.asideAt == null);
     // The main column is the computer, or the phone when the report's choices ask for the phone only. Phone-only (every client report since
     // 2026-11-13): a search with no phone check at all falls back to its computer checks, still shown simply as "Google", so it never vanishes.
-    if (!onlyPhone) return cs.filter((c) => (c.device ?? "desktop") !== "mobile");
-    const phoneKeys = new Set(cs.filter((c) => (c.device ?? "desktop") === "mobile").map((c) => keyOf(c)));
-    return cs.filter((c) => (c.device ?? "desktop") === "mobile" || !phoneKeys.has(keyOf(c)));
+    if (!onlyPhone) return cs.filter((c) => !isPhone(c));
+    const phoneKeys = new Set(all.filter(isPhone).map((c) => keyOf(c)));
+    return cs.filter((c) => {
+      if (isPhone(c)) return true;
+      if (!phoneKeys.has(keyOf(c))) return true;
+      const day = `${keyOf(c)}|${dayIn(c.checkedAt, opts.zone)}`;
+      return phoneBrokenDays.has(day) && !usablePhoneDays.has(day);
+    });
   };
-  const keyOf = (c: RankCheck) => `${String(c.keyword).toLowerCase()}|${String(c.location ?? "").toLowerCase()}`;
   const group = (cs: readonly RankCheck[]) => {
     const m = new Map<string, RankCheck[]>();
     for (const c of desk(cs)) m.set(keyOf(c), [...(m.get(keyOf(c)) ?? []), c].sort((x, y) => x.checkedAt - y.checkedAt));
@@ -185,7 +198,7 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
   const og = group(organic);
   const mg = group(maps);
   // The same keyword checked on a phone: only checks made on a phone, never a computer's standing in for it.
-  const phoneChecks = organic.filter((c) => c.device === "mobile" && !onlyPhone && !noPhone);
+  const phoneChecks = organic.filter((c) => c.device === "mobile" && c.asideAt == null && !onlyPhone && !noPhone);
   const pgr = new Map<string, RankCheck[]>();
   for (const c of phoneChecks) pgr.set(keyOf(c), [...(pgr.get(keyOf(c)) ?? []), c].sort((x, y) => x.checkedAt - y.checkedAt));
   const startMs = opts.startedOn && /^\d{4}-\d{2}-\d{2}$/.test(opts.startedOn) ? Date.parse(`${opts.startedOn}T00:00:00Z`) : null;
