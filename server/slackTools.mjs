@@ -24,10 +24,11 @@ import { inScopeRow, leftOutLine, reportableRow, statusOfRow } from "./clientSta
 import { createJobs } from "./jobs.mjs";
 import { registerDocumentJob, registerPdfJob } from "./jobKinds.mjs";
 import { createHash } from "node:crypto";
+import { WORK_KINDS } from "../src/lib/work/types.ts";
 import { builtShort, builtText, claimKindOf, dayPt, wantsMissing, whenPt } from "./slackTrace.mjs";
 
 /** The tools that DO something. Each returns a `proof` ({ action, happened, ... }) and an exactReply: the bot may claim an action only from these. */
-export const ACTION_TOOLS = new Set(["refresh_report", "report_pdf", "log_request", "close_work", "client_document", "request_info"]);
+export const ACTION_TOOLS = new Set(["refresh_report", "report_pdf", "log_request", "log_done_work", "close_work", "client_document", "request_info"]);
 
 /** The "working on it" line for a report ask. The bot's own hold line (slackBot.mjs holdLine) is this too, so the two never drift apart. */
 export const REPORT_HOLD = "📄 Pulling the report…";
@@ -99,6 +100,7 @@ const MONTH_PROP = { type: "string", description: "yyyy-mm" };
  */
 export const BOT_TOOLS = [
   {name:"request_info",mcp:null,description:"Save missing info supplied by the asker in this thread. item must be a named missing item from their request. detail must be copied exactly from their current message. No client facts or credentials are changed.",parameters:{type:"object",properties:{item:{type:"string"},detail:{type:"string"}},required:["item","detail"],additionalProperties:false},pick:["item","detail"]},
+  {name: "log_done_work", mcp: null, description: "Use it for \"Log <page> <work> today\", \"log that we did the schema on <page>\", \"record the title update for <client>\": DONE work to record, NOT a request for anyone. It writes a done item on the client's Work Log (the same record the app and MCP write) for the person asking, and returns the item id and exactReply to post. The owner may log for any client; a team member logs their own website or content work; spend and approvals are never logged here. kind: the work kind from the words (schema, title-meta, copy, internal-links, new-page, redirect, speed ...). page: the page address when there is one. Never use log_request for this.", parameters: { type: "object", properties: { project: PROJECT_PROP, kind: { type: "string", enum: WORK_KINDS.filter((k) => k.key !== "disavow").map((k) => k.key), description: "The kind of work, from the person's words." }, page: { type: "string", description: "The page address, as given (hunchotints.com/window-tinting)." }, work: { type: "string", description: "The work in the person's own short words (Schema Update)." }, done_on: { type: "string", description: "yyyy-mm-dd. Leave out for today." } }, required: ["project", "kind"], additionalProperties: false }, pick: ["project", "kind", "page", "work", "done_on"] },
   {name:"close_work",mcp:null,description:"For an explicit done: message with an exact task title or id and proof URL. Only the asker's own website/content work fitting Does may close. SEO, keywords, tracking and reports stay locked.",parameters:{type:"object",properties:{project:PROJECT_PROP,task:{type:"string"},proof:{type:"string"}},required:["project","task","proof"],additionalProperties:false},pick:["project","task","proof"]},
   {name: "waiting_for_me", mcp: null, description: "My own open requests and tasks: use for what is waiting for me.", parameters: {type:"object",properties:{},additionalProperties:false},pick:[]},
   {name: "client_document", mcp: null, description: "Make and attach a document from stored client data. Types: client snapshot, audit summary, action plan, web task sheet, content brief, client update, free-form. Dates and facts come only from stored data. PDF by default; md when asked.", parameters:{type:"object",properties:{project:PROJECT_PROP,type:{type:"string"},topic:{type:"string"},format:{type:"string",enum:["pdf","md"]}},required:["project"],additionalProperties:false},pick:["project","type","topic","format"]},
@@ -525,7 +527,7 @@ const lastMonthOf = (now) => {
  * @param {(client: string, month: string) => Promise<{ bytes: Uint8Array, stored: { status: string, report?: { client?: { name?: string } } } }>} [o.reportPdf]  prints a stored monthly report (reportService.pdfFor); throws with a status (404 no report, 429 busy, 424 Chrome failed)
  * @param {string} [o.baseUrl]
  */
-export function createSlackTools({ listReports = null,  handlers, store, listClients, readReport, reportPdf = null, jobs: jobsIn = null, pdfRetry = {}, baseUrl = "", now = Date.now, workflow = null, closeWork = null }) {
+export function createSlackTools({ listReports = null,  handlers, store, listClients, readReport, reportPdf = null, jobs: jobsIn = null, pdfRetry = {}, baseUrl = "", now = Date.now, workflow = null, closeWork = null, logWork = null }) {
   // The job list (jobs.mjs). In the server it is the report service's (a function: the reports start after the bot). Without one, a PDF maker given
   // here gets a list of its own (tests, and any caller that has only a PDF maker): the same runner, the same one-PDF-at-a-time limit.
   let localJobs = null;
@@ -1159,6 +1161,11 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         }
       }
       if (name === "close_work" && closeWork) return await closeWork(args,ctx);
+      if (name === "log_done_work") {
+        if (!logWork) return { text: JSON.stringify({ error: "Logging done work is not available here." }), isError: true, wrote: false };
+        const c = (await clients()).find((x) => x.id === args.project);
+        return await logWork({ ...args, projectName: c?.name ?? args.project }, ctx);
+      }
       if (workflow && ["request_info", "log_request", "waiting_for_me", "client_document", "refresh_report"].includes(name)) {
         const result = await workflow.run(name,args,{ ...ctx, queueDocument: (d) => queueDocument(d, ctx) });
         if (!result?.reportReady) return result;

@@ -44,7 +44,7 @@ export const CLAIMS = [
   // about the past, and that is data, not a claim that I just did something.
   { kind: "refreshed or rebuilt a report", actions: ["refresh_report"], re: /\b(?:i|we)(?:'ve|\s+have|\s+just|\s+also|\s+did)?\s+(?:just\s+)?(?:refreshed|rebuilt|re-built|rebuild)\b|\b(?:report|draft|pdf)\b[^.\n]{0,50}\b(?:has been|have been|is now|are now)\s+(?:refreshed|rebuilt|re-built)\b/i },
   { kind: "sent or attached a file", actions: ["report_pdf", "client_document", "refresh_report"], re: /\b(?:i|we)(?:'ve|\s+have|\s+just)?\s+(?:sent|attached|posted|uploaded|shared|dropped)\b[^.\n]{0,50}\b(?:pdf|report|file|document|draft|doc)\b|\b(?:pdf|report|file|document|draft|doc)\b[^.\n]{0,50}\b(?:is|are|has been|have been)\s+(?:now\s+)?attached\b|\b(?:pdf|report|file|document|draft|doc)\b[^.\n]{0,30}\b(?:is|are)\s+(?:now\s+)?posted\s+(?:above|here|below|in this thread)\b|\battached above\b|\bhere(?:'s| is) the (?:pdf|report|file|draft)\b/i },
-  { kind: "logged a request", actions: ["log_request"], re: /\b(?:i|we)(?:'ve|\s+have|\s+just)?\s+(?:logged|filed|raised)\b/i },
+  { kind: "logged a request", actions: ["log_request", "log_done_work"], re: /\b(?:i|we)(?:'ve|\s+have|\s+just)?\s+(?:logged|filed|raised)\b/i },
   { kind: "closed a task", actions: ["close_work"], re: /\b(?:i|we)(?:'ve|\s+have|\s+just)?\s+(?:closed|marked)\b[^.\n]{0,60}\b(?:done|complete|closed)\b/i },
 ];
 
@@ -122,6 +122,18 @@ export function wantsReportRefresh(text) {
   if (/^(?:when|was|were|has|have|had|how (?:often|many|long)|what time)\b/.test(t) || /\blast (?:refresh\w*|rebuil\w*|rebuilt|updated)\b/.test(t)) return false;
   if (/\b(?:any|an|no|latest|status|quick|new)\s+updates?\b/.test(t)) return false;
   return /\b(?:refresh\w*|re-?build\w*|rebuil\w*|re-?built|re-?run\w*|re-?generat\w*|redo|fresh|updat\w*)\b/.test(t);
+}
+/**
+ * "Log hunchotints.com/window-tinting Schema Update today", "log that we did the title update for Fick's", "record the schema work on <page>": DONE work to record,
+ * not a request (log_done_work). Not "log a request ...", and not a bare question about logging ("can you log inside RankLens?": the AI answers that one).
+ */
+export function wantsLogDone(text) {
+  const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/<@\w+>/g, " ").trim();
+  if (/\brequests?\b/.test(t) || /\?\s*$/.test(t)) return false;
+  if (!/\b(?:log|record)\b/.test(t)) return false;
+  const done = /\b(?:today|yesterday|done|did|finished|completed|just)\b|\b\d{4}-\d{2}-\d{2}\b/.test(t);
+  const what = /\b[\w-]+\.(?:com|net|org|co|io|us|biz)\b|\b(?:schema|title|meta|copy|heading|redirect|internal links?|sitemap|speed|canonical|indexing|alt text|faq|blog|page)\b/.test(t);
+  return done && what;
 }
 /** "What's missing for Fick's?", "is Buffalo set up?", "what do we need for X?": a plain list of what is not set up yet (client_gaps). */
 export function wantsMissing(text) {

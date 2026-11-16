@@ -149,6 +149,20 @@ Tests: `slack_truthful_check.mjs`, `slack_reads_check.mjs`, `slack_trace_mcp_che
 - **Schedule line** of `rank_check_info`: grouped by count, "(its own)" left out: "Most keywords every 7 days; 12 every 14 days; 3 every 30 days."
   Test: `slack_fix3_check.mjs`.
 
+### Bot v2, fourth live test (2026-11-16)
+
+- **"Log <page> <work> today" is DONE work, not a request.** `log_done_work` (forced by `wantsLogDone`) writes a work item with status done on the client's Work Log
+  (`slackWork.mjs createSlackWorkLog`: the same row builder, store and tracking-first lock as the app and MCP `create_work_item`): kind from the words, page = the URL,
+  doneOn = today (Pacific, or a given past day), created by the asker (`slack:<id>`). The answer proves it (item id, client, page, date, "it shows in RankLens under
+  <client> → Work Log"). The owner logs any kind for any client; a team member logs their own website/content work (Does notes) and Kalraj sees it in his morning queue;
+  spend and approvals (link purchase, guest post, press, cloud links, citation campaigns, disavow) are never logged here; one short question when the kind or the page is
+  unclear. The same words twice are one item (dedupe key). `log_request` is only for asking someone else, and never for the owner's own ask.
+- **The 72-second timeout.** Not the client lookup (a domain matches in memory). `log_request` read the FULL client snapshot (13 reads: rankings, work, site plan, grids ...)
+  just to list what is missing, then queued a snapshot PDF. It now reads only the client record, the setup checks and the Business Profile checklist.
+- **The stray "I couldn't make the PDF" line.** It was the failure note of that snapshot PDF (a queued `document_pdf` job from the first, timed-out answer), posted into
+  the thread while the second answer was being given. A logged request no longer attaches or queues a snapshot; "client snapshot" still asks for one.
+  Test: `slack_fix4_check.mjs`.
+
 ## Intake, routing and missing details
 
 A client action logs a Request and reads stored setup, LinkMap page notes and exact proposed

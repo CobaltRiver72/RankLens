@@ -1,4 +1,6 @@
-import {patchWorkItem} from '../src/lib/work/model.ts';
+import {buildWorkItem,patchWorkItem} from '../src/lib/work/model.ts';
+import {WORK_KINDS,WORK_KIND_BY_KEY} from '../src/lib/work/types.ts';
+import {createHash} from 'node:crypto';
 import {fitsDoes} from './slackWorkflow.mjs';
 import {monthContext} from './slackTools.mjs';
 export const SLACK_WORK_KINDS = new Set(['entity','internal-links','schema','headings','title-meta','copy','images','nap','socials','schema-sameas','homepage-fixes','new-page','service-page','location-page','blog','faq','indexing','redirect','speed','sitemap','canonical']);
@@ -27,5 +29,60 @@ export function createSlackWork({store,vault,now=Date.now}) {
       if(result.status!==412)throw new Error('Could not save this task.');
     }
     return no('The task changed while I was saving it, so nothing was closed. Please try again.','save-conflict');
+  };
+}
+
+/** Kinds nobody logs from Slack: they spend money or are the owner's alone (disavow never exists here). */
+export const SLACK_NO_LOG_KINDS = new Set(['disavow', 'link-purchase', 'guest-post', 'pr', 'cloud-links', 'citations-campaign']);
+
+/**
+ * "Log hunchotints.com/window-tinting Schema Update today": DONE work to record, not a request for anyone. It is written the way the app and the MCP's
+ * create_work_item write it: a work item with status done on the client's Work Log (same store, same row builder, same tracking-first lock), made by the person
+ * who asked. The owner may log for any client; a team member logs their own website or content work (their Does notes); nobody logs spend or approvals.
+ * Every answer carries a proof: happened, the item id, client, page, date.
+ */
+export function createSlackWorkLog({store,vault,assertAllowed=null,now=Date.now}) {
+  return async function logDone({project,projectName,kind,page,work,done_on},ctx) {
+    const reply=(text,proof)=>({text:JSON.stringify({exactReply:text,proof}),exactReply:text,proof,isError:false,wrote:!!proof.happened});
+    const no=(text,reason,extra={})=>reply(text,{action:'log_done_work',happened:false,reason,client:project,...extra});
+    const member=store.teamMember(ctx.fromSlackId);
+    const mc=monthContext(now());
+    const def=kind?WORK_KIND_BY_KEY.get(kind):null;
+    if(!def)return no(`Which kind of work was it? For example: schema, title & meta, on-page copy, internal links, a new page, a redirect.`,'kind-unclear');
+    if(SLACK_NO_LOG_KINDS.has(kind))return no(`${def.label} involves spend or approval, so it isn't logged from Slack. Kalraj records it in RankLens.`,'spend-or-approval',{kind});
+    if(!ctx.isOwner){
+      if(!SLACK_WORK_KINDS.has(kind)||!fitsDoes(member??{},{kind,title:work??'',kindLabel:def.label}))return no(`${def.label} isn't website or content work in your Does notes, so Kalraj logs it. I've logged nothing.`,'not-yours',{kind});
+    }
+    let url=null;
+    if(page){
+      const p=String(page).trim();
+      try{url=new URL(/^https?:\/\//i.test(p)?p:`https://${p}`);}catch{return no(`I couldn't read "${String(page).slice(0,80)}" as a page address. Which page was it?`,'bad-page',{kind});}
+      if(!url.hostname.includes('.'))return no(`I couldn't read "${String(page).slice(0,80)}" as a page address. Which page was it?`,'bad-page',{kind});
+    } else if(def.subject==='page')return no(`Which page was the ${def.label.toLowerCase()} on? Give its address.`,'page-unclear',{kind});
+    const doneOn=/^\d{4}-\d{2}-\d{2}$/.test(done_on??'')?done_on:mc.today;
+    if(doneOn>mc.today)return no(`${doneOn} is in the future: work is logged on the day it was done, not before.`,'future-date',{kind});
+    if(assertAllowed){
+      try{await assertAllowed({id:project,name:projectName},[kind]);}
+      catch(e){return no(String(e?.message||e).slice(0,300),'tracking-not-ready',{kind});}
+    }
+    const pageValue=url?`${url.origin}${url.pathname==='/'?'':url.pathname.replace(/\/+$/,'')}${url.search}`:undefined;
+    const dedupeKey=`slack|${kind}|${(pageValue??'site').toLowerCase()}|${doneOn}`;
+    const id=`wi|slack|${project}|${createHash('sha1').update(dedupeKey).digest('hex').slice(0,16)}`;
+    const who=member?.name??ctx.fromName??'someone';
+    const title=`${def.label}${work&&!new RegExp(`^${def.label}$`,'i').test(work.trim())?`: ${String(work).trim().slice(0,120)}`:''}`;
+    for(let attempt=0;attempt<3;attempt++){
+      const snap=await vault.read(['workItem']);
+      const existing=(snap?.tables.workItem??[]).find(w=>w.id===id||(w.projectId===project&&w.dedupeKey===dedupeKey));
+      if(existing)return reply(`That is already logged: "${existing.title}" for ${projectName}${pageValue?`, ${pageValue}`:''}, done ${existing.doneOn??doneOn} (work item ${String(existing.id).slice(-8)}). I didn't add a second one.`,{action:'log_done_work',happened:true,created:false,itemId:existing.id,client:project,kind,page:pageValue??null,doneOn:existing.doneOn??doneOn,by:who});
+      const row=buildWorkItem({kind,title,projectId:project,status:'done',doneOn,subjectKind:def.subject==='page'||pageValue?'page':def.subject,subjectValue:pageValue,evidence:`${who} logged this as done in Slack on ${mc.today}: ${String(ctx.text??'').replace(/<[^>]+>/g,'').trim().slice(0,300)}`,dedupeKey,createdBy:`slack:${ctx.fromSlackId}`},id,{now:now(),today:mc.today,month:mc.thisMonth});
+      row.doneBy='owner';
+      const result=await vault.patch([{op:'insert',table:'workItem',keyPath:'id',row}],snap.mtimeMs);
+      if(result.ok){
+        if(!ctx.isOwner)try{store.recordCompletion({task:id,client:project,title,by:who,proof:'logged in Slack by the person who did the work'});}catch{/* the morning queue note is a bonus */}
+        return reply(`Logged as done: ${title} for ${projectName}${pageValue?`, ${pageValue}`:''}, done ${doneOn} (work item ${id.slice(-8)}, by ${who}). It shows in RankLens under ${projectName} → Work Log${ctx.isOwner?'':'; Kalraj will see it in his morning queue'}.`,{action:'log_done_work',happened:true,created:true,itemId:id,client:project,kind,page:pageValue??null,doneOn,by:who});
+      }
+      if(result.status!==412)throw new Error('Could not save the work item.');
+    }
+    return no('The Work Log changed while I was saving, so nothing was logged. Please try again.','save-conflict',{kind});
   };
 }

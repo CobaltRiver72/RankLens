@@ -1439,14 +1439,16 @@ async function startSlack() {
       return reportPdf(documentHtml(md),{cli:process.platform !== 'darwin'});
     }
   });
-  const {createSlackWork} = await import("./slackWork.mjs");
+  const {createSlackWork,createSlackWorkLog} = await import("./slackWork.mjs");
   const {createInProcessVault} = await import("./placementMonitor.mjs");
   const closeWork=createSlackWork({store:slackStore,vault:createInProcessVault(vault.handle,"slack-team-work")});
+  // "Log <page> <work> today": DONE work written to the client's Work Log like the app and the MCP write it, behind the same tracking-first lock.
+  const logWork=createSlackWorkLog({store:slackStore,vault:createInProcessVault(vault.handle,"slack-team-work"),assertAllowed:async(p,kinds)=>(await import("../mcp/onboardingLock.mjs")).assertWorkAllowed(p,kinds)});
   const tools = createSlackTools({listReports:async month=>{
       if (!reportsApi) throw new Error("Reports are starting up");
       const names=new Set((await listClients()).map(c=>c.id));
       return (await reportsApi.list(month)).filter(r=>names.has(r.client));
-    },closeWork,handlers:async()=>reads ??= await captureMcpReads(),store:slackStore,workflow,baseUrl:PUBLIC_BASE_URL,listClients,readReport,
+    },closeWork,logWork,handlers:async()=>reads ??= await captureMcpReads(),store:slackStore,workflow,baseUrl:PUBLIC_BASE_URL,listClients,readReport,
     // Report PDFs are jobs (jobs.mjs): the report service owns the job list, and starts after the bot, so it is handed over as a function.
     jobs:()=>reportsApi?.jobs ?? null
   });

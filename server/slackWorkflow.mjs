@@ -71,6 +71,10 @@ export function createSlackWorkflow({store, listClients, readClient, readReport,
     for (const item of asList(data?.unavailable)) missing.add(`${item}: stored data could not be read`);
     return [...missing].filter(Boolean);
   }
+  /** The one setup line a request's answer carries: "Setup: Tracking is ready (14 of 14)." */
+  function setupLine(data) {
+    return data ? `Setup: ${String(data.setup?.summary ?? 'no setup notes').trim().replace(/[.\s]+$/, '')}.` : 'No client record yet.';
+  }
   function summary(data) {
     if (!data) return 'No client record yet.';
     const issues = [...asList(data.website?.issues),...asList(data.website?.cards)];
@@ -174,7 +178,9 @@ export function createSlackWorkflow({store, listClients, readClient, readReport,
   async function intake(args,ctx) {
     const {client,error} = args.client ? await resolve(args.client) : {client:null};
     if (error) return exact(error);
-    const data = client ? await snapshot(client,ctx.isOwner) : null;
+    // Only what a request needs: the client record, the setup checks and the Business Profile checklist (the "missing" list). The full snapshot (13 reads:
+    // rankings, work, site plan, grids...) took 72 s on 2026-11-16 and the answer timed out; a request is logged in a few seconds.
+    const data = client ? await snapshot(client,ctx.isOwner,{sections:['client facts','setup','GBP']}) : null;
     const owner=store.team().find(m=>/^kalraj\b/i.test(m.name))?.name ?? store.ownerName();
     const forName = routeRequest(store.team(), `${args.summary} ${ctx.text}`, owner);
     // The owner asking for something that would land on the owner's own list: a note to themselves. Nothing is logged (2026-11-15: #14 for Kalraj, from Kalraj).
@@ -194,9 +200,9 @@ export function createSlackWorkflow({store, listClients, readClient, readReport,
     if (created && forName !== owner) {
       try {copied=(await ctx.copyOwner?.(`Request #${request.id} for ${forName}: ${args.summary}`,request.id))===true;} catch(e){ctx.noteError?.(safeText(e.message));}
     }
-    let file;
-    if (created && data && ctx.uploadFile) file = await attach(data,{type:'client snapshot'},ctx);
-    const reply = `${created ? 'Logged' : 'Already logged'} for ${forName} (#${request.id})${created ? '' : ': I did not add a second one'}.${forName !== owner ? (copied ? ' Kalraj is copied.' : ' Kalraj needs a copy; please tag him here.') : ''}${args.client ? `\n${summary(data)}\nMissing: ${missing.length ? missing.join('; ') : 'nothing noted'}.` : ''}${needsFresh ? `\n${price} Nothing paid has started. Kalraj must say yes first.` : ''}${file ? `\n${file.exactReply}` : ''}`;
+    // No snapshot PDF is attached to a request any more (nobody asked for one, and its failure note arrived later in another answer): "client snapshot" asks for it.
+    const file = null;
+    const reply = `${created ? 'Logged' : 'Already logged'} for ${forName} (#${request.id})${created ? '' : ': I did not add a second one'}.${forName !== owner ? (copied ? ' Kalraj is copied.' : ' Kalraj needs a copy; please tag him here.') : ''}${args.client ? `\n${setupLine(data)}\nMissing: ${missing.length ? missing.join('; ') : 'nothing noted'}.` : ''}${needsFresh ? `\n${price} Nothing paid has started. Kalraj must say yes first.` : ''}${file ? `\n${file.exactReply}` : ''}`;
     return {...exact(reply,{action:'log_request',happened:true,created,requestId:request.id,for:forName,status:request.status,client:client?.id??null}), wrote:true,requestId:request.id};
   }
   async function reminders(post) {
