@@ -8,6 +8,8 @@ import { monthlyInput } from "./lib/brandFixture.ts";
 import { printedLines } from "../src/lib/report/consistency.ts";
 import type { ReportGridPicture } from "../src/lib/report/gridPicture.ts";
 import { phoneReport } from "../src/lib/report/phoneView.ts";
+import { positionText } from "../src/lib/report/numericResults.ts";
+import { mapReadRows } from "../src/lib/report/mapDefinition.ts";
 
 const ok = (m: string) => console.log(`  ✓ ${m}`);
 const ID = { domain: "client.example" };
@@ -125,6 +127,24 @@ const organic = (rank: number | null) => (rank == null ? [] : [{ type: "organic"
     assert.equal(phoneReport(unnamed).rankings, null, "no choice: desktop-only rows are never shown as phone rows");
   }
   ok("item 4: set-aside checks are never read; a broken phone check hands its day to the computer check; phone first otherwise");
+}
+
+// --- item 5: a thin map answer is "no usable map reading", not "Not in top 100" ---
+{
+  const at = Date.parse("2026-10-29T16:00:00Z");
+  const others = (n: number) => Array.from({ length: n }, (_, i) => ({ type: "maps", rankGroup: i + 1, domain: `rival${i}.example` }));
+  const mk = (keyword: string, items: object[]) => ({ keyword, location: "Fresno,California,United States", device: "mobile", checkedAt: at, depth: 100, items });
+  const org = (keyword: string) => ({ keyword, location: "Fresno,California,United States", device: "mobile", checkedAt: at, items: organic(3) });
+  const rk = buildRankings([org("ppf fresno"), org("tint fresno")], [mk("ppf fresno", others(1)), mk("tint fresno", others(30))], ID, "2026-10", { selection: { devices: ["mobile"] } })!;
+  const thin = rk.keywords.find((k) => k.keyword === "ppf fresno")!, wide = rk.keywords.find((k) => k.keyword === "tint fresno")!;
+  assert.equal(positionText(thin.map.end, thin.measurements?.map, thin.mapRead !== false), "No usable map reading");
+  assert.equal(positionText(wide.map.end, wide.measurements?.map, wide.mapRead !== false), "Not in top 100", "a real map with the shop missing is still a real 'not found'");
+  assert.equal(thin.mapRead, false);
+  assert.deepEqual(mapReadRows(rk).map((k) => k.keyword), ["tint fresno"], "the thin answer is not counted in the map top 3 denominator");
+  // the shop IS in a thin answer: that is a rank
+  const found = buildRankings([org("a b")], [mk("a b", [{ type: "maps", rankGroup: 1, domain: "client.example" }])], ID, "2026-10", { selection: { devices: ["mobile"] } })!.keywords[0];
+  assert.equal(positionText(found.map.end, found.measurements?.map, found.mapRead !== false), "#1");
+  ok("item 5: a map that listed too few businesses reads 'No usable map reading' and is out of the map denominators");
 }
 
 console.log("report_fix21_check: all passed");

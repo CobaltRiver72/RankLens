@@ -9,6 +9,7 @@ import type { ProfileRank } from "./profiles.ts";
 import { normalizeDomain } from "../projectDomain.ts";
 import { normKey, type SectionSelection } from "./selection.ts";
 import { dayIn, monthWindow } from "./clientZone.ts";
+import { THIN_ANSWER_MIN } from "../grid/metrics.ts";
 
 export interface RankCheck {
   keyword: string;
@@ -262,6 +263,9 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
     const sm = atStart(mg.get(key), m?.end);
     const any = (o?.end ?? m?.end ?? ph?.end) as RankCheck;
     const comparable = !!o?.start;
+    // FIX 21 item 5: a map check where Google listed fewer than THIN_ANSWER_MIN businesses (Fresno "ppf fresno": one business) and not the shop is not "Not in top 100": there was no map to rank in.
+    const thinMap = (c: RankCheck | undefined, value: number | null) => !!c && value == null && readable(c) && c.items.filter((i) => i.type === "maps").length < THIN_ANSWER_MIN;
+    const mapReading = (c: RankCheck | undefined, value: number | null): Measurement => thinMap(c, value) ? { state: "insufficient-sample", value: null, at: c!.checkedAt, depth: c!.depth, reason: `Google listed only ${c!.items.filter((i) => i.type === "maps").length} business${c!.items.filter((i) => i.type === "maps").length === 1 ? "" : "es"} on the map for this search` } : reading(c, value);
     const reading = (c: RankCheck | undefined, value: number | null): Measurement => ({state: !c ? "not-checked-in-period" : c.status && !readable(c) ? (["unread","stale","disconnected"].includes(c.status)?c.status:"failed") as Measurement["state"] : value == null ? "checked-not-found" : "measured", value, ...(c ? {at:c.checkedAt,depth:c.depth} : {})});
     rows.push({
       keyword: any.keyword,
@@ -273,8 +277,8 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
       ...(ph ? { phone: { start: ph.start ? gPos(ph.start) : null, end: gPos(ph.end) }, phoneMeasurement:reading(ph.end,gPos(ph.end)) } : {}),
       ...(startMs != null ? { since: { checked: !!(s0 || sp || sm), google: s0 ? gPos(s0) : null, phone: sp ? gPos(sp) : null, map: sm ? mPos(sm) : null, googleChecked:!!s0, mapChecked:!!sm } } : {}),
       googleComparable: !!o?.start, mapComparable: !!m?.start,
-      measurements: {google:reading(o?.end, o ? gPos(o.end) : null), map:reading(m?.end,m ? mPos(m.end) : null)},
-      mapRead: !!m && readable(m.end),
+      measurements: {google:reading(o?.end, o ? gPos(o.end) : null), map:mapReading(m?.end,m ? mPos(m.end) : null)},
+      mapRead: !!m && readable(m.end) && !thinMap(m.end, mPos(m.end)),
       computerRead: !!o && readable(o.end),
       checkedOn: { computer: o ? dayOf(o.end.checkedAt) : null, phone: ph ? dayOf(ph.end.checkedAt) : null },
       dates: { before: o?.start ? dayOf(o.start.checkedAt) : m?.start ? dayOf(m.start.checkedAt) : null, after: dayOf((o?.end ?? m?.end ?? ph?.end)!.checkedAt) },
