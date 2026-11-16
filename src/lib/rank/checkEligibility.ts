@@ -32,7 +32,8 @@ export function checkLocationProblem(c: any, project: any, tracked: readonly any
   if (coordinate && reference?.lat != null && Math.hypot(coordinate.lat-reference.lat, (coordinate.lng-reference.lng)*Math.cos(coordinate.lat*Math.PI/180)) > .5) return "The requested point is outside the keyword's saved area.";
   return null;
 }
-export function eligibleCheck(c: any, project: any, tracked: readonly any[]): boolean {
-  return !c.error && !c.suspect && c.asideAt == null && tracked.some((k) => rosterKey(k.query) === rosterKey(c.keyword) && k.status !== "retired") && !checkLocationProblem(c, project, tracked);
+/** `includeSetAside`: a check set aside as broken stays in the list (the report build reads them so it can say "No clean reading" and hand a phone check's day to the computer check; it never counts one as a rank). */
+export function eligibleCheck(c: any, project: any, tracked: readonly any[], includeSetAside = false): boolean {
+  return !c.error && !c.suspect && (includeSetAside || c.asideAt == null) && tracked.some((k) => rosterKey(k.query) === rosterKey(c.keyword) && k.status !== "retired") && !checkLocationProblem(c, project, tracked);
 }
-export const eligibleChecks = (checks: readonly any[], project: any, tracked: readonly any[]) => checks.filter((c) => eligibleCheck(c, project, tracked));
+export const eligibleChecks = (checks: readonly any[], project: any, tracked: readonly any[], includeSetAside = false) => checks.filter((c) => eligibleCheck(c, project, tracked, includeSetAside));

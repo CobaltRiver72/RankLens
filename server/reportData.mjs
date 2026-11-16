@@ -55,18 +55,20 @@ export function reportData(store, project, month, selection = null, tracked = []
   // A year-ago comparison reads back a year; a chosen day reads its own day.
   const from = Math.min(start - 12 * DAY, ...days.map((d) => d - DAY), ...(selection?.compare?.vs === "year-ago" ? [end - 380 * DAY] : []));
   const to = Math.max(end, ...days.map((d) => d + 2 * DAY));
-  const read = (kind) => eligibleChecks(store.checksBetween(project.id, { from, to, kind, items: 100, limit: 8000 }), project, activeTracked);
+  // includeSetAside: the store hides a check set aside as broken from every read by default; the report build must SEE them (`asideAt`) so a phone check set aside hands its day to the computer check and a
+  // search broken on every device reads "No clean reading" (rankings.ts). buildRankings itself never reads a set-aside check as a rank.
+  const read = (kind) => eligibleChecks(store.checksBetween(project.id, { from, to, kind, items: 100, limit: 8000, includeSetAside: true }), project, activeTracked, true);
   // The checks nearest the day the SEO work began (14 days either side), so each keyword can say where it stood then. Only when a start day is set.
   // Either field: older clients carry only `startedAt` (ms).
   const startedOn = startedDay(project) || null;
   const startMs = startedOn ? Date.parse(`${startedOn}T00:00:00Z`) : null;
-  const readStart = (kind) => (startMs == null ? [] : store.checksBetween(project.id, { from: startMs - 14 * DAY, to: startMs + 14 * DAY + DAY, kind, items: 100, limit: 8000 }));
+  const readStart = (kind) => (startMs == null ? [] : store.checksBetween(project.id, { from: startMs - 14 * DAY, to: startMs + 14 * DAY + DAY, kind, items: 100, limit: 8000, includeSetAside: true }));
   const merge = (a, b) => {
     const seen = new Set(a.map((c) => `${c.keyword}|${c.location}|${c.device}|${c.checkedAt}`));
     return [...a, ...b.filter((c) => !seen.has(`${c.keyword}|${c.location}|${c.device}|${c.checkedAt}`))];
   };
-  const organic = eligibleChecks(merge(read("organic"), readStart("organic")), project, activeTracked);
-  const maps = eligibleChecks(merge(read("maps"), readStart("maps")), project, activeTracked);
+  const organic = eligibleChecks(merge(read("organic"), readStart("organic")), project, activeTracked, true);
+  const maps = eligibleChecks(merge(read("maps"), readStart("maps")), project, activeTracked, true);
   const id = clientIdentity(store, project);
   const settings = settingsOf({ settings: project.reportSettings });
   const rankings = buildRankings(organic, maps, id, month, { zone, startedOn, selection, trackedRoster:activeTracked });
