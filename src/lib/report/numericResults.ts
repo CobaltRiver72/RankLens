@@ -13,6 +13,7 @@ import {canonicalPage} from './pageUrl.ts';
 import {hasAiTrace,showsAi} from './aiOff.ts';
 import {coreRank,basedOn,rowRank} from './serviceRanks.ts';
 import {heldSteady} from './cards.ts';
+import {listedOf,listIndex} from './reportSearches.ts';
 export {formatNumber as number} from './formatNumber.ts';
 const key=(s:string)=>s.toLocaleLowerCase().trim().replace(/\s+/g,' ');
 export function sentenceService(topic:string):string {
@@ -69,6 +70,9 @@ export function displayedRankRows(r:ClientReport):KeywordRank[]{
  const hidden=Object.entries(edits).filter(([id,e])=>/^rankings\/table\/tbody\/row\.[^/]+$/.test(id)&&e.hidden&&!e.auto).map(([id])=>id);
  const slug=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,90)||'item';
  const rows=uniqueRankRows(r.rankings?.keywords??[]).filter(k=>!hidden.some(id=>[k.keyword,k.keyword+' main'].some(q=>id.startsWith('rankings/table/tbody/row.'+slug(q)+'-'))));
+ // FIX 24: with report searches set, the table is exactly the listed searches (in the list's order), minus rows the owner took out by hand.
+ const listed=listedOf(r);
+ if(listed)return rows.filter(k=>listed.has(key(k.keyword))).sort((a,b)=>listIndex(r,a.keyword)-listIndex(r,b.keyword));
  // A saved explicit include or pin is a deliberate owner selection and stays visible.
  const selection=r.custom?.selection?.rankings;
  const explicit=new Set([...(selection?.include??[]),...(selection?.pin??[]),...gridNoteSearches(r)].map(key));
@@ -116,7 +120,7 @@ export function winningNow(r:ClientReport):WinCard[]{
  if(map)out.push({number:'#'+map.map.rank,title:map.map.rank===1?'Top shop on the Google map':'Top 3 on the Google map',sentence:`${winSubject(map)}: #${map.map.rank} on the Google map.`});
  const google=results.find(v=>v.google.rank!==null&&v.google.rank<=10);
  if(google)out.push({number:'#'+google.google.rank,title:'First page of Google',sentence:`${winSubject(google)}: #${google.google.rank} on Google.`});
- if(!out.length){const rows=uniqueRankRows(r.rankings?.keywords??[]);const first=rows.find(k=>positionText(k.map.end,k.measurements?.map,k.mapRead!==false).startsWith('#')&&k.map.end!==null&&k.map.end<=3)||rows.find(k=>positionText(k.google.end,k.measurements?.google,k.computerRead!==false).startsWith('#')&&k.google.end!==null&&k.google.end<=10);if(first){const map=first.map.end!==null&&first.map.end<=3;out.push({number:'#'+(map?first.map.end:first.google.end),title:map?'Top 3 on the Google map':'First page of Google',sentence:`${searchSubject(first.keyword,first.location)}${(()=>{const d=rowRank(first,r.rankings?.primaryDevice).date;return d?` (checked ${basedOn({keyword:first.keyword,city:null,date:d}).split(', checked ')[1]})`:'';})()}: #${map?first.map.end:first.google.end} ${map?'on the Google map':'on Google'}.`});}}
+ if(!out.length){const listed=listedOf(r);const rows=uniqueRankRows(r.rankings?.keywords??[]).filter(k=>!listed||listed.has(key(k.keyword)));const first=rows.find(k=>positionText(k.map.end,k.measurements?.map,k.mapRead!==false).startsWith('#')&&k.map.end!==null&&k.map.end<=3)||rows.find(k=>positionText(k.google.end,k.measurements?.google,k.computerRead!==false).startsWith('#')&&k.google.end!==null&&k.google.end<=10);if(first){const map=first.map.end!==null&&first.map.end<=3;out.push({number:'#'+(map?first.map.end:first.google.end),title:map?'Top 3 on the Google map':'First page of Google',sentence:`${searchSubject(first.keyword,first.location)}${(()=>{const d=rowRank(first,r.rankings?.primaryDevice).date;return d?` (checked ${basedOn({keyword:first.keyword,city:null,date:d}).split(', checked ')[1]})`:'';})()}: #${map?first.map.end:first.google.end} ${map?'on the Google map':'on Google'}.`});}}
  const ai=r.ai?.platforms.find(p=>p.named.of>=5&&p.named.hits>0);
  if(ai)out.push({number:`${number(ai.named.hits)} of ${number(ai.named.of)}`,title:`${ai.label} answers name your shop`,sentence:`${ai.label} named your shop in ${number(ai.named.hits)} of ${number(ai.named.of)} answers.`});
  return out.slice(0,3);

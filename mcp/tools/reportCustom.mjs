@@ -2,6 +2,9 @@
 //   report_layout           READ.  The fixed note (source agency/client/draft), final-text glossary, and sections of a client's report with their ids (what can be moved, hidden or annotated), the client's preferences, the draft's
 //                                  edits and blocks, the goals, a suggestion for next month's goals, a text outline and (optionally) the rendered page.
 //   set_report_preferences  WRITE. The client's preferences for EVERY month: the order of sections, which are hidden, the client's requirements as notes, the pictures.
+//   report_searches         READ.  FIX 24: the client's report searches (the one list the report SHOWS), the draft's own list and the tracked total.
+//   suggest_report_searches READ.  FIX 24: the list RankLens suggests (each core service's main search, the strongest clean results, 2 or 3 weak ones), with why each.
+//   set_report_searches     WRITE. FIX 24: save (or clear) the client's report searches; every search must be a tracked search. Dry run until confirm: true.
 //   edit_report_draft       WRITE. One DRAFT: its order, sections hidden or shown again, a note under a section, custom text blocks placed after a section.
 //   set_report_goals        WRITE. The goals for next month (overall and per place), each with an optional one-line note.
 // Rules kept by the server, not only here: a write on an approved report is refused (409); every client text passes the report's plain-words rules; nothing is deleted
@@ -129,6 +132,54 @@ export function registerReportCustomTools(server) {
   );
 
   server.registerTool(
+    "report_searches",
+    {
+      title: "Read a client's report searches",
+      description: "Read-only. The client's report searches: the one list of searches the monthly report SHOWS (the rankings table, Your core services, Results by service and city, the wins and the Google pictures read only these; the headline numbers keep reading every tracked search). Also this month's draft override, if any, and how many searches are tracked. An empty list means every section picks its own searches, as before.",
+      inputSchema: { project: PROJECT, month: MONTH.optional().describe("The report month (default: last month).") },
+    },
+    guarded(async ({ project, month }) => {
+      const p = await resolveProject(project);
+      const m = month ?? lastMonth();
+      const r = await api("GET", `/searches?client=${q(p.id)}&month=${q(m)}`);
+      return json({ project: projectRef(p), month: m, searches: r.saved, count: r.saved.length, draftOverride: r.draft, tracked: r.tracked, how: r.saved.length ? "The report shows only these searches in the sections above. set_report_searches changes the list; searches: [] clears it." : "No list is set: every section picks its own searches. suggest_report_searches proposes one." });
+    }),
+  );
+
+  server.registerTool(
+    "suggest_report_searches",
+    {
+      title: "Suggest a client's report searches",
+      description: "Read-only, free. The list RankLens suggests the report show: each core service's main search first, then the strongest clean results (best Google or map rank, from checks not set aside), then two or three weak ones (tracked, clean reading, low or not found) so the report is honest. size 10 to 50 (default 15). Each search says why it was picked (main search of <service> / strong: Google #3 / weak: not in top 20), and the tracked total is given. Nothing is saved: set_report_searches saves a list the owner has agreed.",
+      inputSchema: { project: PROJECT, month: MONTH.optional().describe("The report month whose readings pick the strong and weak ones (default: last month)."), size: z.number().int().min(10).max(50).optional().describe("How many searches (10 to 50, default 15).") },
+    },
+    guarded(async ({ project, month, size }) => {
+      const p = await resolveProject(project);
+      const m = month ?? lastMonth();
+      const r = await api("GET", `/searches?client=${q(p.id)}&month=${q(m)}${size ? `&size=${size}` : ""}`);
+      return json({ project: projectRef(p), month: m, size: r.suggestion.size, tracked: r.suggestion.tracked, saved: r.saved, searches: r.suggestion.searches, notes: [...r.suggestion.notes, ...(r.note ? [r.note] : [])], next: "Nothing was saved. Show the owner this list; with his yes, set_report_searches { project, searches: [...] } (a dry run first, then confirm: true)." });
+    }),
+  );
+
+  server.registerTool(
+    "set_report_searches",
+    {
+      title: "Set a client's report searches (every month)",
+      description: "Write, free. Save the client's report searches: the one list of tracked searches the monthly report SHOWS, kept every month until changed (10 to 50 searches; a draft may override it with edit_report_draft searches). Every search must be a tracked search of this client: unknown ones are listed and the whole call is refused. searches: [] clears the list (back to today's behaviour). A dry run (the default) shows before and after; confirm: true writes. Drafts of this client are redrawn; approved reports are never changed.",
+      inputSchema: { project: PROJECT, searches: z.array(z.string().min(1).max(200)).max(50).describe("The tracked searches to show, in the order to show them. [] clears the list."), confirm: z.boolean().optional().describe("true writes. Without it the call is a dry run.") },
+    },
+    guarded(async ({ project, searches, confirm }) => {
+      const p = await resolveProject(project);
+      const r = await api("POST", `/searches?client=${q(p.id)}`, { searches, by: "claude", dryRun: confirm !== true });
+      const same = JSON.stringify(r.before) === JSON.stringify(r.after);
+      const small = r.after.length > 0 && r.after.length < 10 ? ` It lists ${r.after.length} searches; the owner's rule is 10 to 50.` : "";
+      if (same) return json({ project: projectRef(p), ...writeReport(`Nothing to change: ${p.name}'s report searches already say this.`, { dryRun: confirm !== true, wrote: false, changes: [] }), searches: r.after });
+      if (confirm !== true) return json({ project: projectRef(p), ...writeReport(`Would ${r.after.length ? `set ${p.name}'s report searches to ${r.after.length}` : `clear ${p.name}'s report searches`}.${small} Drafts would be redrawn; approved reports stay as they are. Call again with confirm: true to write.`, { dryRun: true, wrote: false, changes: [{ field: "searches", before: r.before, after: r.after }] }) });
+      return json({ project: projectRef(p), ...writeReport(`${p.name}'s report searches ${r.after.length ? `saved (${r.after.length})` : "cleared"}.${small} Drafts redrawn: ${r.redrawn?.join(", ") || "none"}. Approved reports are untouched.`, { dryRun: false, wrote: true, changes: [{ field: "searches", before: r.before, after: r.after }] }), searches: r.after });
+    }),
+  );
+
+  server.registerTool(
     "edit_report_draft",
     {
       title: "Edit one draft report: order, hide, notes, custom blocks",
@@ -154,17 +205,18 @@ export function registerReportCustomTools(server) {
           .optional(),
         notes: z.record(z.string().max(40), z.string().max(300).nullable()).optional().describe("{ sectionId: note }; null switches a note off."),
         selection: SELECTION.optional().describe("This draft's choices (laid over the client's defaults): which keywords, platforms or items a section shows, per-item before and after days or scan ids, the section's comparison, picture size, and your own intro text. A date must be a day a check exists for; a map grid before and after must be the same grid. Changing what is read rebuilds the draft."),
+        searches: z.array(z.string().min(1).max(200)).max(50).nullable().optional().describe("FIX 24: this draft's own report searches (tracked searches the report shows); [] turns the list off for this draft; null goes back to the client's list (set_report_searches)."),
         kpis: KPIS.optional().describe("Chart / KPI blocks built from stored data (never bought): a metric, a month and a comparison, drawn as a KPI card and a small chart with a plain-words caption, placed after a section. on: false switches one off."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, month, order, hide, show, blocks, notes, selection, kpis, content, numberStrip, resyncNumbers, note, glossary, wins, drops, priorities, extraWork, dryRun }) => {
+    guarded(async ({ project, month, order, hide, show, blocks, notes, selection, searches, kpis, content, numberStrip, resyncNumbers, note, glossary, wins, drops, priorities, extraWork, dryRun }) => {
       const p = await resolveProject(project);
       const m = month ?? lastMonth();
-      const patch = Object.fromEntries(Object.entries({ order, hide, show, blocks, notes, selection, kpis, content, numberStrip, resyncNumbers, note, glossary, wins, drops, priorities, extraWork }).filter(([, v]) => v !== undefined));
+      const patch = Object.fromEntries(Object.entries({ order, hide, show, blocks, notes, selection, searches, kpis, content, numberStrip, resyncNumbers, note, glossary, wins, drops, priorities, extraWork }).filter(([, v]) => v !== undefined));
       if (!Object.keys(patch).length) throw new Error("Nothing to edit: give order, hide, show, blocks, notes, selection or kpis.");
       const r = await api("POST", `/edits?client=${q(p.id)}&month=${q(m)}`, { patch, by: "claude", dryRun: !!dryRun });
-      const changes = ["order", "hide", "show", "blocks", "notes", "selection", "kpis", "content", "numberStrip", "note", "glossary", "wins", "drops", "priorities", "extraWork"].filter((k) => JSON.stringify(r.before[k]) !== JSON.stringify(r.after[k])).map((k) => ({ field: k, before: r.before[k], after: r.after[k] }));
+      const changes = ["order", "hide", "show", "blocks", "notes", "selection", "searches", "kpis", "content", "numberStrip", "note", "glossary", "wins", "drops", "priorities", "extraWork"].filter((k) => JSON.stringify(r.before[k]) !== JSON.stringify(r.after[k])).map((k) => ({ field: k, before: r.before[k], after: r.after[k] }));
       if (resyncNumbers && JSON.stringify(r.headlineBefore) !== JSON.stringify(r.headlineAfter)) changes.push({field:"headline",before:r.headlineBefore,after:r.headlineAfter});
       const warningsLoaded = r.warningsLoaded ?? !!r.layout;
       const warnings = [...(r.layout?.warnings ?? []), ...(r.warning ? [r.warning] : []), ...(r.layoutWarning ? [r.layoutWarning] : []), ...(!warningsLoaded && !r.layoutWarning ? ["Detailed report warnings were not loaded. Read report_layout for review."] : [])];

@@ -19,6 +19,7 @@ import { JARGON, NEVER_TACTICS, plainText } from "./brand/plain.ts";
 import { KIT_GROUPS, type BrandSection } from "./brand/skin.ts";
 import { esc } from "./brand/parts.ts";
 import { defaultsProblem, mergeSelection, normaliseSelection, patchSelection, type Selection } from "./selection.ts";
+import { normaliseSearches } from "./reportSearches.ts";
 import { normaliseKpi, type KpiSpec } from "./kpi.ts";
 
 /** Every section a monthly report can carry, with its id (the ids are what a tool or a form names). Not every section is in every report: only those with data. */
@@ -170,6 +171,8 @@ export interface ReportPrefs {
   charts: { donut: boolean; bars: boolean };
   /** What each section shows by default for this client (src/lib/report/selection.ts): keywords, platforms, limits, the comparison, text overrides. */
   selection: Selection;
+  /** FIX 24: the client's report searches: the one list of searches the report SHOWS (10 to 50 of the tracked ones). Absent: every section picks its own, as before. */
+  searches?: string[];
 }
 export const DEFAULT_PREFS: ReportPrefs = { order: [], hidden: [], requirements: [], charts: { donut: true, bars: true }, selection: {} };
 
@@ -188,7 +191,7 @@ function sectionList(raw: unknown, label: string, { allowShort = false, notPinne
 export function normalisePrefs(raw: unknown, base: ReportPrefs = DEFAULT_PREFS): ReportPrefs {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Preferences are an object: { order?, hidden?, requirements?, charts? }.");
   const r = raw as Record<string, unknown>;
-  for (const k of Object.keys(r)) if (!["order", "hidden", "requirements", "charts", "selection", "settings", "content", "numberStrip", "note"].includes(k)) throw new Error(`Unknown preference "${k}": use order, hidden, requirements, charts, selection.`);
+  for (const k of Object.keys(r)) if (!["order", "hidden", "requirements", "charts", "selection", "settings", "content", "numberStrip", "note", "searches"].includes(k)) throw new Error(`Unknown preference "${k}": use order, hidden, requirements, charts, selection, searches.`);
   const out: ReportPrefs = { ...base, ...(r.settings !== undefined || base.settings ? {settings: normaliseReportSettings(r.settings ?? {}, settingsOf(base))} : {}), charts: { ...base.charts }, selection: { ...(base.selection ?? {}) } };
   if (r.note !== undefined) out.note = normaliseNote(r.note, true);
   if (r.numberStrip !== undefined) out.numberStrip = stripIds(r.numberStrip);
@@ -198,6 +201,11 @@ export function normalisePrefs(raw: unknown, base: ReportPrefs = DEFAULT_PREFS):
     const bad = defaultsProblem(patch);
     if (bad) throw new Error(bad);
     out.selection = patchSelection(out.selection, patch as never);
+  }
+  if (r.searches !== undefined) {
+    const list = r.searches === null ? [] : normaliseSearches(r.searches);
+    if (list.length) out.searches = list;
+    else delete out.searches;
   }
   if (r.order !== undefined) out.order = sectionList(r.order, "order");
   if (r.hidden !== undefined) out.hidden = sectionList(r.hidden, "hidden", { notPinned: true });
@@ -253,6 +261,8 @@ export interface DraftEdits extends ReportCards {
   notes: Record<string, SectionNote>;
   /** This draft's choices, laid over the client's defaults (src/lib/report/selection.ts). */
   selection: Selection;
+  /** FIX 24: this draft's own report searches (replaces the client's list; an empty list turns the list off for this draft). Absent: the client's list. */
+  searches?: string[];
   /** Chart / KPI blocks (src/lib/report/kpi.ts), placed after a section like a text block; switched off, never deleted. */
   kpis: KpiSpec[];
 }
@@ -277,6 +287,8 @@ export interface DraftPatch {
   notes?: Record<string, string | null>;
   /** Choices for sections: { sectionId: { include, exclude, pin, limit, devices, compare, items, size, text } }; null clears a section or a field. */
   selection?: Record<string, unknown>;
+  /** FIX 24: this draft's own report searches; null goes back to the client's list, [] turns the list off for this draft. */
+  searches?: string[] | null;
   /** Chart / KPI blocks: no id adds one, an id edits it (on: false switches it off). */
   kpis?: Record<string, unknown>[];
 }
@@ -290,7 +302,7 @@ const nextBlockId = (blocks: CustomBlock[]) => `cb${blocks.reduce((n, b) => Math
 export function applyPatch(cur: DraftEdits, raw: unknown): DraftEdits {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("A draft edit is an object: { order?, hide?, show?, blocks?, notes? }.");
   const p = raw as DraftPatch;
-  for (const k of Object.keys(p)) if (!["order", "hide", "show", "blocks", "notes", "selection", "kpis", "content", "resyncNumbers", "numberStrip", "note", "glossary", "wins", "drops", "priorities", "extraWork"].includes(k)) throw new Error(`Unknown edit "${k}": use order, hide, show, blocks, notes, selection, kpis.`);
+  for (const k of Object.keys(p)) if (!["order", "hide", "show", "blocks", "notes", "selection", "searches", "kpis", "content", "resyncNumbers", "numberStrip", "note", "glossary", "wins", "drops", "priorities", "extraWork"].includes(k)) throw new Error(`Unknown edit "${k}": use order, hide, show, blocks, notes, selection, kpis.`);
   const out: DraftEdits = { order: cur.order ? [...cur.order] : null, hide: [...cur.hide], show: [...cur.show], blocks: cur.blocks.map((b) => ({ ...b })), notes: Object.fromEntries(Object.entries(cur.notes).map(([k, v]) => [k, { ...v }])), selection: JSON.parse(JSON.stringify(cur.selection ?? {})), kpis: (cur.kpis ?? []).map((k) => ({ ...k })) };
   for (const key of ["wins", "drops", "priorities", "extraWork"] as const) Object.assign(out, {[key]:p[key] !== undefined ? cardField(key, p[key]) : cur[key]});
   out.note = p.note !== undefined ? normaliseNote(p.note) as {text:string} | undefined : cur.note;
@@ -300,6 +312,10 @@ export function applyPatch(cur: DraftEdits, raw: unknown): DraftEdits {
   if (p.content !== undefined) out.content = patchContent(cur.content, p.content, clientTextProblem);
   else if (cur.content) out.content = { ...cur.content };
   if (p.selection !== undefined) out.selection = patchSelection(out.selection, normaliseSelection(p.selection) as never);
+  if (p.searches !== undefined) {
+    if (p.searches === null) delete out.searches;
+    else out.searches = normaliseSearches(p.searches);
+  } else if (cur.searches) out.searches = [...cur.searches];
   if (p.kpis !== undefined) {
     if (!Array.isArray(p.kpis)) throw new Error("kpis is a list.");
     for (const k of p.kpis) {
@@ -367,7 +383,7 @@ export function applyPatch(cur: DraftEdits, raw: unknown): DraftEdits {
 /** Edits as stored (a row written by an older shape, or nothing) made whole. */
 export function editsOf(raw: unknown): DraftEdits {
   const r = (raw && typeof raw === "object" ? raw : {}) as Partial<DraftEdits>;
-  return { ...Object.fromEntries(["wins", "drops", "priorities", "extraWork"].filter(k => Array.isArray(r[k as keyof DraftEdits])).map(k => [k,r[k as keyof DraftEdits]])), ...(r.note ? {note:r.note} : {}), ...(r.glossary ? {glossary:r.glossary} : {}), ...(r.numberStrip ? {numberStrip:r.numberStrip} : {}), ...(r.content ? {content: r.content} : {}), selection: r.selection && typeof r.selection === "object" ? (r.selection as Selection) : {}, kpis: Array.isArray(r.kpis) ? (r.kpis as KpiSpec[]) : [], order: Array.isArray(r.order) ? r.order.map(String) : null, hide: Array.isArray(r.hide) ? r.hide.map(String) : [], show: Array.isArray(r.show) ? r.show.map(String) : [], blocks: Array.isArray(r.blocks) ? r.blocks.map((b) => ({ id: String(b.id), title: String(b.title), text: String(b.text), after: String(b.after), on: b.on !== false })) : [], notes: r.notes && typeof r.notes === "object" ? Object.fromEntries(Object.entries(r.notes).map(([k, v]) => [k, { text: String((v as SectionNote).text ?? ""), on: (v as SectionNote).on !== false }])) : {} };
+  return { ...Object.fromEntries(["wins", "drops", "priorities", "extraWork"].filter(k => Array.isArray(r[k as keyof DraftEdits])).map(k => [k,r[k as keyof DraftEdits]])), ...(r.note ? {note:r.note} : {}), ...(r.glossary ? {glossary:r.glossary} : {}), ...(r.numberStrip ? {numberStrip:r.numberStrip} : {}), ...(r.content ? {content: r.content} : {}), ...(Array.isArray(r.searches) ? { searches: r.searches.map(String) } : {}), selection: r.selection && typeof r.selection === "object" ? (r.selection as Selection) : {}, kpis: Array.isArray(r.kpis) ? (r.kpis as KpiSpec[]) : [], order: Array.isArray(r.order) ? r.order.map(String) : null, hide: Array.isArray(r.hide) ? r.hide.map(String) : [], show: Array.isArray(r.show) ? r.show.map(String) : [], blocks: Array.isArray(r.blocks) ? r.blocks.map((b) => ({ id: String(b.id), title: String(b.title), text: String(b.text), after: String(b.after), on: b.on !== false })) : [], notes: r.notes && typeof r.notes === "object" ? Object.fromEntries(Object.entries(r.notes).map(([k, v]) => [k, { text: String((v as SectionNote).text ?? ""), on: (v as SectionNote).on !== false }])) : {} };
 }
 export function prefsOf(raw: unknown): ReportPrefs {
   try {
@@ -396,6 +412,8 @@ export interface ReportCustom extends ReportCards {
   charts: { donut: boolean; bars: boolean };
   /** The client's defaults with this draft's choices laid over them. Absent: every section as built. */
   selection?: Selection;
+  /** FIX 24: the report searches the rankings table, core services, results by service and city, wins and Google pictures read (absent: no list, every section as before). */
+  reportSearches?: string[];
   /** The chart blocks switched on (their built numbers are in the report's `kpis`). */
   kpis?: KpiSpec[];
 }
@@ -407,12 +425,13 @@ export function resolveCustom(prefs: ReportPrefs, edits: DraftEdits): ReportCust
   const blocks = edits.blocks.filter((b) => b.on).map(({ id, title, text, after }) => ({ id, title, text, after }));
   const notes = Object.fromEntries(Object.entries(edits.notes).filter(([, n]) => n.on && n.text).map(([k, n]) => [k, n.text]));
   const selection = mergeSelection(prefs.selection, edits.selection);
+  const reportSearches = (edits.searches ?? prefs.searches ?? []).filter(Boolean);
   const kpis = (edits.kpis ?? []).filter((k) => k.on);
   const content = {...prefs.content, ...edits.content};
   const numberStrip = edits.numberStrip ?? prefs.numberStrip;
   const cards = {wins:edits.wins, drops:edits.drops, priorities:edits.priorities, extraWork:edits.extraWork};
-  const plain = !Object.values(cards).some(Boolean) && !numberStrip && !Object.keys(content).length && !prefs.settings && !hidden.length && !order.length && !blocks.length && !Object.keys(notes).length && prefs.charts.donut && prefs.charts.bars && !Object.keys(selection).length && !kpis.length;
-  return plain ? null : { ...cards, numberStrip, content, clientContent: prefs.content ?? {}, draftContent: edits.content ?? {}, order, hidden, blocks, notes, charts: { ...prefs.charts }, ...(prefs.settings ? { settings: settingsOf(prefs) } : {}), ...(Object.keys(selection).length ? { selection } : {}), ...(kpis.length ? { kpis } : {}) };
+  const plain = !Object.values(cards).some(Boolean) && !numberStrip && !Object.keys(content).length && !prefs.settings && !hidden.length && !order.length && !blocks.length && !Object.keys(notes).length && prefs.charts.donut && prefs.charts.bars && !Object.keys(selection).length && !reportSearches.length && !kpis.length;
+  return plain ? null : { ...cards, numberStrip, content, clientContent: prefs.content ?? {}, draftContent: edits.content ?? {}, order, hidden, blocks, notes, charts: { ...prefs.charts }, ...(prefs.settings ? { settings: settingsOf(prefs) } : {}), ...(Object.keys(selection).length ? { selection } : {}), ...(reportSearches.length ? { reportSearches } : {}), ...(kpis.length ? { kpis } : {}) };
 }
 
 // --- the page: sections in order, minus the hidden, plus notes and blocks ------------------------------------------------------------------------------

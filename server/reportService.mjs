@@ -38,7 +38,8 @@ import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
 import { PINNED, SECTION_IDS, applyPatch, editsOf, headingOf, layOut, normalisePrefs, prefsOf, resolveCustom } from "../src/lib/report/custom.ts";
 import { buildGoalsPart, normaliseGoals, suggestGoals } from "../src/lib/report/goals.ts";
 import { draftPatchOf, normaliseTemplate } from "../src/lib/report/template.ts";
-import { SUPPORTS, mergeSelection, normaliseSelection, selectionProblems } from "../src/lib/report/selection.ts";
+import { SUPPORTS, mergeSelection, normKey, normaliseSelection, selectionProblems } from "../src/lib/report/selection.ts";
+import { normaliseSearches, suggestReportSearches } from "../src/lib/report/reportSearches.ts";
 import { buildSinceReport, renderSinceHtml } from "../src/lib/report/since.ts";
 import { buildYearReport, renderYearHtml } from "../src/lib/report/year.ts";
 import { buildPortfolio, portfolioRow, renderPortfolioHtml } from "../src/lib/report/portfolio.ts";
@@ -403,13 +404,13 @@ export function createReportService({ store, vault, buildFor, available = null, 
     return p;
   }
   /** The default builder: the same code the MCP's report used, run inside the server on the vault's tables. */
-  async function defaultBuild(p, month, { preparedBy, share = null, hidden = [], selection = {}, kpis = [], shareAt = null, aiInReport = true } = {}) {
+  async function defaultBuild(p, month, { preparedBy, share = null, hidden = [], selection = {}, kpis = [], shareAt = null, aiInReport = true, reportSearches = null } = {}) {
     const { reportFor } = await import("../mcp/tools/clientReport.mjs");
     const { readTables, clearTableCache } = await import("../mcp/vaultWrite.mjs");
     // A report is built from the vault as it is now, not from a table read a moment ago (the Work Log was just written by the evidence run).
     clearTableCache();
     const { tables } = await readTables(TABLES);
-    return reportFor({ ...p, reportSettings: settingsOf(prefsFor(p.id)), domain: projectDomain(p) ?? undefined }, { month, today: await ownerDate(), preparedBy, tables, withResults: true, share, hidden, selection, kpis, shareAt, aiInReport });
+    return reportFor({ ...p, reportSettings: settingsOf(prefsFor(p.id)), domain: projectDomain(p) ?? undefined }, { month, today: await ownerDate(), preparedBy, tables, withResults: true, share, hidden, selection, kpis, shareAt, aiInReport, reportSearches });
   }
   const make = buildFor ?? defaultBuild;
   // One bounded, version-checked set of reporting tables per read phase; writes stay outside the reused phase.
@@ -831,7 +832,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       const resolved = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
       // The stored Share of market snapshot of any month (a chart block reads two); only what is stored, never taken here.
       const shareAt = async (m) => { const one = await shareWithSettings(clientId, m, store.marketShare.get(clientId, m)?.snapshot ?? null); return aiInReport ? one : withoutPlaces(one, AI_PLACES); };
-      const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden, selection: { ...resolved?.selection, rankings: { ...resolved?.selection?.rankings, devices: reportDevices(settingsOf(prefsFor(clientId))) } }, kpis: resolved?.kpis ?? [], shareAt, aiInReport });
+      const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden, selection: { ...resolved?.selection, rankings: { ...resolved?.selection?.rankings, devices: reportDevices(settingsOf(prefsFor(clientId))) } }, kpis: resolved?.kpis ?? [], shareAt, aiInReport, reportSearches: resolved?.reportSearches ?? null });
       // FIX 17 stage 5: every work item the client would read (finished this month, or a next priority) needs its own client line; the build says which and stops.
       await requireClientLines(p, built);
       const contextTables=(await vault.read(["servicePage","trackedKeyword"]))?.tables??{};
@@ -1086,6 +1087,43 @@ export function createReportService({ store, vault, buildFor, available = null, 
     return { dryRun: false, before, after: next, redrawn };
   }
 
+  // --- FIX 24: report searches (the one list of searches a client's report shows; src/lib/report/reportSearches.ts) -----------------------------------------------------
+  /** The client's tracked searches: active, tracking on. */
+  async function trackedSearches(clientId) {
+    const rows = (await vault.read(["trackedKeyword"]))?.tables?.trackedKeyword ?? [];
+    return rows.filter((k) => k && k.projectId === clientId && k.status !== "retired" && k.track !== false && k.query).map((k) => String(k.query));
+  }
+  /** The saved list, the draft's own list, and the suggestion for a month (read-only: nothing is built, saved or spent). */
+  async function searchesRead({ clientId, month, size }) {
+    if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
+    const p = await project(clientId);
+    const tracked = await trackedSearches(clientId);
+    let report = store.get(clientId, month, { body: true })?.report ?? null;
+    const stored = !!report;
+    if (!report) {
+      try { report = await make(p, month, {}); } catch { report = null; }
+    }
+    const tables = (await vault.read(["servicePage"]))?.tables ?? {};
+    const core = (tables.servicePage ?? []).filter((x) => x && x.projectId === clientId && x.core === true);
+    const services = core.length
+      ? core.map((x) => ({ name: x.name, main: x.mainKeyword ?? null, queries: [...(x.keywords ?? [])] }))
+      : (report?.setup?.services ?? []).map((x) => ({ name: x.name, main: x.query ?? null, queries: x.queries ?? [] }));
+    const suggestion = suggestReportSearches({ services, rows: report?.rankings?.keywords ?? [], tracked, size: size ?? undefined });
+    return { month, saved: prefsFor(clientId).searches ?? [], draft: editsFor(clientId, month).searches ?? null, tracked: tracked.length, suggestion, ...(stored ? {} : { note: "No report is stored for this month; the suggestion reads a fresh read of the stored checks (nothing was saved)." }) };
+  }
+  /** Save (or, with an empty list, clear) the client's report searches. Every search must be a tracked search; any unknown one refuses the whole call. */
+  async function saveSearches({ clientId, searches, by = "owner", dryRun = false }) {
+    let list;
+    try { list = normaliseSearches(searches ?? []); } catch (e) { throw bad(400, "bad-prefs", String(e?.message || e)); }
+    const tracked = await trackedSearches(clientId);
+    const byKey = new Map(tracked.map((t) => [normKey(t), t]));
+    const unknown = list.filter((x) => !byKey.has(normKey(x)));
+    if (unknown.length) throw bad(400, "unknown-searches", `Not saved. These are not tracked searches for this client: ${unknown.map((x) => `"${x}"`).join(", ")}. A report shows only searches RankLens tracks (list_tracked_keywords reads them).`);
+    const named = list.map((x) => byKey.get(normKey(x)));
+    const r = await savePrefs({ clientId, prefs: { searches: named }, by, dryRun });
+    return { dryRun: r.dryRun, before: r.before.searches ?? [], after: r.after.searches ?? [], ...(r.drafts ? { drafts: r.drafts } : {}), ...(r.redrawn ? { redrawn: r.redrawn } : {}) };
+  }
+
   /** Change a DRAFT: its order, hidden sections, notes under sections, custom blocks. An approved report refuses (Locked). */
   // Validation may await external reads after taking the draft snapshot. Queue
   // edits for the same draft so a later save cannot overwrite an earlier one.
@@ -1119,6 +1157,12 @@ export function createReportService({ store, vault, buildFor, available = null, 
       after = applyPatch(before, patch);
     } catch (e) {
       throw bad(400, "bad-edit", String(e?.message || e));
+    }
+    // FIX 24: a draft's own report searches must be tracked searches too.
+    if (Array.isArray(patch?.searches) && patch.searches.length) {
+      const have = new Set((await trackedSearches(clientId)).map(normKey));
+      const unknown = after.searches.filter((x) => !have.has(normKey(x)));
+      if (unknown.length) throw bad(400, "unknown-searches", `Not saved. These are not tracked searches for this client: ${unknown.map((x) => `"${x}"`).join(", ")}.`);
     }
     // A date or a scan must exist, and a before and an after must be the same grid: checked against the stored checks and scans.
     const sel = patch?.selection ? normaliseSelection(patch.selection) : null;
@@ -1500,6 +1544,16 @@ export function createReportService({ store, vault, buildFor, available = null, 
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         return sendJson(res, 200, { ok: true, ...(await layoutRead({ clientId: client, month })) }), true;
       }
+      if (req.method === "GET" && p === "/api/reports/searches") {
+        if (!client) throw bad(400, "client-required", "?client=<project id> is required");
+        const sz = url.searchParams.get("size");
+        return sendJson(res, 200, { ok: true, ...(await searchesRead({ clientId: client, month: month || (await ownerDate()).slice(0, 7), size: sz == null || sz === "" ? null : Number(sz) })) }), true;
+      }
+      if (req.method === "POST" && p === "/api/reports/searches") {
+        if (!client) throw bad(400, "client-required", "?client=<project id> is required");
+        const b = await readJsonBody(req, 40_000);
+        return sendJson(res, 200, { ok: true, ...(await saveSearches({ clientId: client, searches: b.searches, by: whoOf(b), dryRun: b.dryRun === true })) }), true;
+      }
       if (req.method === "POST" && (p === "/api/reports/prefs" || p === "/api/reports/edits" || p === "/api/reports/goals")) {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 40_000);
@@ -1698,6 +1752,8 @@ export function createReportService({ store, vault, buildFor, available = null, 
     saveTemplate,
     applyTemplate,
     savePrefs,
+    searchesRead,
+    saveSearches,
     editDraft,
     setGoals,
     shared,

@@ -53,7 +53,7 @@ const lastMonth = () => prevMonth(isoDay(Date.now()).slice(0, 7));
 /** The client's own time zone (FIX 21 item 1): the same one the server's rankings read uses. */
 const zoneOfClient = (p, tracked = []) => clientZone({ ga4: p.ga4, homePoint: p.homePoint, locations: [...tracked.filter((k) => k.projectId === p.id && k.status === "active" && k.track !== false).map((k) => k.location), ...(p.cities ?? [])] }).zone;
 
-async function localFor(p, month, tracked = [], selection = null) {
+async function localFor(p, month, tracked = [], selection = null, searches = null) {
   const id = encodeURIComponent(p.id);
   // The owner's main (money) searches are drawn first as map grid pictures (at most 4; each one stored scan, read free).
   const main = tracked.filter((k) => k.projectId === p.id && k.tier === "money" && k.status !== "retired").map((k) => String(k.query));
@@ -67,7 +67,7 @@ async function localFor(p, month, tracked = [], selection = null) {
       gridScan: (scanId) => market(`grid/scan?client=${id}&id=${encodeURIComponent(scanId)}`),
     },
     // FIX 23: the default grids are the client's scheduled ones (a saved selection still wins); the shop's own name is never a grid
-    { month, main, selection, zone, rules: gridRulesOf(p) },
+    { month, main, selection, zone, rules: gridRulesOf(p), searches },
   );
   local.shots = (
     await Promise.all(
@@ -114,7 +114,7 @@ async function gbpFor(p, month, enc = encodeURIComponent) {
 }
 
 /** One client's report from the tables already read. */
-export async function reportFor(p, { month, today, preparedBy, tables, withResults, share = null, hidden = [], selection = {}, kpis = [], shareAt = null, aiInReport = true }) {
+export async function reportFor(p, { month, today, preparedBy, tables, withResults, share = null, hidden = [], selection = {}, kpis = [], shareAt = null, aiInReport = true, reportSearches = null }) {
   let reportSettings = p.reportSettings;
   if (!reportSettings) {
     const body = await soft(async () => (await authedFetch(`/api/reports/settings?client=${encodeURIComponent(p.id)}`)).json());
@@ -149,7 +149,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   }
   // The monthly report's rank outcomes use the same device as its rankings and market share.
   let workNotes;
-  const local = await localFor(p, month, tables.trackedKeyword || [], selection.mapGrid ?? null);
+  const local = await localFor(p, month, tables.trackedKeyword || [], selection.mapGrid ?? null, reportSearches);
   // The tracked keywords at the start of the month against the end, and notable changes in Google's results (the market store; nothing when it isn't there).
   let rankings = null, firstLook = null;
   let marketChanges = [];

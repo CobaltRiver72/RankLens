@@ -333,7 +333,7 @@ export const isHiddenGridNote = (n: string) => /^Map grid for ".*" hidden: /.tes
 /** Read every local source a client has; one that is missing or fails is left out (the rest of the report stands). */
 export async function readLocalInput(
   f: { grid?: () => Promise<unknown>; gbp?: () => Promise<unknown>; shots?: () => Promise<unknown>; /** One scan with its spots (`/api/market/grid/scan`), for the pictures. */ gridScan?: (id: string) => Promise<unknown> },
-  o: { month?: string; /** The client's own time zone (FIX 21 item 1). */ zone?: string | null; /** The owner's main searches, drawn first. */ main?: readonly string[]; /** The map grid section's choices. */ selection?: SectionSelection | null; /** FIX 23: the client's grid schedule and names (gridRulesOf): the default grids are the scheduled ones. */ rules?: GridRules | null } = {},
+  o: { month?: string; /** The client's own time zone (FIX 21 item 1). */ zone?: string | null; /** The owner's main searches, drawn first. */ main?: readonly string[]; /** The map grid section's choices. */ selection?: SectionSelection | null; /** FIX 23: the client's grid schedule and names (gridRulesOf): the default grids are the scheduled ones. */ rules?: GridRules | null; /** FIX 24: the report searches; the Google pictures are those of listed searches only (cut before the newest 6 are taken). */ searches?: readonly string[] | null } = {},
 ): Promise<ReportLocalInput> {
   const safe = async <T>(fn: (() => Promise<unknown>) | undefined, map: (x: never) => T, empty: T): Promise<T> => {
     if (!fn) return empty;
@@ -395,7 +395,8 @@ export async function readLocalInput(
     for (const g of got) if (g) gridPictures.push(g);
   }
   if (o.month) for (const h of hidden) notes.push(hiddenGridNote(h.keyword, o.month, h.sameDay));
-  return { grid, gbp, shots, ...(o.zone ? { zone: o.zone } : {}), ...(gridPictures.length ? { gridPictures } : {}), ...(notes.length ? { notes } : {}), ...(hiddenGrids.length ? { hiddenGrids } : {}), ...(pickedScanIds ? { pickedScanIds } : {}) };
+  const listedShots = o.searches?.length ? shots.filter((x) => (o.searches as readonly string[]).some((q) => normKey(q) === normKey(x.keyword))) : shots;
+  return { grid, gbp, shots: listedShots, ...(o.zone ? { zone: o.zone } : {}), ...(gridPictures.length ? { gridPictures } : {}), ...(notes.length ? { notes } : {}), ...(hiddenGrids.length ? { hiddenGrids } : {}), ...(pickedScanIds ? { pickedScanIds } : {}) };
 }
 
 /** The last day of the report's month, as a time (ms, end of that UTC day). */

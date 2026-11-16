@@ -3,7 +3,8 @@ import { recountAiKeywordsPart } from "./aiSearch.ts";
 // map grid rows) are filtered, pinned and limited. The report's own data is never changed: this makes a copy for the page, so a choice can be taken back. Pure.
 
 import type { ClientReport } from "./monthly.ts";
-import { normKey, type SectionSelection } from "./selection.ts";
+import { normKey, type SectionSelection, type Selection } from "./selection.ts";
+import { listedOf } from "./reportSearches.ts";
 
 /** `include` (when given) keeps only those; `exclude` drops those; `pin` moves those first; `limit` keeps the first N. Matching is on `key(item)` (case and spacing ignored). */
 export function pick<T>(items: readonly T[], sel: SectionSelection | undefined, key: (t: T) => string | string[]): T[] {
@@ -22,14 +23,16 @@ export const linkKey = (l: { vendor: string; target: string }) => `${l.vendor} -
 
 /** A copy of the report with the choices applied (the same object when there are none). */
 export function applySelection(r: ClientReport): ClientReport {
-  const sel = r.custom?.selection;
-  if (!sel || !Object.keys(sel).length) return r;
+  const listed = listedOf(r);
+  const sel: Selection = r.custom?.selection ?? {};
+  if (!Object.keys(sel).length && !listed) return r;
   const out: ClientReport = { ...r };
   if (r.local?.grid && (sel.mapGrid || sel.mapGrid === undefined)) {
     const g = sel.mapGrid;
     out.local = { ...r.local, grid: { ...r.local.grid, rows: pick(r.local.grid.rows, g, (x) => x.keyword), pictures: pick(r.local.grid.pictures, g, (x) => x.keyword), ...(g?.size ? { size: g.size } : {}) } };
   }
-  if (r.local?.shots?.length && sel.googleShots) out.local = { ...(out.local ?? r.local), shots: pick(r.local.shots, sel.googleShots, (x) => x.keyword) };
+  // FIX 24: with report searches set, the Google pictures are those of listed searches only.
+  if (r.local?.shots?.length && (sel.googleShots || listed)) out.local = { ...(out.local ?? r.local), shots: pick(r.local.shots, sel.googleShots, (x) => x.keyword).filter((x) => !listed || listed.has(normKey(x.keyword))) };
   if (r.ai && sel.ai) {
     const platforms=pick(r.ai.platforms,sel.ai,x=>[x.label,x.platform]);
     const scope=`Competitor names, cited pages and sources retain the full saved sample of ${r.ai.runs} readable answers across all checked tools. Platform choices change only the tool rows and their summary.`;
