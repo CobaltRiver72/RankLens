@@ -320,7 +320,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
   /** The choices that change what is READ when a report is built (dates, scans, chart blocks): a change in them takes a rebuild; the rest is only redrawn. */
   const builtWithOf = (clientId, month) => {
     const r = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
-    return { reportVersion: REPORT_POLICY_VERSION, release:REPORT_RELEASE_ID, presentationVersion:REPORT_PRESENTATION_VERSION, settings: settingsOf(prefsFor(clientId)), rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
+    return { reportVersion: REPORT_POLICY_VERSION, release:REPORT_RELEASE_ID, presentationVersion:REPORT_PRESENTATION_VERSION, settings: settingsOf(prefsFor(clientId)), rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [], /* FIX 24: the Google pictures are cut by the list when the report is built; only present when a list is set, so existing drafts are not rebuilt */ ...(r?.reportSearches ? { reportSearches: r.reportSearches } : {}) };
   };
   async function publicationOptions(clientId) {
     const tables=(await vault.read(['prRelease','syndication']))?.tables;
@@ -1108,7 +1108,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const services = core.length
       ? core.map((x) => ({ name: x.name, main: x.mainKeyword ?? null, queries: [...(x.keywords ?? [])] }))
       : (report?.setup?.services ?? []).map((x) => ({ name: x.name, main: x.query ?? null, queries: x.queries ?? [] }));
-    const suggestion = suggestReportSearches({ services, rows: report?.rankings?.keywords ?? [], tracked, size: size ?? undefined });
+    const suggestion = suggestReportSearches({ services, rows: report?.rankings?.cohortKeywords ?? report?.rankings?.keywords ?? [], tracked, size: size ?? undefined });
     return { month, saved: prefsFor(clientId).searches ?? [], draft: editsFor(clientId, month).searches ?? null, tracked: tracked.length, suggestion, ...(stored ? {} : { note: "No report is stored for this month; the suggestion reads a fresh read of the stored checks (nothing was saved)." }) };
   }
   /** Save (or, with an empty list, clear) the client's report searches. Every search must be a tracked search; any unknown one refuses the whole call. */

@@ -101,6 +101,33 @@ const html = (r: ClientReport) => renderReportHtml(r);
   ok("core services: the service's listed search, else the row is left out");
 }
 
+// --- 2. a market whose own search is not listed uses another listed search of the same service and city ---
+{
+  const r0 = serviceReport();
+  const src = r0.rankings!.keywords.find((k) => k.keyword === "window tint naples")!;
+  const twin = { ...src, keyword: "window tinting naples", google: { start: 7, end: 5 }, measurements: { ...src.measurements!, google: { ...src.measurements!.google, value: 5 } } } as never;
+  const r = withList({ ...r0, rankings: { ...r0.rankings!, keywords: [...r0.rankings!.keywords, twin] } as never }, ["window tinting naples", "ppf naples"]);
+  const one = marketRank(r, r.marketShare!.markets[0]);
+  assert.equal(one.keyword, "window tinting naples", "the market's own search (window tint naples) is not listed: the listed one of that service and city");
+  assert.equal(one.google.text, "#5");
+  const L = printedLines(html(r)), res = sectionOf(L, /Search results/);
+  assert.ok(res.includes("Window Tinting") && !res.includes("Ceramic Coating"), "the row is there for the listed search; the unlisted service has none");
+  ok("results by service and city: a listed search of the same service and city stands in for the market's own");
+}
+
+// --- 6. a listed search whose phone check was set aside while an earlier phone check outside the month was clean ---
+{
+  const ID = { domain: "client.example" };
+  const loc = "Naples,Florida,United States";
+  const chk = (device: string, day: string, rank: number | null, extra: Record<string, unknown> = {}) => ({ keyword: "edge tint", location: loc, device, checkedAt: Date.parse(`${day}T15:00:00Z`), items: rank == null ? [{ type: "organic", rankGroup: 1, domain: "other.example" }] : [{ type: "organic", rankGroup: rank, domain: "client.example" }], ...extra });
+  const part = buildRankings([chk("mobile", "2026-09-20", 3), chk("mobile", "2026-10-28", null, { asideAt: Date.parse("2026-11-03T00:00:00Z") }), chk("desktop", "2026-10-20", 5)] as never, [], ID, "2026-10", { selection: { devices: ["mobile"] } });
+  const row = part?.keywords.find((k) => k.keyword === "edge tint");
+  // a clean computer check of the month stands in (never "Not in top 20"); if the builder drops the search instead it is left out, never printed as not found
+  if (row) assert.ok(row.google.end === 5 || row.measurements?.google.reason === "No clean reading", `edge: ${JSON.stringify(row.measurements?.google)}`);
+  else console.log("    (note) a search with a September phone check, an aside October phone check and a clean October computer check has NO row: it is left out of the table");
+  ok("set-aside edge case checked");
+}
+
 // --- 2. the Google pictures ---
 {
   const shot = (keyword: string) => ({ keyword, location: null, searchedOn: "2026-10-20", sha256: keyword.replace(/\W/g, "").padEnd(8, "0") });

@@ -105,6 +105,15 @@ try {
   assert.deepEqual((await call("report_searches", base)).draftOverride, ["ppf naples"]);
   await call("edit_report_draft", { ...base, searches: null });
   assert.equal((await call("report_searches", base)).draftOverride, null);
+  // the built draft obeys the list: only the listed search is a row, and it comes back when the list is cleared
+  const rows = async () => (await call("client_report", base)).html;
+  const before = await rows();
+  assert.match(before, /window tint naples/, "without a list both searches are rows");
+  await call("set_report_searches", { ...base, searches: ["ppf naples"], confirm: true });
+  const listedHtml = await rows();
+  assert.doesNotMatch(listedHtml, /window tint naples/, "an unlisted search is not in the draft");
+  assert.match(listedHtml, /ppf naples/);
+  await call("set_report_searches", { ...base, searches: ["ppf naples", "window tint naples"], confirm: true });
   // clear
   const cleared = await call("set_report_searches", { ...base, searches: [], confirm: true });
   assert.equal(cleared.wrote, true);
