@@ -16,7 +16,7 @@
 // GET  /api/market/checks/one?[client=]&id=                       one stored check by id (any state), without its results
 // POST /api/market/checks/aside?client=&id=&aside=1|0[&reason=]   set one Google check (organic or map) aside, or bring it back. Kept, never deleted; asideAt/asideReason/asideBy; logged. Every read drops set-aside checks unless includeSetAside=1.
 // GET  /api/market/checks/broken?[client=]&from=&to=[&kind=]       DRY RUN: the checks the broken-check rule would set aside (Google reported 0 results, most results other states' shops), each with why; and the ones held back
-// POST /api/market/checks/aside-broken?[client=]&from=&to=[&confirm=1]  body { ids? }: without confirm=1 the same list; with it, set those aside (asideBy "auto"). Running it twice sets nothing twice.
+// POST /api/market/checks/aside-broken?[client=]&from=&to=[&confirm=1]  body { ids?, reason? }: with ids = an EXACT list read from the store (shop found = skipped with its rank; setAside + alreadyAside + skippedShopFound + notInStore + failed = ids given; a dry run without confirm=1 says what each id would do). Without ids: the FIX 23 out-of-area rule (dry run unless confirm=1). Running it twice sets nothing twice.
 // POST /api/market/checks/reread-goto?[client=]&from=&to=[&confirm=1]   FREE re-read of stored results wrapped as google.com/goto?url=...: the site each points to, and the client's rank before and after. Without confirm=1 only the list.
 // POST /api/market/recover-checks[?confirm=1]      FREE: Google checks bought but lost (errored, task id kept, last 29 days): read again by task id and stored as good checks. Without confirm=1 only the count.
 //
@@ -105,7 +105,7 @@ import { createGeocoder } from "./geocode.mjs";
 import { gbpCompare, gbpGap, keywordsOf } from "./gbpTracker.mjs";
 import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
 import { eligibleLatest } from "./eligibleLatest.mjs";
-import { findBrokenChecks, rereadGoto, setBrokenAside } from "./serpAside.mjs";
+import { applyCheckIds, findBrokenChecks, rereadGoto, setBrokenAside } from "./serpAside.mjs";
 import { rescoreScans } from "./gridRescore.mjs";
 import { clientCid } from "../src/lib/client/listingId.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
@@ -116,6 +116,7 @@ import { marketSnapshot, specFromQuery } from "./snapshotData.mjs";
 import { reviewStats } from "../src/lib/gbp/tracking.ts";
 import { gaveUpOf, scanSummary } from "./gridScanner.mjs";
 import { fromMcp, priceOfEstimate } from "./paidConfirm.mjs";
+import { openPlaceLookup } from "./outOfArea.mjs";
 import { areaView } from "./areaShops.mjs";
 import { areaLabel, worthPerMonth } from "../src/lib/volumes/volumes.ts";
 import { monthlyShotsCost, normalizeReportShots, pickForSet, shotsCost } from "../src/lib/shots/shots.ts";
@@ -168,6 +169,8 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
   /** ?kind=maps reads the map pack checks (Google Maps' businesses), ?kind=finder the Local Finder lists; the default is the Google results page. */
   const kindOf = (url) => (["maps", "finder"].includes(url.searchParams.get("kind")) ? url.searchParams.get("kind") : "organic");
   /** Which competitor-linking sites are spam, and which sites the client already has links from (server/competitorSpam.mjs). Tests may replace it. */
+  let placesP = null;
+  const placesLookup = () => (placesP ??= openPlaceLookup());
   const spamFor = competitorSpam ?? (readTables ? createCompetitorSpam({ readTables }) : null);
   /** The client's competitors: the ones chosen for it and the ones chosen on its active keywords, one list (src/lib/market/pullSchedule.ts). */
   async function competitorList(clientId) {
@@ -284,6 +287,11 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         const tables = readTables ? await readTables(["project"]) : {};
         return Object.fromEntries((tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && (!client || x.id === client)).map((x) => [x.id, projectDomain(x)]).filter(([, d]) => d));
       };
+      /** project id → { domain, homePoint } for the clients a range covers: the broken-check rule's pin and shop-found guard. */
+      const projectsOf = async () => {
+        const tables = readTables ? await readTables(["project"]) : {};
+        return Object.fromEntries((tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && (!client || x.id === client)).map((x) => [x.id, { domain: projectDomain(x), homePoint: x.homePoint ?? null }]));
+      };
       /** Put the vault's latest row for each of these keywords back to the newest check that still counts (a set-aside check must not stay "latest" there). */
       const repairLatest = async (rows) => {
         if (!scheduler?.repairLatest) return null;
@@ -310,17 +318,26 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
       }
       if (req.method === "GET" && p === "/api/market/checks/broken") {
         const { from, to } = rangeOf();
-        return sendJson(res, 200, { ok: true, ...findBrokenChecks(store, { project: client, from, to, kind: kindOf(url) }) }), true;
+        const places = await placesLookup();
+        if (!places.ok) return sendJson(res, 503, { ok: false, code: "no-places", message: `The places database is not available: ${places.reason}` }), true;
+        return sendJson(res, 200, { ok: true, ...findBrokenChecks(store, { project: client, from, to, kind: kindOf(url), places, projects: await projectsOf() }) }), true;
       }
       if (req.method === "POST" && p === "/api/market/checks/aside-broken") {
-        const { from, to } = rangeOf();
         const body = await readBody(req);
-        const found = findBrokenChecks(store, { project: client, from, to, kind: kindOf(url) });
-        const ids = Array.isArray(body?.ids) ? body.ids.map(String) : null;
-        // The ids a person named may include held-back checks (0 results reported, not clearly out of state): picking one by hand sets it aside too.
-        const list = ids ? [...found.found, ...found.heldBack].filter((f) => ids.includes(f.checkId)) : found.found;
-        if (url.searchParams.get("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, ...found, found: list, wouldSetAside: list.length }), true;
-        const r = setBrokenAside(store, list, { by: "auto", at: now() });
+        const confirm = url.searchParams.get("confirm") === "1";
+        // An EXACT id list (a reviewed dry run): each id is read from the store directly, not through the detector; the shop-found guard and the reconciliation are in applyCheckIds.
+        if (Array.isArray(body?.ids) && body.ids.length) {
+          const domains = Object.fromEntries(Object.entries(await projectsOf()).map(([id, v]) => [id, v.domain]));
+          const r = applyCheckIds(store, body.ids.map(String), { domains, reason: typeof body.reason === "string" ? body.reason : undefined, by: fromMcp(req) ? "claude" : "you", at: now(), dryRun: !confirm });
+          const vault = confirm && r.applied.length ? await repairLatest(r.applied) : null;
+          return sendJson(res, 200, { ok: true, exact: true, ...r, ...(vault ? { vault } : {}) }), true;
+        }
+        const { from, to } = rangeOf();
+        const places = await placesLookup();
+        if (!places.ok) return sendJson(res, 503, { ok: false, code: "no-places", message: `The places database is not available: ${places.reason}` }), true;
+        const found = findBrokenChecks(store, { project: client, from, to, kind: kindOf(url), places, projects: await projectsOf() });
+        if (!confirm) return sendJson(res, 200, { ok: true, dryRun: true, ...found, wouldSetAside: found.found.length }), true;
+        const r = setBrokenAside(store, found.found, { by: "auto", at: now() });
         const vault = await repairLatest(r.rows);
         return sendJson(res, 200, { ok: true, dryRun: false, ...r, scanned: found.scanned, heldBack: found.heldBack, ...(vault ? { vault } : {}) }), true;
       }

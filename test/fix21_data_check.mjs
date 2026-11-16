@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { openMarketStore } from "../server/marketStore.mjs";
 import { findBrokenChecks, rereadGoto, setBrokenAside } from "../server/serpAside.mjs";
+import { openPlaceLookup } from "../server/outOfArea.mjs";
 import { rescoreScans } from "../server/gridRescore.mjs";
 import { zeroResultsVerdict } from "../src/lib/serp/suspect.ts";
 import { unwrapGoto, wrappedDomain } from "../src/lib/serp/goto.ts";
@@ -34,7 +35,12 @@ function check(o) {
   return id;
 }
 const GOOD = org([[1, "rival.example", "Rival PPF Naples, FL"], [2, "client.example", "Client Auto"], [3, "other.example", "Other Shop Naples"]]);
-const OUT_OF_STATE = org([[1, "a.example", "Elite Wraps Dallas, TX"], [2, "b.example", "Max Tint Phoenix, AZ"], [3, "c.example", "Pro PPF Atlanta, GA"], [4, "d.example", "Local Shop Naples, FL"]]);
+const OUT_OF_STATE = org([[1, "a.example", "Elite Wraps Dallas, TX"], [2, "b.example", "Max Tint Phoenix, AZ"], [3, "c.example", "Pro PPF Atlanta, GA"], [4, "e.example", "Boston Wraps, Boston, MA"], [5, "f.example", "Seattle PPF, Seattle, WA"], [6, "g.example", "Denver Tint Denver, CO"], [7, "d.example", "Local Shop Naples, FL"]]);
+// FIX 23: the broken-check rule reads distance from the shop pin; these clients sit in Naples FL and their website is client.example.
+const places = await openPlaceLookup();
+const NAPLES_PIN = { lat: 26.1420, lng: -81.7948, source: "gbp", confirmedAt: 1 };
+const projects = { p2: { domain: "client.example", homePoint: NAPLES_PIN }, p3: { domain: "client.example", homePoint: NAPLES_PIN } };
+const THREE_OUT = org([[1, "a.example", "Elite Wraps Dallas, TX"], [2, "b.example", "Max Tint Phoenix, AZ"], [3, "c.example", "Pro PPF Atlanta, GA"], [4, "d.example", "Local Shop Naples, FL"]]);
 
 // --- 1. set aside ---------------------------------------------------------------------------------------------------------------------------------------------------
 {
@@ -117,40 +123,40 @@ const OUT_OF_STATE = org([[1, "a.example", "Elite Wraps Dallas, TX"], [2, "b.exa
     check({ id: `ok-p2-${d}`, project: "p2", keyword: "window tint naples", device: "desktop", at: Date.parse("2026-10-28T15:00:00Z") + d * DAY, items: GOOD, resultsCount: 50000 });
   }
   check({ id: "b-p3", project: "p3", keyword: "ppf near me", at: Date.parse("2026-10-30T15:00:00Z"), items: OUT_OF_STATE, resultsCount: 0 });
-  check({ id: "held-p3", project: "p3", keyword: "ceramic near me", at: Date.parse("2026-10-30T16:00:00Z"), items: GOOD, resultsCount: 0 });
+  check({ id: "held-p3", project: "p3", keyword: "ceramic near me", at: Date.parse("2026-10-30T16:00:00Z"), items: THREE_OUT, resultsCount: 0 });
   const from = Date.parse("2026-10-28T00:00:00Z");
   const to = Date.parse("2026-10-31T23:59:59Z");
-  const dry = findBrokenChecks(store, { from, to });
+  const dry = findBrokenChecks(store, { places, projects, from, to });
   assert.equal(dry.found.length, 5, "all four days of the streak (the third and fourth are not 'accepted') plus the other client's");
   assert.deepEqual(dry.byClient, { p2: 4, p3: 1 });
-  assert.deepEqual(dry.heldBack.map((x) => x.checkId), ["held-p3"]);
+  assert.deepEqual(dry.heldBack.filter((x) => x.client !== "p1").map((x) => x.checkId), ["held-p3"], "3 of 10 out of area: held for a person (p1 has no pin in this test: its checks are held too)");
   const row = dry.found.find((x) => x.checkId === "b-p3");
   assert.deepEqual([row.client, row.keyword, row.device, row.day], ["p3", "ppf near me", "mobile", "2026-10-30"]);
-  assert.match(row.why, /0 results/);
+  assert.match(row.why, /more than 60 miles/);
   assert.equal(store.checkAsideCount(), 0, "a dry run (find) writes nothing");
-  assert.equal(findBrokenChecks(store, { project: "p2", from, to }).found.length, 4, "one client");
+  assert.equal(findBrokenChecks(store, { places, projects, project: "p2", from, to }).found.length, 4, "one client");
   ok("findBrokenChecks lists every broken check with client, keyword, device, day and why; held-back apart; the dry run writes nothing");
 
   // A ZIP check: its location name carries no state; the client's other checks say Florida.
   check({ id: "zip-p2", project: "p2", keyword: "tint 34102", location: "34102,United States", at: Date.parse("2026-10-30T12:00:00Z"), items: OUT_OF_STATE, resultsCount: 0 });
-  const withZip = findBrokenChecks(store, { project: "p2", from, to });
-  assert.ok(withZip.found.some((x) => x.checkId === "zip-p2"), "a check with no state in its location is read against the state of the client's other checks");
-  assert.equal(withZip.found.find((x) => x.checkId === "zip-p2").why.includes("not Florida"), true);
+  const withZip = findBrokenChecks(store, { places, projects, project: "p2", from, to });
+  assert.ok(withZip.found.some((x) => x.checkId === "zip-p2"), "a check whose location is a ZIP is measured from the shop pin, not from a state name");
+  assert.match(withZip.found.find((x) => x.checkId === "zip-p2").pin, /shop pin/);
   store.db.prepare("DELETE FROM serp_item WHERE check_id = 'zip-p2'").run();
   store.db.prepare("DELETE FROM serp_check WHERE id = 'zip-p2'").run();
   const only = setBrokenAside(store, dry.found, { by: "auto", at: T0, ids: ["b-p2-0", "b-p3"] });
   assert.equal(only.setAside, 2);
   assert.equal(store.checkById("b-p3").asideBy, "auto");
-  assert.match(store.checkById("b-p3").asideReason, /0 results/);
+  assert.match(store.checkById("b-p3").asideReason, /more than 60 miles/);
   const all = setBrokenAside(store, dry.found, { by: "auto", at: T0 + 1 });
   assert.equal(all.setAside, 3);
   assert.equal(all.alreadyAside, 2, "running it twice sets nothing twice");
-  assert.equal(findBrokenChecks(store, { from, to }).found.length, 0, "a second run finds nothing new");
+  assert.equal(findBrokenChecks(store, { places, projects, from, to }).found.length, 0, "a second run finds nothing new");
   assert.equal(store.latest("p2").length, 1, "p2's broken mobile checks are all out; only its good desktop keyword is left");
   assert.equal(store.latest("p2")[0].keyword, "window tint naples");
   // A late check stored for the same days (recover_lost_checks) is found by a later run.
   check({ id: "b-p2-late", project: "p2", keyword: "wrap near me", at: Date.parse("2026-10-29T20:00:00Z"), items: OUT_OF_STATE, resultsCount: 0 });
-  assert.deepEqual(findBrokenChecks(store, { from, to }).found.map((x) => x.checkId), ["b-p2-late"]);
+  assert.deepEqual(findBrokenChecks(store, { places, projects, from, to }).found.map((x) => x.checkId), ["b-p2-late"]);
   ok("confirm sets exactly the chosen ids aside (auto), is idempotent, and a later run picks up checks stored afterwards");
 }
 
