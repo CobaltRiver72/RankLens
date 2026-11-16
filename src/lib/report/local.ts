@@ -146,6 +146,8 @@ export function newerScan(s: ReportGridScan, cur: ReportGridScan | undefined, mo
     const sched = (x: ReportGridScan) => x.source === "schedule";
     // (a scheduled scan that found the shop nowhere while the same month's rescan found it is the broken-batch pattern: the rescan stands)
     const nowhere = (x: ReportGridScan) => x.metrics?.foundAt === 0 && (x.metrics?.points ?? 0) > 0;
+    // (a RankLens scan of the month is used over a BrightLocal import of the same keyword; the import stands only when it is the only scan)
+    if ((s.source === "brightlocal") !== (cur.source === "brightlocal")) return s.source === "brightlocal" ? cur : s;
     if (sched(s) !== sched(cur) && s.source !== "brightlocal" && cur.source !== "brightlocal") {
       const [sc, other] = sched(s) ? [s, cur] : [cur, s];
       return nowhere(sc) && !nowhere(other) ? other : sc;
@@ -241,6 +243,10 @@ export function hiddenGridsOf(scans: readonly ReportGridScan[], month: string, m
     const at = s.finishedAt ?? s.startedAt;
     const proven = badDays.get(day(at, zone));
     if (!proven || out.some((h) => h.scanId === s.id) || !(s.metrics?.foundAt === 0 && s.metrics.points > 0) || at >= nextStart) continue;
+    // FIX 21 (Kalraj): a 0% that a later scan of the very same grid CONFIRMS (that one found the shop nowhere too) is real, not part of the broken batch: it is a valid baseline and is shown
+    // (SoFlo "window tint near me": 0% in October, 0% in November).
+    const confirmed = scans.some((l) => norm(l.keyword) === norm(s.keyword) && (l.finishedAt ?? l.startedAt) >= nextStart && l.metrics?.foundAt === 0 && (l.metrics?.points ?? 0) > 0 && !gridMismatch(l as never, s as never) && near(l.center, s.center));
+    if (confirmed) continue;
     out.push({ keyword: s.keyword, scanId: s.id, scannedOn: day(at, zone), laterId: proven.laterId, laterOn: proven.laterOn, sameDay: true });
   }
   return out;

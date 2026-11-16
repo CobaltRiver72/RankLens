@@ -144,7 +144,7 @@ const organic = (rank: number | null) => (rank == null ? [] : [{ type: "organic"
   assert.equal(fine.google.end, 4, "phone first");
   // a set-aside phone check with no computer check that day: not read (no false 'Not in top 20')
   const none = buildRankings([chk("mobile", d("2026-10-29"), null, { asideAt: 1 })], [], ID, "2026-10", { selection: { devices: ["mobile"] } });
-  assert.ok(!none || none.keywords.length === 0, "a set-aside check is never read");
+  assert.ok(none && none.keywords.length === 1 && none.keywords[0].google.end == null && none.keywords[0].measurements?.google.state !== "measured", "a set-aside check is never read: the row has no rank");
   // a phone check on another day does not borrow a computer check from a day with a good phone check
   const two = go([chk("mobile", d("2026-10-27"), 6), chk("mobile", d("2026-10-29"), 3), chk("desktop", d("2026-10-30"), 1)]);
   assert.equal(two.google.end, 3, "the computer check of a day with no broken phone check is not mixed in");
@@ -231,6 +231,69 @@ const organic = (rank: number | null) => (rank == null ? [] : [{ type: "organic"
   assert.equal(chooseCycles(eve, { month: "2026-10" }).byPlatform.chatgpt.cycleAt, T("2026-10-12"), "UTC: the 1 Nov cycle is not October's");
   assert.equal(chooseCycles(eve, { month: "2026-10", zone: "America/New_York" }).byPlatform.chatgpt.cycleAt, T("2026-11-01", 0) + 1800000, "the client's October includes it");
   ok("item 6: each tool reads its newest FULL cycle of the month (a half-read one is skipped); selection.ai.cycle picks a day; the cycle month is the client's");
+}
+
+// --- Kalraj's decisions ---
+{
+  // 2. broken on BOTH devices: "No clean reading", never "Not in top 20", and out of the page-1 % denominator
+  const d = (day: string, h = 16) => Date.parse(`${day}T${h}:00:00Z`);
+  const chk = (kw: string, device: string, at: number, rank: number | null, extra: Record<string, unknown> = {}) => ({ keyword: kw, location: "Buffalo,New York,United States", device, checkedAt: at, depth: 20, items: organic(rank), ...extra });
+  const roster = [{ query: "ppf near me" }, { query: "tint buffalo" }, { query: "wrap buffalo" }];
+  const rk = buildRankings([chk("ppf near me", "mobile", d("2026-10-29"), null, { asideAt: 5 }), chk("ppf near me", "desktop", d("2026-10-29", 17), null, { asideAt: 5 }), chk("tint buffalo", "mobile", d("2026-10-29"), 2), chk("wrap buffalo", "mobile", d("2026-10-29"), 40)], [], ID, "2026-10", { selection: { devices: ["mobile"] }, trackedRoster: roster })!;
+  const row = rk.keywords.find((k) => k.keyword === "ppf near me")!;
+  assert.ok(row, "the search keeps its row");
+  assert.equal(positionText(row.google.end, row.measurements?.google, row.computerRead !== false), "No clean reading");
+  assert.notEqual(positionText(row.google.end, row.measurements?.google, row.computerRead !== false), "Not in top 20");
+  assert.equal(rk.summary.googleChecked, 2, "the broken search is out of the denominator");
+  assert.equal(rk.summary.googleMissing, 1);
+  assert.equal(rk.summary.googlePage1Now, 1, "and out of the page-1 count");
+  assert.equal(mapReadRows(rk).some((k) => k.keyword === "ppf near me"), false, "and out of the map top-3 denominator");
+  // one device still clean: that reading is used (no placeholder)
+  const one = buildRankings([chk("ppf near me", "mobile", d("2026-10-29"), null, { asideAt: 5 }), chk("ppf near me", "desktop", d("2026-10-29", 17), 3)], [], ID, "2026-10", { selection: { devices: ["mobile"] } })!;
+  assert.equal(one.keywords[0].google.end, 3);
+  // the page
+  const base = buildReport(monthlyInput());
+  const withRow = { ...base, rankings: { ...rk, primaryDevice: "mobile" as const } } as ClientReport;
+  const lines = printedLines(renderReportHtml(withRow));
+  assert.ok(lines.includes("No clean reading"));
+  assert.ok(!lines.some((l, i) => l === "ppf near me" && /^Not in top/.test(lines[i + 1] ?? "")));
+  ok("decision 2: a search broken on both devices reads 'No clean reading' and counts in no percentage");
+}
+{
+  // 1. a RankLens scan beats a BrightLocal import of the same grid in the month; BrightLocal stands only when it is the only scan
+  const at = (d: string) => Date.parse(`${d}T18:00:00Z`);
+  const mk = (id: string, d: string, source: string, size = 7): ReportGridScan => ({ id, keyword: "ppf near me", size, spacingMiles: 2, startedAt: at(d) - 60_000, finishedAt: at(d), status: "done", source, metrics: { points: size * size, shareTop3: 50, avgRank: 5, foundAt: 30 } }) as never;
+  const own = mk("own", "2026-10-20", "schedule"), bl = mk("bl", "2026-10-28", "brightlocal", 11), manual = mk("man", "2026-10-15", "manual");
+  assert.equal(pickGridKeywords([own, bl], "2026-10")[0].id, "own", "even though the import is newer");
+  assert.equal(pickGridKeywords([bl, own], "2026-10")[0].id, "own");
+  assert.equal(pickGridKeywords([manual, bl], "2026-10")[0].id, "man", "a one-off RankLens scan also beats the import");
+  assert.equal(pickGridKeywords([bl], "2026-10")[0].id, "bl", "the only scan: the import is used (and labelled)");
+  assert.equal(pickGridKeywords([own, mk("bl9", "2026-09-28", "brightlocal", 11)], "2026-10")[0].id, "own");
+  ok("decision 1: a RankLens scan of the month is used over a BrightLocal import of the same keyword; the import only when it is the only scan");
+}
+{
+  // 3. SoFlo "window tint near me": a 0% that no later scan contradicts is a valid baseline and is shown; only a proven-bad one is hidden
+  const at = (d: string) => Date.parse(`${d}T18:00:00Z`);
+  const mk = (id: string, kw: string, d: string, found: number, share: number, o: Partial<ReportGridScan> = {}): ReportGridScan => ({ id, keyword: kw, size: 7, spacingMiles: 1, startedAt: at(d) - 60_000, finishedAt: at(d), status: "done", source: "schedule", metrics: { points: 49, shareTop3: share, avgRank: null, foundAt: found }, ...o }) as never;
+  const oct0 = mk("oct0", "window tint near me", "2026-10-28", 0, 0);
+  // November's scan of the same grid also found nothing: the 0% is real, not hidden
+  const nov0 = mk("nov0", "window tint near me", "2026-11-10", 0, 0);
+  assert.deepEqual(hiddenGridsOf([oct0, nov0], "2026-10"), []);
+  // no later scan at all: shown
+  assert.deepEqual(hiddenGridsOf([oct0], "2026-10"), []);
+  // a later scan of the same grid found the shop: proven bad, hidden
+  const novFound = mk("novf", "window tint near me", "2026-11-10", 70, 40);
+  assert.equal(hiddenGridsOf([oct0, novFound], "2026-10").length, 1);
+  // the same-day rule does not hide a 0% that a later scan of that grid confirms (SoFlo)
+  const soflo = mk("sf", "window tint near me", "2026-10-28", 0, 0), sofloNov = mk("sfn", "window tint near me", "2026-11-09", 0, 0), pf = mk("pf", "ppf near me", "2026-10-28", 0, 0), pfNov = mk("pfn", "ppf near me", "2026-11-09", 60, 30);
+  assert.deepEqual(hiddenGridsOf([soflo, sofloNov, pf, pfNov], "2026-10").map((h) => h.keyword), ["ppf near me"], "the proven-bad grid is hidden; the confirmed 0% is shown");
+  // a 0% on the same day as a proven-bad one is hidden too
+  const sameDay = mk("sd", "ppf near me", "2026-10-28", 0, 0);
+  assert.equal(hiddenGridsOf([oct0, novFound, sameDay], "2026-10").length, 2);
+  // a 0% on a different day than the proven-bad one stays
+  const otherDay = mk("od", "ppf near me", "2026-10-20", 0, 0);
+  assert.deepEqual(hiddenGridsOf([oct0, novFound, otherDay], "2026-10").map((h) => h.scanId), ["oct0"]);
+  ok("decision 3: a 0% grid is hidden only when proven bad (a later scan of that grid found the shop) or on the same day as one; a 0% a later scan confirms is shown");
 }
 
 console.log("report_fix21_check: all passed");

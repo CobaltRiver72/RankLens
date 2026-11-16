@@ -10,6 +10,7 @@ import { normalizeDomain } from "../projectDomain.ts";
 import { normKey, type SectionSelection } from "./selection.ts";
 import { dayIn, monthWindow } from "./clientZone.ts";
 import { THIN_ANSWER_MIN } from "../grid/metrics.ts";
+import { CLEAN_READING } from "./measurement.ts";
 
 export interface RankCheck {
   keyword: string;
@@ -228,6 +229,15 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
   const gPos=(c:RankCheck)=>readable(c)?googlePosition(c.items,id.domain):null;
   const mPos=(c:RankCheck)=>readable(c)?mapPosition(c.items,id):null;
   const rows: KeywordRank[] = [];
+  // FIX 21 (Kalraj's decision): a search whose checks of a kind (Google, map) in the month are ALL set aside as broken, on every device, reads "No clean reading": never "Not in top 20" (there was a
+  // result, it was broken) and never "Not checked". Such a reading stays out of the page-1 %, the map top-3 % and the visibility, which count only rows with a measured or not-found reading.
+  const allAside = (cs: readonly RankCheck[]) => {
+    const m = new Map<string, RankCheck[]>();
+    for (const c of cs) if (c.checkedAt >= b.start && c.checkedAt <= b.end) m.set(keyOf(c), [...(m.get(keyOf(c)) ?? []), c]);
+    return new Map([...m].filter(([, v]) => v.every((c) => c.asideAt != null)));
+  };
+  const asideOrganic = allAside(organic), asideMaps = allAside(maps);
+  const cleanReading = (c: RankCheck): Measurement => ({ state: "insufficient-sample", value: null, at: c.checkedAt, depth: c.depth, reason: CLEAN_READING });
   const dayOf = (ms: number) => dayIn(ms, opts.zone);
   /** The last check made on a day. */
   const onDay = (cs: RankCheck[] | undefined, d: string) => [...(cs ?? [])].reverse().find((c) => dayOf(c.checkedAt) === d) ?? null;
@@ -280,7 +290,7 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
       ...(ph ? { phone: { start: ph.start ? gPos(ph.start) : null, end: gPos(ph.end) }, phoneMeasurement:reading(ph.end,gPos(ph.end)) } : {}),
       ...(startMs != null ? { since: { checked: !!(s0 || sp || sm), google: s0 ? gPos(s0) : null, phone: sp ? gPos(sp) : null, map: sm ? mPos(sm) : null, googleChecked:!!s0, mapChecked:!!sm } } : {}),
       googleComparable: !!o?.start, mapComparable: !!m?.start,
-      measurements: {google:reading(o?.end, o ? gPos(o.end) : null), map:mapReading(m?.end,m ? mPos(m.end) : null)},
+      measurements: {google:!o&&asideOrganic.has(key)?cleanReading(asideOrganic.get(key)![0]):reading(o?.end, o ? gPos(o.end) : null), map:!m&&asideMaps.has(key)?cleanReading(asideMaps.get(key)![0]):mapReading(m?.end,m ? mPos(m.end) : null)},
       mapRead: !!m && readable(m.end) && !thinMap(m.end, mPos(m.end)),
       computerRead: !!o && readable(o.end),
       checkedOn: { computer: o ? dayOf(o.end.checkedAt) : null, phone: ph ? dayOf(ph.end.checkedAt) : null },
@@ -289,6 +299,21 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
       startAt: o?.start?.checkedAt ?? m?.start?.checkedAt ?? null,
       endAt: Math.max(o?.end.checkedAt ?? 0, m?.end.checkedAt ?? 0, ph?.end.checkedAt ?? 0),
     });
+  }
+  {
+    const have = new Set(rows.map((r) => `${String(r.keyword).toLowerCase()}|${String(r.location ?? "").toLowerCase()}`));
+    for (const [key, cs] of [...asideOrganic, ...asideMaps]) {
+      const kw = normKey(key.split("|")[0]);
+      if (have.has(key) || (include && !include.has(kw)) || exclude.has(kw)) continue;
+      have.add(key);
+      const last = [...cs].sort((x, y) => y.checkedAt - x.checkedAt)[0];
+      rows.push({
+        keyword: last.keyword, checkedFrom: typeof last.checkedFrom === "string" ? last.checkedFrom : last.checkedFrom?.label ?? last.location ?? "Location not recorded", location: last.location ?? null,
+        google: { start: null, end: null }, map: { start: null, end: null }, googleComparable: false, mapComparable: false,
+        measurements: { google: cleanReading(last), map: { state: "not-checked-in-period", value: null } }, mapRead: false, computerRead: false,
+        checkedOn: { computer: null, phone: null }, dates: { before: null, after: dayOf(last.checkedAt) }, comparable: false, startAt: null, endAt: last.checkedAt,
+      } as KeywordRank);
+    }
   }
   const narrowed = !opts.cohortPass && !!(sel.include?.length || sel.exclude?.length || sel.limit || sel.compare || sel.items);
   // Section choices affect rows and comparison dates, never the standard monthly cohort.

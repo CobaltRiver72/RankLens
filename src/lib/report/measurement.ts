@@ -1,6 +1,8 @@
 /** Shared report measurement contract. Missing evidence is never a numeric zero. */
 export const CALCULATION_VERSION = '2026-11-06-reporting-v3';
 export type DataState = 'measured' | 'checked-not-found' | 'not-checked-in-period' | 'unread' | 'failed' | 'stale' | 'disconnected' | 'insufficient-sample' | 'not-applicable';
+/** FIX 21: the reason text of a reading whose every check was set aside as broken. */
+export const CLEAN_READING = 'No clean reading';
 export interface Measurement { state: DataState; value: number | null; at?: number; depth?: number; reason?: string }
 export interface ReadingScope { checkedAt: number; keyword?: string; location?: string | null; device?: string | null; source?: string; checkedFrom?: unknown; status?:string }
 const key = (v: unknown) => typeof v === 'object' ? JSON.stringify(v) : String(v ?? '').toLowerCase().trim();
