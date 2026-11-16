@@ -8,6 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { comparableScans } from "./gridPicture.ts";
+import { dayIn, monthWindow } from "./clientZone.ts";
 import { esc as brandEsc } from "./brand/parts.ts";
 import { TO_CONFIRM } from "./brand/plain.ts";
 import { suppressNewReviews } from "./reviewQuality.ts";
@@ -70,6 +71,8 @@ export interface ReportLocalInput {
   notes?: string[];
   /** The keywords of grids left out of the report (see `hiddenGridsOf`): their scan of the month found the shop nowhere, a later scan of the same grid found it. Every other grid still shows. */
   hiddenGrids?: string[];
+  /** The client's own time zone the month was cut in (FIX 21 item 1); absent: UTC, as before. */
+  zone?: string;
 }
 
 export interface LocalGridRow {
@@ -90,9 +93,11 @@ export interface LocalSections {
   grid: null | { rows: LocalGridRow[]; note: string; pictures: ReportGridPicture[]; month?: string; size?: "small" | "medium" | "large" };
   gbp: null | { asOf: string; rows: LocalGbpRow[]; hasPaid: boolean; summary: string[] };
   shots: { keyword: string; location: string | null; searchedOn: string; sha256: string; dataUri?: string }[];
+  /** The client's own time zone the month was cut in (FIX 21 item 1); a report built before has none. */
+  zone?: string;
 }
 
-const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const day = (ms: number, zone?: string | null) => dayIn(ms, zone);
 
 // --- from the server's answers (the app and the MCP read the same routes) -----------------------------------------------------
 
@@ -125,28 +130,57 @@ export function fromGbpApi(r: { asOf?: number; hasMaps?: boolean; table?: { rows
 export const fromShotsApi = (r: { shots?: readonly { keyword: string; location: string | null; checkedAt: number; sha256: string }[] } | null | undefined): ReportShot[] =>
   (r?.shots ?? []).map((s) => ({ keyword: s.keyword, location: s.location, checkedAt: s.checkedAt, sha256: s.sha256 }));
 
-/** The most keywords drawn as grid pictures in the monthly report. */
-export const MAX_GRID_PICTURES = 4;
+/** FIX 21 item 2: no default cap: every grid the client has for the month is drawn (it was the first 4, which dropped core-service and weak grids and skewed the grid %, Strongest/Weakest and visibility). A report's own `limit` still caps. */
+export const MAX_GRID_PICTURES = 99;
 
 const finishedBy = (s: ReportGridScan, end: number) => (s.status === "done" || s.status === "partial") && !!s.metrics && s.metrics.points > 0 && (s.finishedAt ?? s.startedAt) <= end;
 const norm = (k: string) => k.trim().toLowerCase().replace(/\s+/g, " ");
+/**
+ * FIX 21 item 2: of one grid's scans, the one the month's report reads. The newest, except that when the month has both a SCHEDULED scan and a one-off (manual or Claude) rescan
+ * of it, the scheduled one stands: a one-off rescan is the owner testing, and reading it as the month would show false drops next month (Huncho 65/65/37% vs scheduled 35/37/12%).
+ */
+export function newerScan(s: ReportGridScan, cur: ReportGridScan | undefined, month: string, zone?: string | null): ReportGridScan {
+  if (!cur) return s;
+  const at = (x: ReportGridScan) => x.finishedAt ?? x.startedAt;
+  if (day(at(s), zone).slice(0, 7) === month && day(at(cur), zone).slice(0, 7) === month) {
+    const sched = (x: ReportGridScan) => x.source === "schedule";
+    // (a scheduled scan that found the shop nowhere while the same month's rescan found it is the broken-batch pattern: the rescan stands)
+    const nowhere = (x: ReportGridScan) => x.metrics?.foundAt === 0 && (x.metrics?.points ?? 0) > 0;
+    // (a RankLens scan of the month is used over a BrightLocal import of the same keyword; the import stands only when it is the only scan)
+    if ((s.source === "brightlocal") !== (cur.source === "brightlocal")) return s.source === "brightlocal" ? cur : s;
+    if (sched(s) !== sched(cur) && s.source !== "brightlocal" && cur.source !== "brightlocal") {
+      const [sc, other] = sched(s) ? [s, cur] : [cur, s];
+      return nowhere(sc) && !nowhere(other) ? other : sc;
+    }
+  }
+  return at(s) > at(cur) ? s : cur;
+}
 
 /**
  * The scans to draw: each keyword's newest finished scan on or before the month's end; the owner's main searches first (in the order given), then the rest by their share
  * of the top 3; at most `max`.
  */
-export function pickGridKeywords(scans: readonly ReportGridScan[], month: string, main: readonly string[] = [], max = MAX_GRID_PICTURES): ReportGridScan[] {
-  const end = monthEnd(month);
+export function pickGridKeywords(scans: readonly ReportGridScan[], month: string, main: readonly string[] = [], max = MAX_GRID_PICTURES, zone?: string | null): ReportGridScan[] {
+  const end = monthEnd(month, zone);
   const newest = new Map<string, ReportGridScan>();
   for (const s of scans) {
     if (!finishedBy(s, end)) continue;
-    const cur = newest.get(norm(s.keyword));
-    if (!cur || (s.finishedAt ?? s.startedAt) > (cur.finishedAt ?? cur.startedAt)) newest.set(norm(s.keyword), s);
+    newest.set(norm(s.keyword), newerScan(s, newest.get(norm(s.keyword)), month, zone));
   }
   const mainAt = new Map(main.map((k, i) => [norm(k), i]));
   return [...newest.values()]
     .sort((a, b) => (mainAt.get(norm(a.keyword)) ?? 999) - (mainAt.get(norm(b.keyword)) ?? 999) || (b.metrics!.shareTop3 ?? 0) - (a.metrics!.shareTop3 ?? 0) || a.keyword.localeCompare(b.keyword))
     .slice(0, max);
+}
+
+/**
+ * FIX 21 item 2: the grids a report draws by default: every grid SCANNED IN THE MONTH (newest scan of each keyword, the scheduled one when the month also has a one-off rescan), the owner's
+ * main searches first. A keyword last scanned in an older month is not drawn as if it were this month's; a client with no scan in the month keeps the old reading (the newest scans, at most 4).
+ */
+export function pickMonthGrids(scans: readonly ReportGridScan[], month: string, main: readonly string[] = [], zone?: string | null): ReportGridScan[] {
+  const all = pickGridKeywords(scans, month, main, 999, zone);
+  const cur = all.filter((s) => day(s.finishedAt ?? s.startedAt, zone).slice(0, 7) === month);
+  return cur.length ? cur : all.slice(0, 4);
 }
 
 export interface GridPick {
@@ -158,12 +192,12 @@ export interface GridPick {
  * The grids to draw under the report's choices (src/lib/report/selection.ts): the keywords included (default: every keyword's newest scan on or before the month's end),
  * minus the excluded, the pinned first, at most `limit` (default 4, at most 8). A keyword's own "after" scan replaces its newest; its own "before" scan replaces the one before.
  */
-export function pickGridPairs(scans: readonly ReportGridScan[], month: string, main: readonly string[] = [], sel: SectionSelection | null | undefined = null): GridPick[] {
-  const limit = Math.min(sel?.limit ?? MAX_GRID_PICTURES, 8);
-  const base = pickGridKeywords(scans, month, main, 999);
+export function pickGridPairs(scans: readonly ReportGridScan[], month: string, main: readonly string[] = [], sel: SectionSelection | null | undefined = null, zone?: string | null): GridPick[] {
+  const limit = sel?.limit ?? MAX_GRID_PICTURES;
+  const base = pickGridKeywords(scans, month, main, 999, zone);
   const byId = new Map(scans.map((s) => [s.id, s]));
   const chosen = new Map<string, GridPick>();
-  const want = sel?.include?.length ? sel.include.map(normKey) : base.map((s) => normKey(s.keyword));
+  const want = sel?.include?.length ? sel.include.map(normKey) : pickMonthGrids(scans, month, main, zone).map((s) => normKey(s.keyword));
   for (const kw of want) {
     const item = sel?.items?.[kw];
     const named = item?.after ? byId.get(item.after) : undefined;
@@ -191,26 +225,29 @@ export interface HiddenGrid {
  * The grids of a month that cannot be trusted: a keyword whose newest scan of the month found the shop at 0 points while a later scan of the same grid (same keyword,
  * source, size, spacing and centre, finished after the month) found it. Only that keyword is hidden; every other grid of the month is shown as before.
  */
-export function hiddenGridsOf(scans: readonly ReportGridScan[], month: string, main: readonly string[] = []): HiddenGrid[] {
-  const [y, m] = month.split("-").map(Number);
-  const nextStart = Date.UTC(y, m, 1);
+export function hiddenGridsOf(scans: readonly ReportGridScan[], month: string, main: readonly string[] = [], zone?: string | null): HiddenGrid[] {
+  const nextStart = monthWindow(month, zone).end + 1;
   const near = (a?: { lat: number; lng: number }, b?: { lat: number; lng: number }) => !a || !b || (Math.abs(a.lat - b.lat) < 1e-4 && Math.abs(a.lng - b.lng) < 1e-4);
   const out: HiddenGrid[] = [];
-  for (const s of pickGridKeywords(scans, month, main, 999)) {
+  for (const s of pickGridKeywords(scans, month, main, 999, zone)) {
     const at = s.finishedAt ?? s.startedAt;
-    if (!(s.metrics?.foundAt === 0 && s.metrics.points > 0) || day(at).slice(0, 7) !== month || at >= nextStart) continue;
+    if (!(s.metrics?.foundAt === 0 && s.metrics.points > 0) || day(at, zone).slice(0, 7) !== month || at >= nextStart) continue;
     const later = scans.find((l) => norm(l.keyword) === norm(s.keyword) && (l.finishedAt ?? l.startedAt) >= nextStart && (l.metrics?.foundAt ?? 0) > 0 && !gridMismatch(l as never, s as never) && near(l.center, s.center));
-    if (later) out.push({ keyword: s.keyword, scanId: s.id, scannedOn: day(at), laterId: later.id, laterOn: day(later.finishedAt ?? later.startedAt) });
+    if (later) out.push({ keyword: s.keyword, scanId: s.id, scannedOn: day(at, zone), laterId: later.id, laterOn: day(later.finishedAt ?? later.startedAt, zone) });
   }
   // A scan that found the shop nowhere on a day when other scans are PROVEN wrong (a later scan found the shop) is left out too, even with no
   // later re-scan of its own: it is the same broken batch (DecoTinting, 30 Oct 2026: 7 scans at 0%, 5 re-scanned and found). It would otherwise
   // show the client a map where their shop appears nowhere.
   const badDays = new Map(out.map((h) => [h.scannedOn, h]));
-  if (badDays.size) for (const s of pickGridKeywords(scans, month, main, 999)) {
+  if (badDays.size) for (const s of pickGridKeywords(scans, month, main, 999, zone)) {
     const at = s.finishedAt ?? s.startedAt;
-    const proven = badDays.get(day(at));
+    const proven = badDays.get(day(at, zone));
     if (!proven || out.some((h) => h.scanId === s.id) || !(s.metrics?.foundAt === 0 && s.metrics.points > 0) || at >= nextStart) continue;
-    out.push({ keyword: s.keyword, scanId: s.id, scannedOn: day(at), laterId: proven.laterId, laterOn: proven.laterOn, sameDay: true });
+    // FIX 21 (Kalraj): a 0% that a later scan of the very same grid CONFIRMS (that one found the shop nowhere too) is real, not part of the broken batch: it is a valid baseline and is shown
+    // (SoFlo "window tint near me": 0% in October, 0% in November).
+    const confirmed = scans.some((l) => norm(l.keyword) === norm(s.keyword) && (l.finishedAt ?? l.startedAt) >= nextStart && l.metrics?.foundAt === 0 && (l.metrics?.points ?? 0) > 0 && !gridMismatch(l as never, s as never) && near(l.center, s.center));
+    if (confirmed) continue;
+    out.push({ keyword: s.keyword, scanId: s.id, scannedOn: day(at, zone), laterId: proven.laterId, laterOn: proven.laterOn, sameDay: true });
   }
   return out;
 }
@@ -224,7 +261,7 @@ export const isHiddenGridNote = (n: string) => /^Map grid for ".*" hidden: /.tes
 /** Read every local source a client has; one that is missing or fails is left out (the rest of the report stands). */
 export async function readLocalInput(
   f: { grid?: () => Promise<unknown>; gbp?: () => Promise<unknown>; shots?: () => Promise<unknown>; /** One scan with its spots (`/api/market/grid/scan`), for the pictures. */ gridScan?: (id: string) => Promise<unknown> },
-  o: { month?: string; /** The owner's main searches, drawn first. */ main?: readonly string[]; /** The map grid section's choices. */ selection?: SectionSelection | null } = {},
+  o: { month?: string; /** The client's own time zone (FIX 21 item 1). */ zone?: string | null; /** The owner's main searches, drawn first. */ main?: readonly string[]; /** The map grid section's choices. */ selection?: SectionSelection | null } = {},
 ): Promise<ReportLocalInput> {
   const safe = async <T>(fn: (() => Promise<unknown>) | undefined, map: (x: never) => T, empty: T): Promise<T> => {
     if (!fn) return empty;
@@ -243,17 +280,29 @@ export async function readLocalInput(
   const gridPictures: ReportGridPicture[] = [];
   const notes: string[] = [];
   // Grids left out first, so a grid that stays takes the picture slot a left-out one would have used.
-  const hidden = o.month ? hiddenGridsOf(grid, o.month, o.main ?? []) : [];
+  const hidden = o.month ? hiddenGridsOf(grid, o.month, o.main ?? [], o.zone) : [];
   const hiddenGrids = hidden.map((h) => h.keyword);
   const left = new Set(hiddenGrids.map(norm));
   const pickable = left.size ? grid.filter((s) => !left.has(norm(s.keyword))) : grid;
   const detail = f.gridScan;
   if (detail && o.month && grid.length) {
     const byId = new Map(grid.map((s) => [s.id, s]));
-    const picks = o.selection ? pickGridPairs(pickable, o.month, o.main ?? [], o.selection) : pickGridKeywords(pickable, o.month, o.main ?? []).map((s): GridPick => ({ after: s }));
+    const picked = o.selection ? pickGridPairs(pickable, o.month, o.main ?? [], o.selection, o.zone) : pickMonthGrids(pickable, o.month, o.main ?? [], o.zone).map((s): GridPick => ({ after: s }));
+    // FIX 21 item 2: the "before" of a grid is the scheduled scan of the month before when that month also had a one-off rescan (the server's own "previous" is simply the scan just before, which
+    // would make next month show October's one-off rescan as the starting point and a false drop). A choice of the report's own (beforeId) is left alone.
+    const picks = picked.map((pk): GridPick => {
+      if (pk.beforeId) return pk;
+      const monthOfScan = (x: ReportGridScan) => day(x.finishedAt ?? x.startedAt, o.zone).slice(0, 7);
+      const afterMonth = monthOfScan(pk.after);
+      const earlier = grid.filter((x) => norm(x.keyword) === norm(pk.after.keyword) && finishedBy(x, Number.MAX_SAFE_INTEGER) && monthOfScan(x) < afterMonth && !gridMismatch(pk.after as never, x as never));
+      if (!earlier.length) return pk;
+      const lastMonth = earlier.map(monthOfScan).sort().pop()!;
+      const pref = earlier.filter((x) => monthOfScan(x) === lastMonth).reduce<ReportGridScan | undefined>((cur, x) => newerScan(x, cur, lastMonth, o.zone), undefined);
+      return pref && pref.id !== pk.after.previousId ? { ...pk, beforeId: pref.id } : pk;
+    });
     const got = await Promise.all(
       picks.map(async (pk) => {
-        let pic = await safe(() => detail(pk.after.id), (d) => pictureFromDetail(d as GridDetailIn), null as ReportGridPicture | null);
+        let pic = await safe(() => detail(pk.after.id), (d) => pictureFromDetail(d as GridDetailIn, o.zone), null as ReportGridPicture | null);
         if (pic && o.selection?.items?.[normKey(pk.after.keyword)]?.after) pic = { ...pic, chosen: true };
         if (!pic || !pk.beforeId) return pic;
         // The report's choice of a before scan: the same grid as the after (size, spacing, source), or it is not drawn and the reviewer is told why.
@@ -263,28 +312,25 @@ export async function readLocalInput(
           notes.push(`Map grid "${pk.after.keyword}": the chosen before scan was not drawn. ${why}`);
           return { ...pic, before: null };
         }
-        const before = await safe(() => detail(pk.beforeId!), (d) => scanOfDetail(d as GridDetailIn), null);
+        const before = await safe(() => detail(pk.beforeId!), (d) => scanOfDetail(d as GridDetailIn, o.zone), null);
         return { ...pic, before };
       }),
     );
     for (const g of got) if (g) gridPictures.push(g);
   }
   if (o.month) for (const h of hidden) notes.push(hiddenGridNote(h.keyword, o.month, h.sameDay));
-  return { grid, gbp, shots, ...(gridPictures.length ? { gridPictures } : {}), ...(notes.length ? { notes } : {}), ...(hiddenGrids.length ? { hiddenGrids } : {}) };
+  return { grid, gbp, shots, ...(o.zone ? { zone: o.zone } : {}), ...(gridPictures.length ? { gridPictures } : {}), ...(notes.length ? { notes } : {}), ...(hiddenGrids.length ? { hiddenGrids } : {}) };
 }
 
 /** The last day of the report's month, as a time (ms, end of that UTC day). */
-const monthEnd = (month: string) => {
-  const [y, m] = month.split("-").map(Number);
-  return Date.UTC(y, m, 1) - 1;
-};
+const monthEnd = (month: string, zone?: string | null) => monthWindow(month, zone).end;
 
 /**
  * The report's local sections. Map grid: each keyword's newest finished scan on or before the month's end (at most 5, the best share of the top 3
  * last), against the scan before it. Profile: the client and up to four of the businesses it is compared with. (What the AIs said is its own section: src/lib/ai/report.ts.)
  */
 export function buildLocalSections(i: ReportLocalInput, month: string): LocalSections {
-  const end = monthEnd(month);
+  const zone = i.zone ?? null,end = monthEnd(month, zone);
   // --- map grid ---
   let grid: LocalSections["grid"] = null;
   const hidden = new Set((i.hiddenGrids ?? []).map(norm));
@@ -294,30 +340,28 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
     const byId = new Map((i.grid ?? []).map((s) => [s.id, s]));
     const newest = new Map<string, ReportGridScan>();
     for (const s of scans) {
-      const cur = newest.get(s.keyword);
-      if (!cur || (s.finishedAt ?? s.startedAt) > (cur.finishedAt ?? cur.startedAt)) newest.set(s.keyword, s);
+      newest.set(s.keyword, newerScan(s, newest.get(s.keyword), month, zone));
     }
     const rows: LocalGridRow[] = [...newest.values()]
       .sort((a, b) => (b.metrics!.shareTop3 ?? 0) - (a.metrics!.shareTop3 ?? 0) || a.keyword.localeCompare(b.keyword))
-      .slice(0, 5)
       .map((s) => {
         const prev = s.previousId ? byId.get(s.previousId) : undefined;
-        const usable = prev && prev.metrics && prev.metrics.points > 0 && (prev.status === "done" || prev.status === "partial") && day(prev.finishedAt??prev.startedAt).slice(0,7)<day(s.finishedAt??s.startedAt).slice(0,7) && prev.size===s.size && prev.spacingMiles===s.spacingMiles && (prev.depth??20)===(s.depth??20) && (prev.source??"own")===(s.source??"own") && JSON.stringify(prev.center??null)===JSON.stringify(s.center??null) ? prev : undefined;
+        const usable = prev && prev.metrics && prev.metrics.points > 0 && (prev.status === "done" || prev.status === "partial") && day(prev.finishedAt??prev.startedAt, zone).slice(0,7)<day(s.finishedAt??s.startedAt, zone).slice(0,7) && prev.size===s.size && prev.spacingMiles===s.spacingMiles && (prev.depth??20)===(s.depth??20) && (prev.source??"own")===(s.source??"own") && JSON.stringify(prev.center??null)===JSON.stringify(s.center??null) ? prev : undefined;
         return {
           keyword: s.keyword,
-          scannedOn: day(s.finishedAt ?? s.startedAt),
+          scannedOn: day(s.finishedAt ?? s.startedAt, zone),
           spots: s.metrics!.points,
           gridText: `${s.size} × ${s.size} spots, ${s.spacingMiles} mile${s.spacingMiles === 1 ? "" : "s"} apart`,
           shareTop3: s.metrics!.shareTop3,
           shareTop3Before: usable?.metrics?.shareTop3 ?? null,
-          beforeOn: usable ? day(usable.finishedAt ?? usable.startedAt) : null,
+          beforeOn: usable ? day(usable.finishedAt ?? usable.startedAt, zone) : null,
           avgRank: s.metrics!.avgRank,
           foundAt: s.metrics!.foundAt,
         };
       });
     // The pictures the caller read (main searches first, at most 4), none of a scan made after the month.
     // (A scan the report's choices name by id is drawn even when it is later than the month's end.)
-    const pictures = shown.filter((p) => p.chosen || p.now.day <= day(end)).slice(0, 8);
+    const pictures = shown.filter((p) => p.chosen || p.now.day <= day(end, zone));
     grid = { rows, pictures, month, note: "Each scan checks Google Maps from a grid of spots around the shop, so it shows how visible the shop is across the area, not from one address." };
   }
 
@@ -345,9 +389,9 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
     .filter((s) => s.checkedAt <= end)
     .sort((a, b) => b.checkedAt - a.checkedAt)
     .slice(0, 6)
-    .map((s) => ({ keyword: s.keyword, location: s.location ?? null, searchedOn: day(s.checkedAt), sha256: s.sha256, ...(s.dataUri ? { dataUri: s.dataUri } : {}) }));
+    .map((s) => ({ keyword: s.keyword, location: s.location ?? null, searchedOn: day(s.checkedAt, zone), sha256: s.sha256, ...(s.dataUri ? { dataUri: s.dataUri } : {}) }));
 
-  return { grid, gbp, shots };
+  return { grid, gbp, shots, ...(i.zone ? { zone: i.zone } : {}) };
 }
 
 /** Lines for the report's opening list: what the local sections found, in plain words. */

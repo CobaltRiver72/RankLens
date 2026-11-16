@@ -33,7 +33,7 @@ const kw = (n: number) => scan(`k${n}`, `search ${n}`, "2026-10-12", 30 + n);
 // --- picking -------------------------------------------------------------------------------------------------------------------------------
 {
   const picked = pickGridKeywords([s1, s2, s3, ppf, tint, scan("f", "wrap naples", "2026-10-15", 80, { status: "failed", metrics: null }), ...[1, 2, 3, 4].map(kw)], "2026-10", ["ppf naples", "Ceramic  Coating Naples"]);
-  assert.deepEqual(picked.map((s) => s.id), ["b1", "a2", "c1", "k4"], "main searches first (in the owner's order), then the best share; at most 4; the newest scan on or before the month's end; failed scans left out");
+  assert.deepEqual(picked.map((s) => s.id), ["b1", "a2", "c1", "k4", "k3", "k2", "k1"], "main searches first (in the owner's order), then the best share; every grid of the month (FIX 21 item 2: no default cap of 4); the newest scan on or before the month's end; failed scans left out");
   assert.deepEqual(pickGridKeywords([s3], "2026-10"), [], "a scan after the month is not this report's");
   ok("which keywords are drawn: main first, at most 4, the newest scan of the month");
 }

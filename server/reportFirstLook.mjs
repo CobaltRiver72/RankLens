@@ -7,7 +7,8 @@ const day=at=>new Date(at).toLocaleDateString('en-CA',{timeZone:'America/Los_Ang
 export function firstRankLook(store,project,tracked,month,devices=['mobile']){
  const lateOctober=month==='2026-10'&&['Eclipse Auto Pros','Eco Wash Hawaii','Portland Window Tinting ENM'].includes(project.name);
  const only=checks=>eligibleChecks(checks,project,tracked).filter(c=>devices.includes(c.device??'desktop')&&(!lateOctober||day(c.checkedAt).slice(0,7)>month)).sort((a,b)=>a.checkedAt-b.checkedAt);
- const rawOrganic=store.checksBetween(project.id,{from:0,items:100,kind:'organic'}),rawMaps=store.checksBetween(project.id,{from:0,items:100,kind:'maps'});
+ const inUse=(c)=>c.asideAt==null; // FIX 21 item 4: a check set aside as broken is never read
+ const rawOrganic=store.checksBetween(project.id,{from:0,items:100,kind:'organic'}).filter(inUse),rawMaps=store.checksBetween(project.id,{from:0,items:100,kind:'maps'}).filter(inUse);
  // The history API caps very large accounts. A truncated history cannot establish a first date.
  if(rawOrganic.length>=5000||rawMaps.length>=5000)return null;
  const organic=only(rawOrganic),maps=only(rawMaps);

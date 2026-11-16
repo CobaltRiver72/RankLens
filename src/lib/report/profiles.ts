@@ -1,4 +1,5 @@
 import { isDirectory } from "../rank/competitors.ts";
+import { monthIn } from "./clientZone.ts";
 import type { RankCheck } from "./rankings.ts";
 export interface ProfileRank { keyword: string; url: string; platform: string; device: string; position: number; checkedOn: string; }
 const profileKey = (raw: string): string | null => {
@@ -11,12 +12,12 @@ const profileKey = (raw: string): string | null => {
   } catch { return null; }
 };
 /** Exact profile URLs from the client's business inventory. A shared host or a name in a list page is never ownership. */
-export function profileRanks(checks: readonly RankCheck[], entries: readonly { belongsTo?: string; profileUrl?: string; status?: string }[], month: string, devices: readonly string[]): ProfileRank[] {
+export function profileRanks(checks: readonly RankCheck[], entries: readonly { belongsTo?: string; profileUrl?: string; status?: string }[], month: string, devices: readonly string[], zone?: string | null): ProfileRank[] {
   const owned = new Map(entries.filter((e) => e.belongsTo === "business" && e.status !== "removed" && e.profileUrl).map((e) => [profileKey(e.profileUrl!), e.profileUrl!]));
   owned.delete(null);
   const latest = new Map<string, RankCheck>();
   for (const c of checks) {
-    if (!new Date(c.checkedAt).toISOString().startsWith(month) || !devices.includes(c.device ?? "desktop")) continue;
+    if (monthIn(c.checkedAt, zone) !== month || !devices.includes(c.device ?? "desktop")) continue;
     const key = `${c.keyword}|${c.device}`;
     if (!latest.has(key) || latest.get(key)!.checkedAt < c.checkedAt) latest.set(key, c);
   }

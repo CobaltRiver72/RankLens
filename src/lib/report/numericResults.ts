@@ -1,4 +1,5 @@
 import type {ClientReport,QueryRow} from './monthly.ts';
+import {CLEAN_READING} from './measurement.ts';
 import {queryInArea,reportAreas} from './queryArea.ts';
 import {pageName} from './brand/plain.ts';
 import {leadDropAction} from './clientAnalyticsWords.ts';
@@ -34,7 +35,11 @@ export function rowSearchLabels(rows:readonly {keyword:string;location?:string|n
   return m&&label!==keyword.trim()&&names.has(key(`${m[1]} ${m[2]}`))?`${m[1]} (checked from ${m[2]})`:label;
  };
 }
+/** FIX 21 item 5: a map check where Google listed too few businesses to rank in. */
+export const NO_MAP_READING = 'No usable map reading';
 export function positionText(rank:number|null,measurement?:Measurement,read=true):string {
+ if(measurement?.state==='insufficient-sample'&&/\bmap\b/.test(measurement.reason??''))return NO_MAP_READING;
+ if(measurement?.state==='insufficient-sample'&&measurement.reason===CLEAN_READING)return CLEAN_READING;
  if(measurement&&!['measured','checked-not-found'].includes(measurement.state)||!measurement&&!read)return 'Not checked';
  const value=measurement?measurement.value:rank;
  if(value!==null&&Number.isFinite(value)&&value>0)return '#'+number(value,1);

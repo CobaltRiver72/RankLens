@@ -20,7 +20,7 @@ export function reportRankResults(store, project, tracked, work, month) {
     const keywords = tracked.filter((k) => k.status !== "retired" && (w.subjectKind === "keyword" ? key(k.query) === key(w.subjectValue) : w.subjectKind === "page" ? page(k.pageUrl) === page(w.subjectValue) : true));
     const pairs = [];
     for (const k of keywords) {
-      const checks = eligibleChecks(store.history(project.id, k.query, {from:done-28*DAY,to:done+28*DAY-1,device,kind:"organic",items:100,limit:10000}),project,tracked).filter((c) => (c.device ?? "desktop") === device);
+      const checks = eligibleChecks(store.history(project.id, k.query, {from:done-28*DAY,to:done+28*DAY-1,device,kind:"organic",items:100,limit:10000}),project,tracked).filter((c) => (c.device ?? "desktop") === device && c.asideAt == null); // FIX 21 item 4: a set-aside check is never read
       const positions = (cs) => cs.map((c) => googlePosition(c.items,projectDomain(project))).filter((n) => n != null);
       const before = positions(checks.filter((c) => c.checkedAt < done));
       const after = positions(checks.filter((c) => c.checkedAt >= done));

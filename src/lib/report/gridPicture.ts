@@ -5,6 +5,7 @@
 // ---------------------------------------------------------------------------
 
 import { sourceName } from "../grid/import.ts";
+import { dayIn } from "./clientZone.ts";
 import { esc } from "./brand/parts.ts";
 import { TO_CONFIRM } from "./brand/plain.ts";
 
@@ -44,7 +45,7 @@ export const cellClass = (r: number | null) => (r == null ? "r5" : r <= 3 ? "r1"
 export const GRID_LEGEND = "Each number is the shop's place in Google Maps from one spot: dark green is the top 3, light green 4 to 6, orange 7 to 10, yellow 11 or lower, grey not found.";
 
 const longDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const dayOf = (ms: number, zone?: string | null) => dayIn(ms, zone);
 
 /** The cells of a scan from its points (a point the check failed on counts as not found). */
 export function cellsOf(size: number, points: readonly { row: number; col: number; rank: number | null; suspect?: boolean }[]): (number | null)[][] {
@@ -61,18 +62,18 @@ export interface GridDetailIn {
   previous?: { scan: GridDetailIn["scan"]; metrics: GridDetailIn["metrics"]; points: GridDetailIn["points"] } | null;
 }
 
-const picScan = (s: GridDetailIn["scan"], m: GridDetailIn["metrics"], points: GridDetailIn["points"]): PicScan | null =>
-  m.points > 0 && points.length ? { day: dayOf(s.finishedAt ?? s.startedAt), size: s.size, spacingMiles: s.spacingMiles, ...(s.depth === 100 ? { depth: 100 } : {}), ...(s.center && Number.isFinite(s.center.lat) && Number.isFinite(s.center.lng) ? { center: { lat: s.center.lat, lng: s.center.lng } } : {}), ...(s.zoom != null ? { zoom: s.zoom } : {}), ...(s.device ? { device: s.device } : {}), ...(s.source && s.source !== "manual" && s.source !== "schedule" && s.source !== "claude" ? { source: s.source } : {}), spots: m.points, shareTop3: m.shareTop3, foundAt: m.foundAt, cells: cellsOf(s.size, points) } : null;
+const picScan = (s: GridDetailIn["scan"], m: GridDetailIn["metrics"], points: GridDetailIn["points"], zone?: string | null): PicScan | null =>
+  m.points > 0 && points.length ? { day: dayOf(s.finishedAt ?? s.startedAt, zone), size: s.size, spacingMiles: s.spacingMiles, ...(s.depth === 100 ? { depth: 100 } : {}), ...(s.center && Number.isFinite(s.center.lat) && Number.isFinite(s.center.lng) ? { center: { lat: s.center.lat, lng: s.center.lng } } : {}), ...(s.zoom != null ? { zoom: s.zoom } : {}), ...(s.device ? { device: s.device } : {}), ...(s.source && s.source !== "manual" && s.source !== "schedule" && s.source !== "claude" ? { source: s.source } : {}), spots: m.points, shareTop3: m.shareTop3, foundAt: m.foundAt, cells: cellsOf(s.size, points) } : null;
 
 /** One scan's own picture (the "before" a report's choices name): its day, layout and cells. Null when it has no usable spots. */
-export const scanOfDetail = (d: GridDetailIn | null | undefined): PicScan | null => (d?.scan ? picScan(d.scan, d.metrics, d.points) : null);
+export const scanOfDetail = (d: GridDetailIn | null | undefined, zone?: string | null): PicScan | null => (d?.scan ? picScan(d.scan, d.metrics, d.points, zone) : null);
 
 /** The server's scan answer → a picture (null when the scan has no usable spots). The scan before it is used when it has some. */
-export function pictureFromDetail(d: GridDetailIn | null | undefined): ReportGridPicture | null {
+export function pictureFromDetail(d: GridDetailIn | null | undefined, zone?: string | null): ReportGridPicture | null {
   if (!d?.scan) return null;
-  const now = picScan(d.scan, d.metrics, d.points);
+  const now = picScan(d.scan, d.metrics, d.points, zone);
   if (!now) return null;
-  const before = d.previous ? picScan(d.previous.scan, d.previous.metrics, d.previous.points) : null;
+  const before = d.previous ? picScan(d.previous.scan, d.previous.metrics, d.previous.points, zone) : null;
   return { keyword: d.scan.keyword, now, before };
 }
 

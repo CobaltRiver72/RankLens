@@ -35,6 +35,8 @@ export interface SectionSelection {
   compare?: Compare;
   items?: Record<string, ItemChoice>;
   size?: "small" | "medium" | "large";
+  /** FIX 21 item 6 (ai): the day of the AI cycle the report reads for every tool, instead of each tool's newest full cycle of the month. */
+  cycle?: string;
   text?: { intro?: string };
   /** Evidence-backed publication URL to approved logo key, or "none". */
   logos?: Record<string,string | null>;
@@ -46,7 +48,7 @@ export type SelField = keyof SectionSelection;
 export const SUPPORTS: Partial<Record<SectionId, readonly SelField[]>> = {
   rankings: ["include", "exclude", "pin", "limit", "devices", "compare", "items", "text"],
   mapGrid: ["include", "exclude", "pin", "limit", "size", "items", "text"],
-  ai: ["include", "exclude", "text"],
+  ai: ["include", "exclude", "cycle", "text"],
   aiKeywords: ["include", "exclude", "limit", "text"],
   onpageWork: ["include", "exclude", "limit", "text"],
   offpageWork: ["include", "exclude", "limit", "text"],
@@ -114,6 +116,9 @@ export function normaliseSection(id: string, raw: unknown): SectionSelection | n
         out[k] = d;
         break;
       }
+      case "cycle":
+        out[k] = day(v, `${id} cycle`);
+        break;
       case "size":
         if (v !== "small" && v !== "medium" && v !== "large") throw new Error(`${id} size: use small, medium or large.`);
         out[k] = v;

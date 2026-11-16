@@ -5,6 +5,8 @@ export function phoneReport(r:ClientReport):ClientReport {
   let ranks=r.rankings;
   if (!ranks) return r;
   if(r.custom?.settings?.device && r.custom.settings.device!=="mobile")return {...r,headline:syncHeadlineNumbers(r.headline,r)};
+  // FIX 21 item 4: a report whose own choices name the computer (selection.rankings.devices) is not converted back to phone rows
+  if(r.custom?.selection?.rankings?.devices?.includes("desktop"))return {...r,headline:syncHeadlineNumbers(r.headline,r)};
   if (r.startedOn && r.startedOn.slice(0,7)>r.month && ranks.summary.sinceStart) {
     ranks={...ranks,summary:{...ranks.summary,sinceStart:undefined}};
     r={...r,rankings:ranks};

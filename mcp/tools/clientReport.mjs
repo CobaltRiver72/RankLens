@@ -37,6 +37,7 @@ import { gsc, gscClientForProject, makeEnricher, excluderFor, excludedQueriesFor
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, resolveProjects } from "../toolkit.mjs";
 import { issueAfterForMonth, readIssueEvents } from "./issues.mjs";
 import { startedDay } from "../../src/lib/report/startDate.ts";
+import { clientZone } from "../../src/lib/report/clientZone.ts";
 
 const MONTH = z.string().regex(/^\d{4}-\d{2}$/, "yyyy-mm").refine((s) => Number(s.slice(5, 7)) >= 1 && Number(s.slice(5, 7)) <= 12, "a real calendar month is required");
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "client";
@@ -48,10 +49,15 @@ const lastMonth = () => prevMonth(isoDay(Date.now()).slice(0, 7));
  * The map grid, Business Profile, AI answers and Google pictures the server holds for one client (whichever exist). The pictures are
  * put INTO the page (a saved report stays whole): a link from the file store is fetched here, a picture that can't be is left out.
  */
+/** The client's own time zone (FIX 21 item 1): the same one the server's rankings read uses. */
+const zoneOfClient = (p, tracked = []) => clientZone({ ga4: p.ga4, homePoint: p.homePoint, locations: [...tracked.filter((k) => k.projectId === p.id && k.status === "active" && k.track !== false).map((k) => k.location), ...(p.cities ?? [])] }).zone;
+
 async function localFor(p, month, tracked = [], selection = null) {
   const id = encodeURIComponent(p.id);
   // The owner's main (money) searches are drawn first as map grid pictures (at most 4; each one stored scan, read free).
   const main = tracked.filter((k) => k.projectId === p.id && k.tier === "money" && k.status !== "retired").map((k) => String(k.query));
+  // FIX 21 item 1: the month is cut in the client's own time zone (the same one the server's rankings read uses).
+  const zone = zoneOfClient(p, tracked);
   const local = await readLocalInput(
     {
       grid: () => market(`grid/scans?client=${id}&limit=1000`),
@@ -59,7 +65,7 @@ async function localFor(p, month, tracked = [], selection = null) {
       shots: () => market(`shots?client=${id}`),
       gridScan: (scanId) => market(`grid/scan?client=${id}&id=${encodeURIComponent(scanId)}`),
     },
-    { month, main, selection },
+    { month, main, selection, zone },
   );
   local.shots = (
     await Promise.all(
@@ -115,7 +121,8 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   // A client whose package shows no AI data (Fix 11) is built without AI at all: its AI sources are off for this report only; the saved settings are not changed.
   const settings = aiInReport ? settingsOf({ settings: reportSettings }) : (() => { const s = settingsOf({ settings: reportSettings }); return { ...s, sources: { ...s.sources, aiAnswers: false, aiOverview: false } }; })();
   const sources = settings.sources;
-  selection = { ...selection, rankings: { ...selection.rankings, devices: reportDevices(settings) } };
+  // FIX 21 item 4: the report's own devices choice (selection.rankings.devices) stands; the client's saved device setting is only the default.
+  selection = { ...selection, rankings: { ...selection.rankings, devices: selection.rankings?.devices?.length ? selection.rankings.devices : reportDevices(settings) } };
   hidden = [...new Set([...hidden, "authority", ...(!sources.ranks ? ["rankings", "marketChanges", "googleShots"] : []), ...(!sources.searchConsole ? ["search"] : []), ...(!sources.mapGrid ? ["mapGrid"] : []), ...(!sources.businessProfile ? ["gbp", "gbpTable"] : []), ...(!sources.aiAnswers ? ["ai"] : []), ...(!sources.analytics ? ["analytics"] : [])])];
   const gscClient = sources.searchConsole ? await gscClientForProject(p.id) : null;
   let readers = null;
@@ -170,7 +177,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   // Each tracked search against the AI tools and Google's AI box (free reads of stored answers).
   let aiKeywords = null;
   if (aiInReport) try {
-    const res = await authedFetch(`/api/ai/report-keywords?client=${encodeURIComponent(p.id)}&month=${encodeURIComponent(month)}`);
+    const res = await authedFetch(`/api/ai/report-keywords?client=${encodeURIComponent(p.id)}&month=${encodeURIComponent(month)}&zone=${encodeURIComponent(zoneOfClient(p, tables.trackedKeyword || []))}`);
     const body = await res.json().catch(() => null);
     if (res.ok && body?.ok) aiKeywords = body.part ?? null;
   } catch {
@@ -179,7 +186,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   // What the AIs said in the month, from the server's AI tracker (nothing when it has no answers for the month: then no section).
   let ai = null;
   if (aiInReport) try {
-    const res = await authedFetch(`/api/ai/report?client=${encodeURIComponent(p.id)}&month=${encodeURIComponent(month)}`);
+    const res = await authedFetch(`/api/ai/report?client=${encodeURIComponent(p.id)}&month=${encodeURIComponent(month)}&zone=${encodeURIComponent(zoneOfClient(p, tables.trackedKeyword || []))}${selection?.ai?.cycle ? `&cycle=${encodeURIComponent(selection.ai.cycle)}` : ""}`);
     const body = await res.json().catch(() => null);
     if (res.ok && body?.ok) ai = body.part ?? null;
   } catch {

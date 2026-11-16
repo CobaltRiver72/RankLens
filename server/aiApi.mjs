@@ -1,4 +1,5 @@
 import {firstAiLook} from './reportFirstLook.mjs';
+import { monthWindow, validZone } from "../src/lib/report/clientZone.ts";
 // ---------------------------------------------------------------------------
 // /api/ai/*: the AI Visibility screen's reads and its "run now" (signed-in only; docs/LOCAL-AND-AI-PLAN.md, Phase AI).
 //
@@ -344,11 +345,14 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
         const { p, tables } = await load(client);
         const month = url.searchParams.get("month") ?? "";
         if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
+        // FIX 21 item 1: the month as the client lives it (optional zone; without it UTC, as before)
+        const zoneIn = url.searchParams.get("zone"), zone = validZone(zoneIn) ? zoneIn : null;
         const [y, m] = month.split("-").map(Number);
-        const endOf = (yy, mm) => Math.min(Date.UTC(yy, mm, 1) - 1, now());
+        const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+        const win = monthWindow(month, zone), winBefore = monthWindow(prev, zone);
         const base = { project: p, tracked: trackedOf(tables, p.id), aiStore: store, marketStore, names: competitorNames ? competitorNames(p.id) : null };
-        const cur = keywordBoardFor({ ...base, at: endOf(y, m), since: Date.UTC(y, m - 1, 1) });
-        const before = keywordBoardFor({ ...base, at: Date.UTC(y, m - 1, 1) - 1, since: Date.UTC(y, m - 2, 1) });
+        const cur = keywordBoardFor({ ...base, at: Math.min(win.end, now()), since: win.start });
+        const before = keywordBoardFor({ ...base, at: win.start - 1, since: winBefore.start });
         const part = buildAiKeywordsPart(cur.board, before.board, { month, clientKey: cur.client?.key });
         return sendJson(res, 200, { ok: true, on: keywordsOn(p.aiTracking), part: part ? guardPayload(part).payload : null }), true;
       }
@@ -360,7 +364,9 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
         const { p } = await load(client);
         const month = url.searchParams.get("month") ?? "";
         if (!/^\d{4}-\d{2}$/.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
-        const part = aiReportPart(reportRowsOf(p), (p.aiPrompts ?? []).map((x) => ({ id: x.id, text: x.text })), { month, clientDomain: projectDomain(p) ?? null });
+        // FIX 21 items 1 and 6: the client's own month (zone) and, when the report's choices name one, the AI cycle day. Both are optional: without them, UTC and each tool's newest full cycle.
+        const zoneIn = url.searchParams.get("zone"), cycleIn = url.searchParams.get("cycle");
+        const part = aiReportPart(reportRowsOf(p), (p.aiPrompts ?? []).map((x) => ({ id: x.id, text: x.text })), { month, clientDomain: projectDomain(p) ?? null, zone: validZone(zoneIn) ? zoneIn : null, cycleDay: /^\d{4}-\d{2}-\d{2}$/.test(cycleIn ?? "") ? cycleIn : null });
         return sendJson(res, 200, { ok: true, part: part ? guardPayload(part).payload : null }), true;
       }
       // The AI part of a frozen snapshot (baseline, monthly summary, "now"): the round that stands for the day, brand checks left out, and a few answers' own words.
