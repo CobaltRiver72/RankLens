@@ -189,6 +189,8 @@ const sortGrids = (list: ReportGridScan[], main: readonly string[]) => {
  */
 export function selectScheduledGrids(scans: readonly ReportGridScan[], month: string, rules: GridRules, zone?: string | null): ReportGridScan[] {
   const end = monthEnd(month, zone);
+  const [yy, mm] = month.split("-").map(Number);
+  const nextEnd = monthEnd(mm === 12 ? `${yy + 1}-01` : `${yy}-${String(mm + 1).padStart(2, "0")}`, zone);
   const inMonth = (s: ReportGridScan) => day(s.finishedAt ?? s.startedAt, zone).slice(0, 7) === month;
   const out: ReportGridScan[] = [];
   const seen = new Set<string>();
@@ -196,6 +198,9 @@ export function selectScheduledGrids(scans: readonly ReportGridScan[], month: st
     const key = norm(sk.keyword);
     if (seen.has(key)) continue;
     seen.add(key);
+    // (really on the schedule: it has a scheduled scan by the end of the FOLLOWING month. A keyword added to the schedule but never scanned on it yet (Precision
+    // "car window tinting near me", Nov 2026) is not; its one-off October scans stay out. SEO-Main PM's Selection 1 reads it this way.)
+    if (!scans.some((s) => norm(s.keyword) === key && s.source === "schedule" && (s.finishedAt ?? s.startedAt) <= nextEnd)) continue;
     let cur: ReportGridScan | undefined;
     for (const s of scans) {
       if (norm(s.keyword) !== key || s.source === "brightlocal" || !finishedBy(s, end, false) || !inMonth(s)) continue;

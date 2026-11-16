@@ -22,8 +22,12 @@ const project = (scheduled: string[], extra: Record<string, unknown> = {}) => ({
   // no scheduled scan: the one-off of the SAME size and spacing; a different size or spacing is ignored
   const manual = scan("m1", "window tinting alpharetta", "2026-10-12", "manual", 79), claude = scan("c1", "window tinting alpharetta", "2026-10-14", "claude", 70);
   const bigger = scan("b1", "window tinting alpharetta", "2026-10-20", "manual", 10, { size: 9 }), wider = scan("w1", "window tinting alpharetta", "2026-10-21", "manual", 11, { spacingMiles: 2 });
-  assert.deepEqual(ids(selectScheduledGrids([manual, claude, bigger, wider], "2026-10", rules)), ["c1"], "the newest one-off on the scheduled grid; the other sizes are ignored");
-  assert.deepEqual(ids(selectScheduledGrids([bigger, wider], "2026-10", rules)), [], "only a different grid: the keyword is left out");
+  // (its first scan ON the schedule ran in November: it counts for October; a keyword never scanned on its schedule does not)
+  const nov = scan("n1", "window tinting alpharetta", "2026-11-04", "schedule", 50);
+  assert.deepEqual(ids(selectScheduledGrids([manual, claude, bigger, wider, nov], "2026-10", rules)), ["c1"], "the newest one-off on the scheduled grid; the other sizes are ignored");
+  assert.deepEqual(ids(selectScheduledGrids([manual, claude], "2026-10", rules)), [], "on the schedule but never scanned on it (added later): left out");
+  assert.deepEqual(ids(selectScheduledGrids([manual, claude, scan("d1", "window tinting alpharetta", "2026-12-02", "schedule", 50)], "2026-10", rules)), [], "first scheduled scan two months later: left out");
+  assert.deepEqual(ids(selectScheduledGrids([bigger, wider, nov], "2026-10", rules)), [], "only a different grid: the keyword is left out");
   // partial never counts (Precision "ppf alpharetta"); a failed scan neither
   const partial = scan("p1", "ppf alpharetta", "2026-10-22", "schedule", 30, { status: "partial" }), partial2 = scan("p2", "ppf alpharetta", "2026-10-23", "manual", 30, { status: "partial" });
   assert.deepEqual(ids(selectScheduledGrids([partial, partial2], "2026-10", rules)), [], "partial scans leave the keyword out (no empty card)");
@@ -53,6 +57,7 @@ const project = (scheduled: string[], extra: Record<string, unknown> = {}) => ({
     scan("a", "ppf near me", "2026-10-20", "schedule", 0, { found: 5 }), // 0% shared by metrics.foundAt != 0 so not "nowhere"
     scan("b", "window tint near me", "2026-10-21", "schedule", 7),
     scan("c", "ceramic coating alpharetta", "2026-10-13", "manual", 1),
+    scan("cn", "ceramic coating alpharetta", "2026-11-06", "schedule", 20), // its first scheduled scan: November
     scan("brand", "precision auto", "2026-10-21", "schedule", 90),
     scan("extra", "tint removal near me", "2026-10-21", "schedule", 55),
     scan("bl", "ppf alpharetta", "2026-10-21", "brightlocal", 55),
