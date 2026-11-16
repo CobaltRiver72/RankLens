@@ -391,7 +391,9 @@ let requestId;
   const READS = new Set(["fleet_overview", "get_project", "onboarding_status", "list_tracked_keywords", "positions_table", "grid_results", "cost_report", "tracking_health_check", "rank_movers", "list_work_items",
     // Bot v2 (2026-11-15): the stored, free reads added for the team's day-to-day questions (test/slack_reads_check.mjs holds each one to read-only).
     "rank_history", "serp_changes", "competitor_positions", "grid_competitors", "gbp_reviews", "gbp_posts_photos", "gbp_profile_checklist", "gbp_changes", "ai_visibility", "ai_competitors",
-    "gsc_status", "opportunities", "client_monthly_summaries", "alerts", "link_plan", "placement_report", "issue_summary", "ga4_summary", "change_log"]);
+    "gsc_status", "opportunities", "client_monthly_summaries", "alerts", "link_plan", "placement_report", "issue_summary", "ga4_summary", "change_log",
+    // rank_check_info (what a "refresh the rankings" ask is answered from): the stored schedule and the stored checks, read-only.
+    "rank_schedule", "list_serp_checks"]);
   for (const m of ALLOWED_MCP_READS) assert.ok(READS.has(m), `${m} is a known read`);
   // Even a handler map that holds write tools hands the AI only the allowed reads.
   const real = await captureMcpReads();

@@ -76,7 +76,11 @@ export function createSlackWorkflow({store, listClients, readClient, readReport,
     const issues = [...asList(data.website?.issues),...asList(data.website?.cards)];
     const gaps = asList(data.gbp?.items ?? data.gbp?.rows).filter(i => !i.ticked && i.state !== 'done' && i.status !== 'have' && i.status !== 'done');
     const ranks = asList(data.rankings?.rows ?? data.rankings?.keywords);
-    return `Setup: ${data.setup?.summary ?? 'no setup notes'}. Website: ${issues.length} stored page notes. GBP: ${gaps.length} checklist gaps. Rankings: ${ranks.length} stored rows. Map grid: ${asList(data.grids?.scans).length} stored scans. Last report: ${data.report ? `${data.report.month ?? monthContext(now()).lastMonth} (${data.report.status})` : 'none'}.`;
+    // One full stop each (a stored line may already end with one) and singular for one: "1 checklist gap", never "1 checklist gaps" or "(14 of 14).."
+    const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const setup = String(data.setup?.summary ?? 'no setup notes').trim().replace(/[.\s]+$/, '');
+    const scans = asList(data.grids?.scans).length;
+    return `Setup: ${setup}. Website: ${plural(issues.length, 'stored page note', 'stored page notes')}. GBP: ${plural(gaps.length, 'checklist gap', 'checklist gaps')}. Rankings: ${plural(ranks.length, 'stored row', 'stored rows')}. Map grid: ${plural(scans, 'stored scan', 'stored scans')}. Last report: ${data.report ? `${data.report.month ?? monthContext(now()).lastMonth} (${data.report.status})` : 'none'}.`;
   }
   // Each printed value is copied from a stored tool result; no model writes facts or dates into documents.
   function documentText(data, {type = 'client snapshot', topic = ''} = {}) {
@@ -147,6 +151,17 @@ export function createSlackWorkflow({store, listClients, readClient, readReport,
     const md = documentText(data, {...args, type});
     const name = `DRAFT-${data.client.name}-${type}`.replace(/[^a-zA-Z0-9-]+/g,'-');
     try {
+      const title=`${data.client.name} — ${type} (DRAFT)`;
+      const comment='DRAFT — for Kalraj to review. Stored data only. Do not send to a client.';
+      const wanted=`${name}.${args.format === 'md' ? 'md' : 'pdf'}`;
+      // A PDF is a job (jobs.mjs): it waits for a busy PDF maker instead of failing, and the file arrives in this thread. A .md file is made at once.
+      if (args.format !== 'md' && ctx.queueDocument) {
+        const q = await ctx.queueDocument({md, filename: wanted, title, comment, clientId: data.client.id, clientName: data.client.name, type, topic: String(args.topic ?? '')});
+        if (q) {
+          if (!q.ok) return exact(q.line,{action:'client_document',happened:false,reason:'previous-still-stopping',client:data.client.id,type});
+          return exact(`The ${type} draft for ${data.client.name} is queued as a PDF (job ${q.job.id.slice(0,8)}${q.ahead ? `, ${q.ahead} ahead of it` : ''}) and will arrive in this thread. It lists the data and dates used (stored data read ${data.readAt}).`,{action:'client_document',happened:true,state:q.joined?'joined':'queued',jobId:q.job.id,jobState:q.job.state,ahead:q.ahead,client:data.client.id,type,filename:wanted,readAt:data.readAt});
+        }
+      }
       const bytes = args.format === 'md' ? Buffer.from(md) : await makePdf(md);
       const filename=`${name}.${args.format === 'md' ? 'md' : 'pdf'}`;
       await ctx.uploadFile({filename, title: `${data.client.name} — ${type} (DRAFT)`, bytes, comment:'DRAFT — for Kalraj to review. Stored data only. Do not send to a client.'});
@@ -162,6 +177,9 @@ export function createSlackWorkflow({store, listClients, readClient, readReport,
     const data = client ? await snapshot(client,ctx.isOwner) : null;
     const owner=store.team().find(m=>/^kalraj\b/i.test(m.name))?.name ?? store.ownerName();
     const forName = routeRequest(store.team(), `${args.summary} ${ctx.text}`, owner);
+    // The owner asking for something that would land on the owner's own list: a note to themselves. Nothing is logged (2026-11-15: #14 for Kalraj, from Kalraj).
+    const first = v => String(v ?? '').trim().split(/\s+/)[0].toLowerCase();
+    if (ctx.isOwner && first(forName) === first(ctx.fromName)) return exact(`That's something I can't do from Slack (I only read and draft; no checks, scans or changes), and it would only be a note to yourself, so I haven't logged a request. Do it in RankLens, or name who it is for and I'll log it for them.`,{action:'log_request',happened:false,reason:'owner-self-request',for:forName});
     const needsFresh = /\b(scan|rank checks?|fresh data|check rankings|pull.*gbp|read.*gbp|ahrefs|semrush|mangools|dataforseo)\b/i.test(`${args.summary} ${ctx.text}`);
     let price = null;
     if (needsFresh) {
@@ -241,5 +259,5 @@ export function createSlackWorkflow({store, listClients, readClient, readReport,
     }
     return null;
   }
-  return {run,intake,snapshot,missingFor,summary,documentText,reminders};
+  return {run,intake,snapshot,missingFor,summary,documentText,reminders,makePdf};
 }

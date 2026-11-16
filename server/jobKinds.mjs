@@ -63,3 +63,38 @@ export function registerPdfJob(jobs, { makePdf, tries = 6, waitMs = 5000, sleep 
     { limit: 1, free: true, maxMs: PDF_MAX_MS, label: "report PDF" },
   );
 }
+
+/**
+ * A DOCUMENT as a PDF (Slack's client_document: a snapshot, an audit summary, a task sheet ...) is a job too (2026-11-15: "The PDF maker is busy" while a
+ * report PDF was being made). It has its own slot, and a busy PDF maker (a report PDF holds Chrome) is waited for, like a report PDF does, instead of
+ * being an error. The document text is in the job's params (params.document: md, filename, title, comment); delivery is the bot's.
+ * @param {{ makePdf: (md: string) => Promise<Uint8Array>, tries?: number, waitMs?: number, sleep?: (ms: number) => Promise<void> }} o
+ */
+export function registerDocumentJob(jobs, { makePdf, tries = 12, waitMs = 5000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  jobs.register(
+    "document_pdf",
+    async (job, ctx) => {
+      ctx.checkpoint();
+      let bytes;
+      for (let i = 0; ; i++) {
+        try {
+          bytes = await makePdf(job.params.document.md);
+          break;
+        } catch (e) {
+          if (e?.status === 429 && i < tries - 1) {
+            await sleep(waitMs);
+            ctx.checkpoint();
+            continue;
+          }
+          throw pdfFailure(e, job);
+        }
+      }
+      ctx.checkpoint();
+      const made = { bytes };
+      const out = await ctx.deliver(made);
+      if (out.failed && !out.delivered) throw new JobFailure(out.firstLine, { code: "delivery-failed", plain: out.firstLine, note: out.firstNote });
+      return { payload: made, result: { delivered: out.delivered, failed: out.failed } };
+    },
+    { limit: 1, free: true, maxMs: PDF_MAX_MS, label: "document PDF" },
+  );
+}

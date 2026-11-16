@@ -20,6 +20,8 @@ const NEW_READS = {
   searchConsole: ["gsc_status", "opportunities", "client_monthly_summaries"],
   linksAndAttention: ["link_plan", "placement_report", "alerts", "issue_summary"],
   visitsAndWork: ["ga4_summary", "change_log"],
+  // rank_check_info: "refresh the rankings" is answered from the stored schedule and the stored checks (nothing is run).
+  rankCheckInfo: ["rank_schedule", "list_serp_checks"],
 };
 const newReads = Object.values(NEW_READS).flat();
 
@@ -87,7 +89,11 @@ const newReads = Object.values(NEW_READS).flat();
   }
   assert.deepEqual(refused, [], `no write, run, sync or connect was attempted by any read: ${refused.join(" | ")}`);
   assert.ok(gets.length > 0, "the handlers did reach the (fake) server, with GET only");
-  assert.equal(ran.length, newReads.length);
+  // rank_check_info is not one MCP read but two (rank_schedule, list_serp_checks): it goes through the same spy.
+  const info = await tools.run("rank_check_info", { project: "fick" }, { fromName: "Ali", fromSlackId: "U1", text: "refresh rankings", isOwner: false });
+  assert.equal(info.wrote, false);
+  assert.deepEqual(refused, [], "rank_check_info attempted no write, run, sync or connect either");
+  assert.equal(ran.length, newReads.length - NEW_READS.rankCheckInfo.length, "every directly mapped new read ran");
   // A tool the bot does not have, even a read, is refused by name.
   assert.equal((await tools.run("gbp_extras_read", { project: "fick", feature: "posts" }, { fromName: "A", fromSlackId: "U1", text: "t" })).isError, true);
   assert.equal((await tools.run("gbp_read_now", { project: "fick", confirm: true }, { fromName: "A", fromSlackId: "U1", text: "t" })).isError, true);

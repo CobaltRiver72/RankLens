@@ -22,8 +22,9 @@ import { readinessCount } from "../src/lib/report/readinessWords.ts";
 import { effectiveDue } from "../src/lib/work/board.ts";
 import { inScopeRow, leftOutLine, reportableRow, statusOfRow } from "./clientStatus.mjs";
 import { createJobs } from "./jobs.mjs";
-import { registerPdfJob } from "./jobKinds.mjs";
-import { builtShort, builtText, whenPt } from "./slackTrace.mjs";
+import { registerDocumentJob, registerPdfJob } from "./jobKinds.mjs";
+import { createHash } from "node:crypto";
+import { builtShort, builtText, claimKindOf, whenPt } from "./slackTrace.mjs";
 
 /** The tools that DO something. Each returns a `proof` ({ action, happened, ... }) and an exactReply: the bot may claim an action only from these. */
 export const ACTION_TOOLS = new Set(["refresh_report", "report_pdf", "log_request", "close_work", "client_document", "request_info"]);
@@ -102,12 +103,13 @@ export const BOT_TOOLS = [
   {name: "waiting_for_me", mcp: null, description: "My own open requests and tasks: use for what is waiting for me.", parameters: {type:"object",properties:{},additionalProperties:false},pick:[]},
   {name: "client_document", mcp: null, description: "Make and attach a document from stored client data. Types: client snapshot, audit summary, action plan, web task sheet, content brief, client update, free-form. Dates and facts come only from stored data. PDF by default; md when asked.", parameters:{type:"object",properties:{project:PROJECT_PROP,type:{type:"string"},topic:{type:"string"},format:{type:"string",enum:["pdf","md"]}},required:["project"],additionalProperties:false},pick:["project","type","topic","format"]},
   {name: "refresh_report", mcp: null, description: "Refresh a monthly DRAFT from stored data using the free app build; attach its DRAFT PDF. Never touches approved reports.", parameters:{type:"object",properties:{project:PROJECT_PROP,month:MONTH_PROP},required:["project"],additionalProperties:false},pick:["project","month"]},
+  {name: "rank_check_info", mcp: null, mcpReads: ["rank_schedule", "list_serp_checks"], description: "Use it for \"refresh <client>'s rankings\", \"re-run the rank check\", \"update the rankings\": there is NO tool that runs a rank check. It reads when the client's Google ranks were last checked, whether scheduled checks are on and when the next is due, and the price of a fresh check, and returns exactReply to post. A fresh paid check is Kalraj's call in the app. Never log a request for the owner and never make a document for this.", parameters: { type: "object", properties: { project: PROJECT_PROP }, required: ["project"], additionalProperties: false }, pick: ["project"] },
   {name: "recheck_last_action", mcp: null, description: "Read-only. Use it FIRST when someone asks \"are you sure?\", \"did you really do that?\", \"double check\" or \"can you confirm\": it re-reads the STORED state of the last thing I did in this thread (a report rebuild: its build time and build count; the PDF job's state; a request's status) and returns exactReply to post. Never answer \"are you sure\" from memory.", parameters: { type: "object", properties: {}, additionalProperties: false }, pick: [] },
   { name: "list_clients", mcp: null, description: "Every client RankLens tracks: name, domain, id and status (Active SEO, Website only, Off-boarded, Paused, Sample). Start here when someone names a client loosely.", parameters: { type: "object", properties: {}, additionalProperties: false }, pick: [] },
   {
     name: "all_clients_snapshot",
     mcp: "fleet_overview",
-    description: "Every client on one page: Search Console clicks, impressions and position for the last 28 days against the 28 before, open issues, open and overdue work, last activity.",
+    description: "Every client on one page: Search Console clicks, impressions and average position for the last 28 days against the 28 before, open issues, open and overdue work, last activity.",
     parameters: { type: "object", properties: { sort: { type: "string", enum: ["attention", "clicks", "change", "name"] } }, additionalProperties: false },
     pick: ["sort"],
   },
@@ -128,7 +130,7 @@ export const BOT_TOOLS = [
   {
     name: "tracked_keywords",
     mcp: "list_tracked_keywords",
-    description: "A client's tracked keywords with their latest positions (Google on a computer and on a phone, the map position, the change over 7 days). summary: true gives only counts: use it first for a big client.",
+    description: "A client's tracked keywords with their latest Google ranks (say the phone check as \"Google\"; the computer check only when asked), the map position and the change over 7 days. These are RANKS. summary: true gives only counts: use it first for a big client.",
     parameters: {
       type: "object",
       properties: { project: PROJECT_PROP, state: { type: "string", enum: ["tracking", "filed", "retired", "all"], description: "Default tracking." }, summary: { type: "boolean" } },
@@ -140,7 +142,7 @@ export const BOT_TOOLS = [
   {
     name: "rank_positions",
     mcp: "positions_table",
-    description: "A table of keyword by device (computer and phone) from the newest stored Google checks: position, ranking page, map pack, date. Never runs a check.",
+    description: "A table of tracked keywords from the newest stored Google checks: the rank (phone = \"Google\", the position people see; computer only when asked), ranking page, map pack, date. Never runs a check.",
     parameters: {
       type: "object",
       properties: { project: PROJECT_PROP, keywords: { type: "array", items: { type: "string" }, description: "Default: every tracked keyword." }, devices: { type: "string", enum: ["desktop", "mobile", "both"], description: "desktop = computer, mobile = phone. Default both." } },
@@ -161,7 +163,7 @@ export const BOT_TOOLS = [
     mcp: "rank_movers",
     fixed: { scope: "tracked", limit: 15 },
     description:
-      "Search Console position gains and losses of the tracked keywords between two periods. For \"this month so far against last month\": start = the first day of this month, end = yesterday, compareStart and compareEnd = the first and last day of last month (the dates are in your instructions). Leave all dates out for the last 28 days against the 28 before.",
+      "Search Console AVERAGE position gains and losses of the tracked keywords between two periods (call them \"Search Console average position\", never \"rank\"). For \"this month so far against last month\": start = the first day of this month, end = yesterday, compareStart and compareEnd = the first and last day of last month (the dates are in your instructions). Leave all dates out for the last 28 days against the 28 before.",
     parameters: {
       type: "object",
       properties: { project: PROJECT_PROP, start: { type: "string", description: "yyyy-mm-dd" }, end: { type: "string", description: "yyyy-mm-dd" }, compareStart: { type: "string", description: "yyyy-mm-dd" }, compareEnd: { type: "string", description: "yyyy-mm-dd" } },
@@ -453,6 +455,7 @@ export async function captureMcpReads() {
     ["issues.mjs", "registerIssueTools"],
     ["ga4.mjs", "registerGa4Tools"],
     ["changeLog.mjs", "registerChangeLogTool"],
+    ["smallGaps.mjs", "registerSmallGapTools"],
   ];
   for (const [file, fn] of mods) (await import(`../mcp/tools/${file}`))[fn](fake);
   // Keep only what the bot may reach: the write tools registered beside them are dropped here, not just left unlisted. A tool whose inputs include
@@ -465,6 +468,27 @@ const configs = new Map();
 const writeInputsOf = (name) => Object.keys(configs.get(name)?.inputSchema ?? {}).filter((k) => WRITE_INPUTS.includes(k)).length > 0;
 /** The inputs each captured read declares (for the test that holds every allowed read to "no write switch"). */
 export const capturedInputs = () => new Map([...configs].map(([n, c]) => [n, Object.keys(c?.inputSchema ?? {})]));
+
+/**
+ * How a figure is to be SAID (the report rules, 2026-11-15: a Search Console average position was called "rank position" beside tracked keyword ranks, and
+ * "on computer and phone"). Added to the read's own answer as one field, so the AI is told where it reads the number.
+ */
+const HOW_TO_SAY = {
+  rank_changes: "These are SEARCH CONSOLE AVERAGE POSITIONS (an average over every search that showed the site: one keyword can read 55 and another 3). Call them \"Search Console average position\", never \"rank\" or \"ranking\", and do not put them beside tracked keyword ranks as the same thing.",
+  all_clients_snapshot: "The position here is the Search Console AVERAGE position, not a rank: say \"Search Console average position\".",
+  tracked_keywords: "These are RANKS: the position people see is the phone check; say \"Google: #3\". Do not say \"on computer and phone\" or \"desktop\"; give the computer figure only if asked, labelled \"computer\".",
+  rank_positions: "These are RANKS: the position people see is the phone check; say \"Google: #3\". Do not say \"on computer and phone\" or \"desktop\"; give the computer figure only if asked, labelled \"computer\".",
+};
+function withHowToSay(toolName, text) {
+  const say = HOW_TO_SAY[toolName];
+  if (!say) return text;
+  try {
+    const j = JSON.parse(text);
+    return j && typeof j === "object" && !Array.isArray(j) ? JSON.stringify({ ...j, howToSay: say }) : text;
+  } catch {
+    return text;
+  }
+}
 
 /** A tool handler's { content: [{ text }] } as one string. */
 function textOf(res) {
@@ -508,6 +532,14 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
     registerPdfJob(localJobs, { makePdf: reportPdf, ...pdfRetry });
   }
   const jobsOf = () => (typeof jobsIn === "function" ? jobsIn() : jobsIn) ?? localJobs;
+  // The job kind a document PDF runs as (jobKinds.mjs registerDocumentJob): registered on the job list once (the bot does it when it attaches to the list).
+  const docJobs = new WeakSet();
+  function registerDocumentKind(jobs) {
+    if (!jobs || !workflow?.makePdf || docJobs.has(jobs)) return;
+    docJobs.add(jobs);
+    registerDocumentJob(jobs, { makePdf: workflow.makePdf, ...pdfRetry });
+  }
+  if (localJobs) registerDocumentKind(localJobs);
   // The Slack message each open ask came from, kept in memory only: its own uploader and error note. After a restart the bot's own delivery is used.
   const liveCtx = new Map();
   const liveKey = (a) => `${a.channel}|${a.threadTs}`;
@@ -669,35 +701,64 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
    * The reply says what was done then and what is stored now; it is never the same words again.
    */
   async function recheckLast(ctx) {
-    // Only the answer just before this question counts ("are you sure?" is about what I just said): an older action in the thread is not dragged in.
-    // A second "are you sure?" in a row asks about the same action: answers that only re-checked (or were stopped by the claim guard) are stepped over.
-    // In a direct message each top-level message is its own thread, so the DM's last few messages stand in for the thread.
+    const asked = claimKindOf(ctx?.text);
+    const KINDS = { rebuild: ["refresh_report"], file: ["report_pdf", "client_document"], request: ["log_request"], task: ["close_work"] };
+    const VERB = { rebuild: "rebuild the report", file: "send or attach a file", request: "log a request", task: "close a task" };
+    // The question just asked is about what I said before it. Answers that only re-checked (or were stopped by the claim guard) are stepped over, so a second
+    // "are you sure?" in a row asks about the same action. In a direct message each top-level message is its own thread, so the DM's last few messages stand in.
     let list = store.traces?.({ channel: ctx?.channel, threadTs: ctx?.threadTs, limit: 25 })?.traces ?? [];
     if (!list.some((t) => t.messageTs !== ctx?.messageTs) && ctx?.isDm) list = store.traces({ channel: ctx.channel, limit: 8, days: 1 }).traces;
-    const prev = list.find((t) => t.messageTs !== ctx?.messageTs && !(t.tools.length > 0 && t.tools.every((c) => c.name === "recheck_last_action" || c.name === "claim_guard")));
+    const earlier = list.filter((t) => t.messageTs !== ctx?.messageTs && !(t.tools.length > 0 && t.tools.every((c) => c.name === "recheck_last_action" || c.name === "claim_guard")));
+    const actionsOf = (t) => [...t.tools].reverse().filter((c) => c.proof?.action && ACTION_TOOLS.has(c.proof.action));
+    // A named claim ("did you really rebuild it?") looks for THAT action in the last few answers; "are you sure?" looks at the answer just before it.
+    const window = asked ? earlier.slice(0, 6) : earlier.slice(0, 1);
     let last = null;
-    for (const c of [...(prev?.tools ?? [])].reverse()) if (c.proof?.action && ACTION_TOOLS.has(c.proof.action)) { last = c; break; }
+    outer: for (const t of window) for (const c of actionsOf(t)) if (!asked || KINDS[asked].includes(c.proof.action)) { last = c; break outer; }
     const done = (o) => ({ text: JSON.stringify(o), isError: false, wrote: false, ...(o.exactReply ? { exactReply: o.exactReply } : {}) });
-    if (!last) return done({ noAction: true, instruction: "My last answer in this thread did not run a refresh, PDF, request or task change, so there is no action of mine to re-check: say that plainly. If they are asking about figures you gave, call the read tools again now and answer from what they return." });
+    if (!last && !asked) return done({ noAction: true, instruction: "My last answer in this thread did not run a refresh, PDF, request or task change, so there is no action of mine to re-check: say that plainly. If they are asking about figures you gave, call the read tools again now and answer from what they return." });
+    if (!last) {
+      // The thing asked about never happened: say so, then what I DID do (the latest real actions), with what is stored now.
+      const did = [];
+      for (const t of window.length ? window : earlier.slice(0, 6)) for (const c of actionsOf(t)) if (c.proof.happened) did.push(c);
+      // "Did you rebuild it?" is about the report: the latest thing I did to a report comes first, whatever else I did after it.
+      const latest = (asked === "rebuild" ? did.find((c) => ["report_pdf", "refresh_report"].includes(c.proof.action)) : null)?.proof ?? did[0]?.proof ?? null;
+      const parts = [`No. I didn't ${VERB[asked]}.`];
+      if (latest?.action === "report_pdf") {
+        const job = latest.jobId ? jobsOf()?.get?.(latest.jobId) : null;
+        parts.push(`I ${job?.state === "done" || !job ? "sent" : "queued"} the stored ${latest.status === "approved" ? "approved report" : "draft"}${latest.builtAt ? `, ${builtShort(latest)}` : ""}${latest.jobId ? ` (job ${String(latest.jobId).slice(0, 8)}${job ? `, ${job.state}` : ""})` : ""}.`);
+      } else if (latest?.action === "refresh_report") parts.push(`I rebuilt it ${latest.changed === false ? "but nothing in its data had changed, so it was the same draft" : "and its data changed"} (${builtText(latest.after)}).`);
+      else if (latest?.action === "log_request") parts.push(`I logged request #${latest.requestId} for ${latest.for}; that is all I did.`);
+      else if (latest?.action === "client_document") parts.push(`I ${latest.state ? "queued" : "attached"} a ${latest.type} document.`);
+      else if (latest) parts.push(`What I did was ${latest.action}.`);
+      else parts.push("I haven't run any action in this thread.");
+      const ctxRep = did.map((c) => c.proof).find((p) => p.client && p.month);
+      if (ctxRep) {
+        const row = await readReport(ctxRep.client, ctxRep.month);
+        parts.push(`Stored now: ${ctxRep.clientName ?? ctxRep.client} ${monthName(ctxRep.month)} is ${row ? `${row.status}, ${builtText(row)}` : "not built yet"}.`);
+      }
+      return done({ exactReply: parts.join(" "), asked, claimTrue: false });
+    }
     const p = last.proof;
+    const yes = asked ? (p.happened ? "Yes. " : "No. ") : "";
     const then = `At ${whenPt(last.at)} I ran ${last.name}`;
     if (p.action === "log_request" && p.requestId) {
       const r = store.getRequest(p.requestId);
-      return done({ exactReply: r ? `Checking: request #${r.id} is stored, status ${r.status} (for ${r.for}). ${then}: ${p.created === false ? "it was already logged" : "I logged it"}. Nothing has been done on it by me.` : `Checking: I can't find request #${p.requestId} now.`, stored: { requestId: p.requestId, status: r?.status ?? null } });
+      return done({ exactReply: r ? `${yes}Checking: request #${r.id} is stored, status ${r.status} (for ${r.for}). ${then}: ${p.created === false ? "it was already logged" : "I logged it"}. Nothing has been done on it by me.` : `Checking: I can't find request #${p.requestId} now.`, stored: { requestId: p.requestId, status: r?.status ?? null } });
     }
     if (p.action === "close_work") {
       return done({ instruction: `${then}: ${p.happened ? `I marked "${p.title}" done` : `it did not close anything (${p.reason})`}. To re-check, call work_items for that client (show: done) and quote the task's status and done date.` });
     }
     if (p.action === "client_document") {
-      return done({ exactReply: `${then}: ${p.happened ? `I attached ${p.filename ?? "the draft"} to the thread` : `it did not attach anything (${p.reason})`}. Slack's own thread shows whether the file is there.`, stored: { filename: p.filename ?? null } });
+      const job = p.jobId ? jobsOf()?.get?.(p.jobId) : null;
+      return done({ exactReply: `${yes}${then}: ${p.happened ? (p.jobId ? `I queued the ${p.type} document as a PDF (job ${String(p.jobId).slice(0, 8)}${job ? `, ${job.state}` : ""})` : `I attached ${p.filename ?? "the draft"} to the thread`) : `it did not attach anything (${p.reason})`}. Slack's own thread shows whether the file is there.`, stored: { filename: p.filename ?? null } });
     }
-    if (p.action === "request_info") return done({ exactReply: `${then}: ${p.happened ? `I saved the detail on #${p.requestId}` : `it saved nothing (${p.reason})`}.` });
+    if (p.action === "request_info") return done({ exactReply: `${yes}${then}: ${p.happened ? `I saved the detail on #${p.requestId}` : `it saved nothing (${p.reason})`}.` });
     // A report: the stored row and the PDF job, as they are now.
     const label = `${p.clientName ?? p.client} ${monthName(p.month)}`;
     const row = p.client && p.month ? await readReport(p.client, p.month) : null;
     const job = p.client && p.month ? jobsOf()?.latestFor("pdf", p.client, p.month) ?? null : null;
     const stored = { status: row?.status ?? null, builtAt: row?.builtAt ?? null, builds: row?.builds ?? null };
-    const lines = [`Checking the stored report now: ${label} is ${row ? `${row.status}, ${builtText(row)}` : "not built yet"}.`];
+    const lines = [`${yes}Checking the stored report now: ${label} is ${row ? `${row.status}, ${builtText(row)}` : "not built yet"}.`];
     if (p.action === "refresh_report") {
       const afterAt = p.after?.builtAt ?? null;
       const moved = afterAt && row?.builtAt && row.builtAt !== afterAt;
@@ -707,6 +768,53 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
     } else lines.push(`${then}: ${p.happened ? `it queued the PDF${p.jobId ? ` (job ${String(p.jobId).slice(0, 8)})` : ""}` : `it sent no PDF (${p.reason})`}.`);
     if (job) lines.push(`The PDF job (${job.id.slice(0, 8)}) is ${job.state === "done" ? "done" : job.state}${job.state === "failed" || job.state === "timed_out" ? `: ${job.error?.plain ?? "it did not finish"}` : ""}.`);
     return done({ exactReply: lines.join("\n"), stored, ...(job ? { job: { id: job.id, state: job.state } } : {}) });
+  }
+
+  /**
+   * "Refresh Fick's rankings": there is no such tool. What the owner needs is the facts: when the Google ranks were last checked, whether the schedule is on
+   * and when the next check is due, and what a fresh (paid) one would cost: all stored, nothing run, nothing logged, no document.
+   */
+  async function rankCheckInfo(args, ctx) {
+    const h = await mcp();
+    const read = async (name, a) => {
+      const f = h.get(name);
+      if (!f) return null;
+      try {
+        const r = textOf(await f(a));
+        const j = JSON.parse(r.text);
+        return r.isError ? null : j;
+      } catch {
+        return null;
+      }
+    };
+    const c = (await clients()).find((x) => x.id === args.project);
+    const [sr, cr] = await Promise.all([read("rank_schedule", { project: args.project, summary: true }), read("list_serp_checks", { project: args.project, days: 30, limit: 300 })]);
+    if (!sr && !cr) return { text: JSON.stringify({ error: "I can't read the rank-check schedule or the stored checks right now." }), isError: true, wrote: false };
+    const owner = store.ownerName();
+    const lines = [];
+    const checks = Array.isArray(cr?.checks) ? cr.checks : [];
+    const newest = checks.map((k) => Date.parse(k.checkedAt)).filter(Number.isFinite).sort((a, b) => b - a)[0] ?? null;
+    lines.push(newest ? `${c.name}'s Google ranks were last checked ${whenPt(newest)} (${cr.total ?? checks.length} checks stored in the last 30 days).` : `No Google check is stored for ${c.name} in the last 30 days.`);
+    const cadence = sr?.schedule?.cadence;
+    const every = sr?.keywordSummary?.checkedEvery ?? {};
+    const scheduled = Object.keys(every).filter((k) => k !== "not scheduled");
+    const dueList = sr?.dueNow?.keywords;
+    const due = Array.isArray(dueList) ? dueList.length : Number.isFinite(Number(dueList)) && dueList != null ? Number(dueList) : null;
+    const dueUsd = Number(sr?.dueNow?.costUsd);
+    if (!sr) lines.push("I can't read its schedule right now.");
+    else if (!cadence || cadence === "off" || !scheduled.length) lines.push("Scheduled checks are off for this client, so none will run on their own.");
+    else {
+      const days = scheduled.map((k) => Number(/every (\d+) day/.exec(k)?.[1])).filter(Number.isFinite);
+      lines.push(`Scheduled checks are on (${scheduled.join(", ")}).`);
+      if (due > 0) lines.push(`${due} keyword${due === 1 ? " is" : "s are"} due now; the scheduler picks them up on its next pass (it runs every 15 minutes).`);
+      else if (newest && days.length) lines.push(`Nothing is due right now; the next check is due about ${whenPt(newest + Math.min(...days) * 86400_000).replace(/ \d{1,2}:\d{2} [AP]M PT$/, "")}.`);
+    }
+    const cost30 = Number(sr?.costOver30Days?.usd);
+    if (Number.isFinite(cost30)) lines.push(`The schedule costs about $${cost30.toFixed(2)} over 30 days.`);
+    if (ctx?.isOwner) lines.push(`A fresh paid check is your call in the app (it spends DataForSEO money), so I haven't run one${Number.isFinite(dueUsd) && dueUsd > 0 ? `; checking what is due now would cost about $${dueUsd.toFixed(2)}` : ""}.`);
+    else lines.push(`A fresh paid check is ${owner}'s call and I can't run one${Number.isFinite(dueUsd) && dueUsd > 0 ? ` (what is due now would cost about $${dueUsd.toFixed(2)})` : ""}. Tell me if you want me to log it for ${owner}.`);
+    const exactReply = lines.join("\n");
+    return { text: JSON.stringify({ exactReply, lastChecked: newest ? new Date(newest).toISOString() : null, scheduleOn: !!scheduled.length && cadence !== "off", dueNow: due, dueNowUsd: Number.isFinite(dueUsd) ? dueUsd : null }), isError: false, wrote: false, exactReply };
   }
 
   /** Adds a Request for the owner (the one write there is). Returns the tool result; `client` is a client row or null. */
@@ -748,6 +856,23 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
   }
 
   /**
+   * Queues a document's PDF as a job (see registerDocumentJob). Returns { ok, job, ahead, joined } or { ok: false, line }, or null when there is no job
+   * list (the workflow then makes the file at once, as before).
+   */
+  function queueDocument(d, ctx) {
+    const jobs = jobsOf();
+    if (!jobs || !workflow?.makePdf) return null;
+    registerDocumentKind(jobs);
+    const ask = { type: "slack", channel: ctx.channel, threadTs: ctx.threadTs, isOwner: !!ctx.isOwner };
+    liveCtx.set(liveKey(ask), ctx);
+    if (liveCtx.size > 200) liveCtx.delete(liveCtx.keys().next().value);
+    const key = createHash("sha1").update(`${d.type}|${d.topic}`).digest("hex").slice(0, 10);
+    const r = jobs.enqueue({ kind: "document_pdf", client: d.clientId, month: `doc-${key}`, who: { name: ctx.fromName, slackId: ctx.fromSlackId }, where: ask, origin: "person", params: { label: `${d.clientName} ${d.type}`, clientName: d.clientName, document: { md: d.md, filename: d.filename, title: d.title, comment: d.comment } } });
+    if (r.stopping) return { ok: false, line: `I'm still stopping the last ${d.clientName} ${d.type} PDF. Ask again in a minute.` };
+    return { ok: true, job: r.job, ahead: r.ahead, joined: !!r.joined };
+  }
+
+  /**
    * Gives a made PDF to ONE Slack ask, with the owner/draft rules exactly as they were: an approved report goes to anyone; an unapproved one only to
    * an owner, named DRAFT-… with "DRAFT, not approved yet. Do not send to the client.". A file is posted once per job attempt (claimDelivery).
    * Throws an error with { plain } (the one line the asker is told) and { note } (what Settings keeps, never a key).
@@ -757,6 +882,20 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
     const uploadFile = fallback.uploadFile ?? live?.uploadFile;
     const noteError = fallback.noteError ?? live?.noteError;
     const owner = job.params?.ownerName || store.ownerName();
+    // A document (client_document) is always a DRAFT for Kalraj: its own file name and comment, no approval rules.
+    const doc = job.kind === "document_pdf" ? job.params?.document : null;
+    if (doc) {
+      if (!uploadFile) throw Object.assign(new Error("Slack was not ready"), { plain: "I made it but Slack was not ready to take it. Please ask again in a minute." });
+      if (!store.claimDelivery(`pdf:${job.id}:${job.attempts}:${ask.channel}:${ask.threadTs}`)) return;
+      try {
+        await uploadFile({ filename: doc.filename, bytes: made.bytes, title: doc.title, comment: doc.comment });
+      } catch (e) {
+        if (e?.slackError === "missing_scope") { noteError?.("Slack refused the PDF upload: the app is missing the files:write permission."); throw Object.assign(new Error("files:write missing"), { plain: `I need the files:write permission. ${owner}: add it in the Slack app settings and reinstall.`, note: "Slack refused the PDF upload: the app is missing the files:write permission." }); }
+        noteError?.(`The document PDF could not be uploaded to Slack: ${redact(e?.message || e)}`);
+        throw Object.assign(new Error(redact(e?.message || e)), { plain: `I made the PDF but couldn't attach it in Slack. Please try again in a minute; if it keeps happening, tag ${owner}.`, note: `The document PDF could not be uploaded to Slack: ${redact(e?.message || e)}` });
+      }
+      return;
+    }
     const approved = made.stored?.status === "approved";
     const clientName = made.stored?.report?.client?.name || job.params?.clientName || job.client;
     const fail = (plain, note) => {
@@ -865,6 +1004,7 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
     const args = picked(def, rawArgs && typeof rawArgs === "object" ? rawArgs : {});
     try {
       if (name === "recheck_last_action") return await recheckLast(ctx);
+      if (name === "rank_check_info" && !args.project) return { text: JSON.stringify({ error: "Which client? Name one." }), isError: true, wrote: false };
       // A client named loosely ("407", "nvs") is looked up here, so the tool gets its exact id and the person is not asked to confirm it.
       if (def.parameters.properties.project && args.project && !(def.name === "tracking_health" && args.project.trim().toLowerCase() === "all")) {
         const r = await oneClient(args.project);
@@ -877,13 +1017,20 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         const line = named && leftOutLine(named);
         if (line) return exactResult(noRepeat(ctx, line, `Still the same: ${named.name} stays out of the monthly reports until its Client status is changed (Client page). Ask for another client, or for "any 5 reports" (active clients only).`));
       }
-      // An owner asking to approve a report is the one who approves: no request from them to themselves (2026-11-13: #7 to #13).
-      if (name === "log_request" && ctx?.isOwner && /\bapprov/i.test(args.summary ?? "") && (!args.for_person || args.for_person.trim().toLowerCase() === String(ctx.fromName ?? "").trim().toLowerCase() || args.for_person.trim().toLowerCase() === store.ownerName().toLowerCase())) {
-        return exactResult(noRepeat(ctx, "You're the one who approves reports, so I haven't logged a request. Approve it in RankLens → Reports.", "Nothing logged: approving is yours. Open RankLens → Reports and press Approve on that client's month."));
+      // An owner's own ask is never logged for the owner: approving is theirs (2026-11-13: #7 to #13), and so is anything that would only land on their own
+      // list (2026-11-15: #14 for Kalraj, from Kalraj). A request the owner makes of ANOTHER person (for_person) is still logged.
+      if (name === "log_request" && ctx?.isOwner && (!args.for_person || args.for_person.trim().toLowerCase() === String(ctx.fromName ?? "").trim().toLowerCase() || args.for_person.trim().toLowerCase() === store.ownerName().toLowerCase())) {
+        // With the workflow, who it lands on is decided by Does (website work goes to Naveed even when the owner asks): the workflow refuses only a request that would land on the owner.
+        const first = (v) => String(v ?? "").trim().split(/\s+/)[0].toLowerCase();
+        const target = args.for_person || store.ownerName();
+        if (/\bapprov/i.test(args.summary ?? "") || (!workflow && first(target) === first(ctx.fromName))) {
+        if (/\bapprov/i.test(args.summary ?? "")) return exactResult(noRepeat(ctx, "You're the one who approves reports, so I haven't logged a request. Approve it in RankLens → Reports.", "Nothing logged: approving is yours. Open RankLens → Reports and press Approve on that client's month."));
+        return exactResult(noRepeat(ctx, "I can't do that from Slack (I only read and draft; no checks, scans or changes), and it would only be a note to yourself, so I haven't logged a request. Do it in RankLens, or name who it is for and I'll log it for them.", "Nothing logged, same as above: it would be a note to yourself. Do it in RankLens, or tell me who it is for."), { proof: { action: "log_request", happened: false, reason: "owner-self-request" } });
+        }
       }
       if (name === "close_work" && closeWork) return await closeWork(args,ctx);
       if (workflow && ["request_info", "log_request", "waiting_for_me", "client_document", "refresh_report"].includes(name)) {
-        const result = await workflow.run(name,args,ctx);
+        const result = await workflow.run(name,args,{ ...ctx, queueDocument: (d) => queueDocument(d, ctx) });
         if (!result?.reportReady) return result;
         // The rebuild and its proof first (what changed, before → after), then the PDF job's own line. Both are facts read back, never assumed.
         const pdf = await run("report_pdf",{project:result.client,month:result.month},ctx);
@@ -897,9 +1044,10 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
         if (!h) return { text: JSON.stringify({ error: "That read is not available on this server right now." }), isError: true, wrote: false };
         const args2 = { ...def.fixed, ...(def.name === "tracked_keywords" ? { positions: !args.summary } : {}), ...args };
         const r = textOf(await h(args2));
-        return { text: cap(r.text), isError: r.isError, wrote: false };
+        return { text: cap(r.isError ? r.text : withHowToSay(def.name, r.text)), isError: r.isError, wrote: false };
       }
       if (name === "work_items") return await workItems(args);
+      if (name === "rank_check_info") return await rankCheckInfo(args, ctx);
       if (name === "list_clients") return { text: cap(JSON.stringify({ clients: (await listClients()).map((c) => ({ id: c.id, name: c.name, domain: c.domain ?? null, status: statusOfRow(c).label, ...(reportableRow(c) ? {} : { noMonthlyReport: true }) })) })), isError: false, wrote: false };
       if (name === "monthly_report") {
         // args.project is already the exact client (resolved above).
@@ -1078,7 +1226,7 @@ export function createSlackTools({ listReports = null,  handlers, store, listCli
     }
   }
 
-  return { run, definitions: openaiToolList(), jobs: jobsOf, deliverToSlack };
+  return { run, definitions: openaiToolList(), jobs: jobsOf, deliverToSlack, registerDocumentKind };
 }
 
 /** An error message safe to keep and show: Slack and OpenAI keys and tokens, and anything after "Bearer", are blanked; short. */

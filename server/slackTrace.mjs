@@ -82,6 +82,19 @@ export function wantsRecheck(text) {
     || /\bcan you (?:confirm|verify|prove)\b/.test(t);
 }
 
+/**
+ * Which thing a question asks "did you really…?" about: "did you really rebuilt the report?" is about a rebuild, "did you send the PDF?" about a file,
+ * "did you log it?" about a request, "did you close it?" about a task. null when it names none ("are you sure?"): then it is the last thing I did.
+ */
+export function claimKindOf(text) {
+  const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'");
+  if (/\b(?:re-?build\w*|re-?built|refresh\w*|re-?generat\w*|re-?made|updat\w*)\b/.test(t)) return "rebuild";
+  if (/\b(?:sent|send\w*|attach\w*|upload\w*|post(?:ed)?|pdf|file|document)\b/.test(t)) return "file";
+  if (/\b(?:logg?\w*|request\w*|filed)\b/.test(t)) return "request";
+  if (/\b(?:clos\w*|marked|mark|done)\b/.test(t)) return "task";
+  return null;
+}
+
 // ---- the trace as text ------------------------------------------------------------------------------------------------------------
 const clip = (s, n) => {
   const t = String(s ?? "").replace(/\s+/g, " ").trim();
@@ -117,7 +130,7 @@ export function toolOutcome(out) {
 
 /** The read tools' plain names, for the "Checked:" line. */
 const SOURCE_LABELS = {
-  tracked_keywords: "tracked keywords", rank_positions: "rank positions", rank_changes: "rank changes (Search Console)", map_grid: "map grid scan", map_grid_competitors: "map grid competitors",
+  rank_check_info: "stored rank checks and schedule", tracked_keywords: "tracked keywords", rank_positions: "rank positions", rank_changes: "rank changes (Search Console)", map_grid: "map grid scan", map_grid_competitors: "map grid competitors",
   monthly_report: "stored monthly report", reports_status: "report status", work_items: "work plan", costs_this_month: "costs", tracking_health: "tracking health",
   all_clients_snapshot: "all-clients snapshot", client_info: "client record", onboarding_status: "setup status", list_clients: "client list", my_requests: "requests",
   rank_history: "rank history", serp_changes: "Google results changes", competitor_positions: "competitor positions", gbp_reviews: "Google reviews", gbp_posts_photos: "Google posts and photos",

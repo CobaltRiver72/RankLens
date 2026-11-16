@@ -108,6 +108,20 @@ and `recheck_last_action`. Each is a stored, free MCP read picked by name; `capt
 or connects an account, and the reads that live inside `mcp/server.mjs` (`summary`, `top_pages`, `work_log`: it is not imported by the server).
 Tests: `slack_truthful_check.mjs`, `slack_reads_check.mjs`, `slack_trace_mcp_check.mjs`.
 
+### Bot v2 fixes after the first live test (2026-11-16)
+
+- **"Refresh Fick's rankings"** has no tool that runs a check, so `rank_check_info` (forced by `wantsRankRefresh`) answers from the stored data: when the Google ranks
+  were last checked, whether scheduled checks are on and when the next is due, the schedule's 30-day cost and the price of what is due now, and that a fresh paid
+  check is Kalraj's call in the app. It logs nothing and makes no document. A request the owner would make **to themselves** is never logged (workflow intake
+  and the tool layer); a request that Does routes to someone else still is.
+- **A document's PDF is a job** (`document_pdf`, `jobKinds.mjs registerDocumentJob`): `client_document` answers "queued as a PDF (job …)", the PDF maker's "busy"
+  is waited for (like `report_pdf`), and the file arrives in the thread once. `.md` documents are still made at once.
+- **"Did you really rebuilt the report?"** is answered about THAT claim (`claimKindOf`: rebuild, file, request, task): Yes with the stored state, or "No. I didn't
+  rebuild the report. I sent the stored draft, built …, build N" (what I actually did, and what is stored now), never about an unrelated request.
+- **Words:** one full stop and singular counts in the snapshot line; Search Console numbers are "Search Console average position", ranks are "Google" (the phone
+  check), said in the prompt, the tool descriptions and a `howToSay` field on `rank_changes`, `all_clients_snapshot`, `tracked_keywords`, `rank_positions`.
+  Test: `slack_fix1_check.mjs`.
+
 ## Intake, routing and missing details
 
 A client action logs a Request and reads stored setup, LinkMap page notes and exact proposed
