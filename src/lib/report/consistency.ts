@@ -339,7 +339,13 @@ function winsVsTables({ L }: Ctx): ConsistencyFinding[] {
   for (const l of wins) {
     const own = /#(\d+) on (the Google map|Google)\b/.exec(l);
     if (own && !/^\S+ (?:Top shop on the Google map|Top 3 on the Google map|First page of Google) /.test(l)) {
-      const hit = searchRows.filter((x) => x.q.length >= 6 && l.toLowerCase().includes(x.q));
+      // A win that quotes its search (“mobile ppf near me”) is read against that row only; otherwise the longest search named, as whole words: "ppf near me" inside
+      // "mobile ppf near me" and "window tint" inside "central valley window tinting" are other searches (SoFlo, Tint Pros Fresno, Nov 2026 false findings).
+      const low = l.toLowerCase();
+      const quoted = /[“"]([^”"]+)[”"]/.exec(low)?.[1]?.trim();
+      const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const named = searchRows.filter((x) => x.q.length >= 6 && (quoted ? x.q === quoted : new RegExp(`(^|[^a-z0-9])${esc(x.q)}([^a-z0-9]|$)`).test(low)));
+      const hit = named.filter((x) => !named.some((y) => y !== x && y.q.length > x.q.length && y.q.includes(x.q)));
       const onMap = own[2] === "the Google map";
       for (const x of hit) {
         const shown = onMap ? x.map : x.google;
