@@ -44,7 +44,9 @@ export function autoCards(r: ClientReport): Required<ReportCards> {
   if (a) for (const [key,label] of [["visits","Visits from Google"],["stayed","Stayed and looked around"],["leads","Leads from Google"],["leadRate","Leads per visit"]] as const) { const scale = ["stayed","leadRate"].includes(key) ? 100 : 1; const f = a[key]; compare("analytics",label,f ? Math.round(f.now*scale*(key==="stayed"?1:10))/(key==="stayed"?1:10) : null,f?.prev == null ? null : Math.round(f.prev*scale*(key==="stayed"?1:10))/(key==="stayed"?1:10),false,scale===100 ? "%" : "",f?.changePct); }
   const rank = r.rankings;
   if (rank) {
-    compare("rankings","Page 1 on Google",rank.summary.googlePage1ComparableNow ?? rank.summary.googlePage1Now,rank.summary.comparable ? rank.summary.googlePage1Start : null);
+    // FIX 19b: the card and the headline count page 1 over every search with a Google reading (googlePage1Now). When this line counts only the searches read at BOTH times, it says so, so 25 and 14 are never two answers to one question (SpeedEFX).
+    const p1Both=rank.summary.comparable??0,p1Same=rank.summary.googlePage1ComparableNow==null||rank.summary.googlePage1ComparableNow===rank.summary.googlePage1Now;
+    compare("rankings",p1Same||!p1Both?"Page 1 on Google":`Page 1 on Google (of the ${p1Both} searches checked both months)`,rank.summary.googlePage1ComparableNow ?? rank.summary.googlePage1Now,rank.summary.comparable ? rank.summary.googlePage1Start : null);
     compare("rankings","Top 3 on Google",rank.summary.googleTop3ComparableNow ?? rank.summary.googleTop3Now,rank.summary.comparable ? rank.summary.googleTop3Start : null);
     // FIX 17 stage 3: one definition of "top 3 on the Google map" (mapDefinition.ts). When every search with a map reading was also read at the start, N is the headline's and the
     // card's N; when only some were, the card says how many searches the comparison is over, so it is never read as the same number.

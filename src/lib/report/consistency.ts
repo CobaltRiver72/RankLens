@@ -445,7 +445,7 @@ function scoreFitsCards({ L }: Ctx): ConsistencyFinding[] {
 }
 
 /** Page 1 share: the tile and the headline say one count (the card's % is printed from the phone view's own readings, so it is not recomputed here). */
-function page1({ L, head }: Ctx): ConsistencyFinding[] {
+function page1({ L, head, r, pres }: Ctx): ConsistencyFinding[] {
   const rs: Reading[] = [...tileNumbers(L, ["Searches on page 1"], SEC.glance)];
   const hp = head.map((l) => /(\d+) of (?:the |your )?(\d+) searches (?:we track )?are (?:now )?on page 1/.exec(l)).find(Boolean);
   if (hp) rs.push({ at: SEC.headline, value: Number(hp[1]) });
@@ -454,6 +454,9 @@ function page1({ L, head }: Ctx): ConsistencyFinding[] {
   // FIX 19 item 4: the Google search card names its base ("of your 69 tracked searches on page 1" / "of the 39 searches with a Google reading, on page 1"), and a "tracked" base is the tracked total the Google results table gives
   const bare = L.findIndex((l) => l === "of your searches on page 1");
   if (bare >= 0) out.push({ where: SEC.cards, what: `The Google search card says "of your searches on page 1" without saying how many searches. Say "of your N tracked searches on page 1" (N is the tracked total) or "of the N searches with a Google reading, on page 1".` });
+  // FIX 19b: a "Page 1 on Google: N, from M" count that is not the card's count (searches page 1 now, over every search with a Google reading) says which searches it counts
+  const p1 = (pres ?? r)?.rankings?.summary?.googlePage1Now;
+  if (typeof p1 === "number") for (const l of L) { const m = /^Page 1 on Google: ([\d,]+), from/.exec(l); if (m && toNum(m[1]) !== p1) out.push({ where: SEC.honest, what: `"${l.slice(0, 60)}" counts page 1 as ${m[1]}, and the Google search card counts ${p1}. Say which searches ${m[1]} is over (for example "Page 1 on Google (of the N searches checked both months): ${m[1]}, from …") or use ${p1}.` }); }
   const cardBase = /^of your (\d+) tracked searches on page 1$/.exec(L.find((l) => /^of your \d+ tracked searches on page 1$/.test(l)) ?? "");
   const tableBase = /This table lists \d+ of the (\d+) searches we track/.exec(L.join("\n"));
   if (cardBase && tableBase && cardBase[1] !== tableBase[1]) out.push({ where: SEC.cards, what: `The Google search card says "of your ${cardBase[1]} tracked searches on page 1", and the Google results table says ${tableBase[1]} searches are tracked. One base, one number.` });

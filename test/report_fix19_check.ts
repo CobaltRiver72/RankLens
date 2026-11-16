@@ -167,3 +167,21 @@ const withSearch = (clicks: number, prev: number, o: Record<string, unknown> = {
   assert.equal(merged[0].named.hits, 15);
   ok("item 9: the same shop under two listing names is one AI row");
 }
+
+// --- FIX 19b: one page-1 count, or a labelled base (SpeedEFX 25 and 14) ---
+{
+  const r = base();
+  const s = r.rankings!.summary;
+  const mk = (now: number, comparableNow: number, comparable: number) => ({ ...r, rankings: { ...r.rankings!, summary: { ...s, googlePage1Now: now, googlePage1ComparableNow: comparableNow, comparable, googlePage1Start: 16 } } }) as ClientReport;
+  const { autoCards } = await import("../src/lib/report/cards.ts");
+  const titles = (x: ClientReport) => autoCards(x).drops.map((d) => d.title).filter((t) => /^Page 1 on Google/.test(t));
+  const speed = titles(mk(25, 14, 39));
+  assert.deepEqual(speed, ["Page 1 on Google (of the 39 searches checked both months): 14, from 16"]);
+  assert.deepEqual(titles(mk(14, 14, 39)), ["Page 1 on Google: 14, from 16"], "the same cohort: the plain label, the same number as the card");
+  // the gate: an unlabelled count that is not the card's
+  const html = renderReportHtml(r).replace("</main>", `<section><div class="ey">5 · The honest part</div><div class="down"><ul><li>Page 1 on Google: ${s.googlePage1Now + 11}, from 16</li></ul></div></section></main>`);
+  assert.ok(consistencyFindings(r, html).some((f) => /counts page 1 as .* and the Google search card counts/.test(f.what)));
+  const labelled = renderReportHtml(r).replace("</main>", `<section><div class="ey">5 · The honest part</div><div class="down"><ul><li>Page 1 on Google (of the 39 searches checked both months): 14, from 16</li></ul></div></section></main>`);
+  assert.deepEqual(consistencyFindings(r, labelled).filter((f) => /counts page 1 as/.test(f.what)), []);
+  ok("FIX 19b: a page-1 count over the searches read both months says so; an unlabelled count other than the card's is blocked");
+}
